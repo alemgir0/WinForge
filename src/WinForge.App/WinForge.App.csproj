@@ -1,0 +1,17 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\WinForge.Core\WinForge.Core.csproj" />
+    <ProjectReference Include="..\WinForge.Platform.Windows\WinForge.Platform.Windows.csproj" />
+    <ProjectReference Include="..\WinForge.Modules.Printers\WinForge.Modules.Printers.csproj" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+  </PropertyGroup>
+
+</Project>

@@ -1,0 +1,13 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/WinForge.App/WinForge.App.csproj" />
+    <Project Path="src/WinForge.Core/WinForge.Core.csproj" />
+    <Project Path="src/WinForge.Modules.Printers/WinForge.Modules.Printers.csproj" />
+    <Project Path="src/WinForge.Platform.Windows/WinForge.Platform.Windows.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/WinForge.Core.Tests/WinForge.Core.Tests.csproj" />
+    <Project Path="tests/WinForge.Modules.Printers.Tests/WinForge.Modules.Printers.Tests.csproj" />
+    <Project Path="tests/WinForge.Platform.Windows.Tests/WinForge.Platform.Windows.Tests.csproj" />
+  </Folder>
+</Solution>

@@ -11,21 +11,25 @@ public sealed class MainWindowViewModel : ObservableObject
 {
     private readonly PrinterDetailsService _printerDetailsService;
     private readonly DiagnosticPrintService _diagnosticPrintService;
+    private readonly PrinterJobInspectorService _jobInspectorService;
     private object _currentViewModel;
     private NavigationItemViewModel _selectedNavigationItem;
 
     public MainWindowViewModel(
         PrintersViewModel printersViewModel,
         PrinterDetailsService printerDetailsService,
-        DiagnosticPrintService diagnosticPrintService)
+        DiagnosticPrintService diagnosticPrintService,
+        PrinterJobInspectorService jobInspectorService)
     {
         ArgumentNullException.ThrowIfNull(printersViewModel);
         ArgumentNullException.ThrowIfNull(printerDetailsService);
         ArgumentNullException.ThrowIfNull(diagnosticPrintService);
+        ArgumentNullException.ThrowIfNull(jobInspectorService);
 
         PrintersVm = printersViewModel;
         _printerDetailsService = printerDetailsService;
         _diagnosticPrintService = diagnosticPrintService;
+        _jobInspectorService = jobInspectorService;
 
         PrintersVm.RequestOpenDetails += OpenPrinterDetails;
 
@@ -103,6 +107,7 @@ public sealed class MainWindowViewModel : ObservableObject
         var detailsVm = new PrinterDetailsViewModel(
             _printerDetailsService,
             _diagnosticPrintService,
+            _jobInspectorService,
             printerName,
             onBack: () => CurrentViewModel = PrintersVm);
 

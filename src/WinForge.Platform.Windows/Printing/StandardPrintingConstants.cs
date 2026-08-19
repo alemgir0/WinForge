@@ -190,4 +190,28 @@ internal static class StandardPrintingConstants
     {
         return StandardMediaNames.ContainsKey(rawId) && rawId < 256;
     }
+
+    public static string FormatMediaType(uint rawId, string? driverName)
+    {
+        if (!string.IsNullOrWhiteSpace(driverName))
+        {
+            return rawId >= 256
+                ? $"{driverName} (Driver ID {rawId})"
+                : driverName;
+        }
+
+        return GetStandardMediaTypeName(rawId);
+    }
+
+    public static string FormatBin(short rawId, string? driverName)
+    {
+        if (!string.IsNullOrWhiteSpace(driverName))
+        {
+            return rawId >= 256
+                ? $"{driverName} (Driver ID {rawId})"
+                : driverName;
+        }
+
+        return GetStandardBinName(rawId);
+    }
 }

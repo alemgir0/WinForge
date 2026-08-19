@@ -104,21 +104,32 @@ public sealed class StandardPrintingConstantsTests
         Assert.Equal("Auto Select", source.DisplayName);
     }
 
-    [Fact]
-    public void PrinterMediaType_DistinguishesStandardSemanticFromDriverDisplayName()
+    [Theory]
+    [InlineData(261u, "Auto Select", "Auto Select (Driver ID 261)")]
+    [InlineData(1u, "Plain Paper", "Plain Paper")]
+    [InlineData(1u, null, "Standard / Plain Paper")]
+    [InlineData(2u, null, "Transparency")]
+    [InlineData(3u, null, "Glossy Paper")]
+    [InlineData(260u, "Paper (heavyweight)", "Paper (heavyweight) (Driver ID 260)")]
+    [InlineData(259u, "Paper (lightweight)", "Paper (lightweight) (Driver ID 259)")]
+    [InlineData(258u, "Label", "Label (Driver ID 258)")]
+    [InlineData(257u, "Envelope", "Envelope (Driver ID 257)")]
+    [InlineData(300u, null, "Custom / Driver defined (ID 300)")]
+    public void FormatMediaType_ReturnsExpectedResolvedOrStandardName(uint rawId, string? driverName, string expected)
     {
-        var media = new PrinterMediaType
-        {
-            RawId = 1,
-            StandardName = "Standard / Plain Paper",
-            DriverName = "Plain Paper 1",
-            IsStandard = true
-        };
+        string actual = StandardPrintingConstants.FormatMediaType(rawId, driverName);
+        Assert.Equal(expected, actual);
+    }
 
-        Assert.Equal(1u, media.RawId);
-        Assert.Equal("Standard / Plain Paper", media.StandardName);
-        Assert.Equal("Plain Paper 1", media.DriverName);
-        Assert.Equal("Plain Paper 1", media.DisplayName);
-        Assert.True(media.IsStandard);
+    [Theory]
+    [InlineData((short)7, "Auto Select", "Auto Select")]
+    [InlineData((short)7, null, "Auto Select")]
+    [InlineData((short)1, "Tray 1", "Tray 1")]
+    [InlineData((short)257, "Multi-Purpose Tray", "Multi-Purpose Tray (Driver ID 257)")]
+    [InlineData((short)258, null, "Custom / Driver defined (ID 258)")]
+    public void FormatBin_ReturnsExpectedResolvedOrStandardName(short rawId, string? driverName, string expected)
+    {
+        string actual = StandardPrintingConstants.FormatBin(rawId, driverName);
+        Assert.Equal(expected, actual);
     }
 }

@@ -8,29 +8,39 @@ namespace WinForge.App.ViewModels;
 
 /// <summary>
 /// ViewModel managing read-only printer details, DEVMODE configuration, driver capabilities,
-/// PrintTicket diagnostics, multi-layer comparisons, and controlled A4 diagnostic print probes.
+/// PrintTicket diagnostics, multi-layer comparisons, controlled A4 diagnostic probes,
+/// and live application print job inspection.
 /// </summary>
 public sealed class PrinterDetailsViewModel : ObservableObject
 {
     private readonly PrinterDetailsService _detailsService;
     private readonly DiagnosticPrintService _diagnosticPrintService;
+    private readonly PrinterJobInspectorService _jobInspectorService;
     private readonly Action _onBack;
+
     private bool _isLoading;
     private bool _isValidating;
     private bool _isPrinting;
+    private bool _isCapturingJob;
     private string? _errorMessage;
+    private string? _jobCaptureStatusMessage;
     private PrinterDetailsSnapshot? _snapshot;
     private DiagnosticPrintValidationResult? _validationResult;
     private DiagnosticPrintResult? _printResult;
+    private PrinterJobSnapshot? _capturedJob;
+    private IReadOnlyList<JobComparisonResult> _jobComparisons = Array.Empty<JobComparisonResult>();
+    private CancellationTokenSource? _captureCts;
 
     public PrinterDetailsViewModel(
         PrinterDetailsService detailsService,
         DiagnosticPrintService diagnosticPrintService,
+        PrinterJobInspectorService jobInspectorService,
         string printerName,
         Action onBack)
     {
         _detailsService = detailsService ?? throw new ArgumentNullException(nameof(detailsService));
         _diagnosticPrintService = diagnosticPrintService ?? throw new ArgumentNullException(nameof(diagnosticPrintService));
+        _jobInspectorService = jobInspectorService ?? throw new ArgumentNullException(nameof(jobInspectorService));
         PrinterName = printerName ?? throw new ArgumentNullException(nameof(printerName));
         _onBack = onBack ?? throw new ArgumentNullException(nameof(onBack));
 
@@ -38,6 +48,8 @@ public sealed class PrinterDetailsViewModel : ObservableObject
         RefreshCommand = new AsyncRelayCommand(() => LoadDetailsAsync());
         ValidateA4Command = new AsyncRelayCommand(() => ValidateA4JobAsync());
         PrintDiagnosticPageCommand = new AsyncRelayCommand(() => PrintDiagnosticPageAsync());
+        StartCaptureJobCommand = new AsyncRelayCommand(() => StartCaptureJobAsync());
+        StopCaptureJobCommand = new RelayCommand(() => StopCaptureJob());
     }
 
     public string PrinterName { get; }
@@ -50,6 +62,7 @@ public sealed class PrinterDetailsViewModel : ObservableObject
             if (SetField(ref _isLoading, value))
             {
                 OnPropertyChanged(nameof(CanPrint));
+                OnPropertyChanged(nameof(CanStartCapture));
             }
         }
     }
@@ -62,6 +75,7 @@ public sealed class PrinterDetailsViewModel : ObservableObject
             if (SetField(ref _isValidating, value))
             {
                 OnPropertyChanged(nameof(CanPrint));
+                OnPropertyChanged(nameof(CanStartCapture));
             }
         }
     }
@@ -74,6 +88,20 @@ public sealed class PrinterDetailsViewModel : ObservableObject
             if (SetField(ref _isPrinting, value))
             {
                 OnPropertyChanged(nameof(CanPrint));
+                OnPropertyChanged(nameof(CanStartCapture));
+            }
+        }
+    }
+
+    public bool IsCapturingJob
+    {
+        get => _isCapturingJob;
+        private set
+        {
+            if (SetField(ref _isCapturingJob, value))
+            {
+                OnPropertyChanged(nameof(CanStartCapture));
+                OnPropertyChanged(nameof(CanStopCapture));
             }
         }
     }
@@ -91,6 +119,43 @@ public sealed class PrinterDetailsViewModel : ObservableObject
     }
 
     public bool HasError => !string.IsNullOrEmpty(ErrorMessage);
+
+    public string? JobCaptureStatusMessage
+    {
+        get => _jobCaptureStatusMessage;
+        private set
+        {
+            if (SetField(ref _jobCaptureStatusMessage, value))
+            {
+                OnPropertyChanged(nameof(HasJobCaptureStatus));
+            }
+        }
+    }
+
+    public bool HasJobCaptureStatus => !string.IsNullOrWhiteSpace(JobCaptureStatusMessage);
+
+    public PrinterJobSnapshot? CapturedJob
+    {
+        get => _capturedJob;
+        private set
+        {
+            if (SetField(ref _capturedJob, value))
+            {
+                OnPropertyChanged(nameof(HasCapturedJob));
+            }
+        }
+    }
+
+    public bool HasCapturedJob => CapturedJob != null;
+
+    public IReadOnlyList<JobComparisonResult> JobComparisons
+    {
+        get => _jobComparisons;
+        private set => SetField(ref _jobComparisons, value);
+    }
+
+    public bool CanStartCapture => !IsCapturingJob && !IsLoading && !IsValidating && !IsPrinting;
+    public bool CanStopCapture => IsCapturingJob;
 
     public PrinterDetailsSnapshot? Snapshot
     {
@@ -151,6 +216,8 @@ public sealed class PrinterDetailsViewModel : ObservableObject
     public AsyncRelayCommand RefreshCommand { get; }
     public AsyncRelayCommand ValidateA4Command { get; }
     public AsyncRelayCommand PrintDiagnosticPageCommand { get; }
+    public AsyncRelayCommand StartCaptureJobCommand { get; }
+    public ICommand StopCaptureJobCommand { get; }
 
     // Queue properties
     public bool IsDefault => Snapshot?.QueueInfo.IsDefault ?? false;
@@ -479,6 +546,76 @@ public sealed class PrinterDetailsViewModel : ObservableObject
         }
     }
 
+    public async Task StartCaptureJobAsync()
+    {
+        if (!CanStartCapture)
+        {
+            return;
+        }
+
+        _captureCts?.Cancel();
+        _captureCts?.Dispose();
+        _captureCts = new CancellationTokenSource();
+
+        try
+        {
+            UpdateUi(() =>
+            {
+                IsCapturingJob = true;
+                CapturedJob = null;
+                JobComparisons = Array.Empty<JobComparisonResult>();
+                JobCaptureStatusMessage = $"Waiting for the next print job sent to {PrinterName}...";
+            });
+
+            var result = await _jobInspectorService.CaptureNextJobAndCompareAsync(PrinterName, _captureCts.Token).ConfigureAwait(false);
+
+            UpdateUi(() =>
+            {
+                if (result.IsCaptured && result.Job != null)
+                {
+                    CapturedJob = result.Job;
+                    JobComparisons = result.Comparisons;
+                    string docTitle = !string.IsNullOrWhiteSpace(result.Job.DocumentName) ? $"\"{result.Job.DocumentName}\"" : "Print Document";
+                    JobCaptureStatusMessage = $"Captured job #{result.Job.JobId} ({docTitle}) successfully.";
+                }
+                else if (result.IsCancelled)
+                {
+                    JobCaptureStatusMessage = "Job capture stopped by user.";
+                }
+                else if (!string.IsNullOrEmpty(result.ErrorMessage))
+                {
+                    JobCaptureStatusMessage = result.ErrorMessage;
+                }
+            });
+        }
+        catch (OperationCanceledException)
+        {
+            UpdateUi(() =>
+            {
+                JobCaptureStatusMessage = "Job capture stopped by user.";
+            });
+        }
+        catch (Exception ex)
+        {
+            UpdateUi(() =>
+            {
+                JobCaptureStatusMessage = $"Job capture error: {ex.Message}";
+            });
+        }
+        finally
+        {
+            UpdateUi(() =>
+            {
+                IsCapturingJob = false;
+            });
+        }
+    }
+
+    public void StopCaptureJob()
+    {
+        _captureCts?.Cancel();
+    }
+
     private bool ShowPrintConfirmationDialog()
     {
         string message = $"This will send one A4 diagnostic page to:\n{PrinterName}\n\nPrinter defaults and device settings will not be changed.\n\nDo you want to proceed?";
@@ -553,6 +690,8 @@ public sealed class PrinterDetailsViewModel : ObservableObject
         OnPropertyChanged(nameof(DiagnosticWarnings));
         OnPropertyChanged(nameof(HasDiagnosticWarnings));
         OnPropertyChanged(nameof(CanPrint));
+        OnPropertyChanged(nameof(CanStartCapture));
+        OnPropertyChanged(nameof(CanStopCapture));
     }
 
     private static void UpdateUi(Action action)

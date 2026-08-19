@@ -152,4 +152,31 @@ public sealed class WindowsPrinterConfigurationProviderIntegrationTests
             Assert.Equal(printer.Name, valResult.PrinterName);
         }
     }
+
+    [WindowsIntegrationFact]
+    public async Task WindowsPrinterJobMonitor_WhenOptedIn_QueriesJobIdsAndMonitorsCleanly()
+    {
+        var inventoryProvider = new WindowsPrinterInventoryProvider();
+        var jobMonitor = new WindowsPrinterJobMonitor();
+
+        var printers = await inventoryProvider.GetPrintersAsync();
+        Assert.NotNull(printers);
+
+        _output.WriteLine($"\n=== Testing WindowsPrinterJobMonitor (Read-Only) for {printers.Count} queues ===");
+
+        foreach (var printer in printers)
+        {
+            var currentJobs = await jobMonitor.GetCurrentJobIdsAsync(printer.Name);
+            _output.WriteLine($"  - Queue '{printer.Name}': {currentJobs.Count} active jobs ({string.Join(", ", currentJobs)})");
+
+            // Test non-blocking monitoring startup and immediate cancellation
+            using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
+            var sw = Stopwatch.StartNew();
+            var capturedJob = await jobMonitor.WaitForNextJobAsync(printer.Name, cts.Token);
+            sw.Stop();
+
+            _output.WriteLine($"    Monitor startup and cancellation elapsed: {sw.ElapsedMilliseconds} ms (returned null: {capturedJob == null})");
+            Assert.Null(capturedJob);
+        }
+    }
 }

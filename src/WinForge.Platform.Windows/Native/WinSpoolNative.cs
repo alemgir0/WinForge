@@ -2,6 +2,32 @@ using System.Runtime.InteropServices;
 
 namespace WinForge.Platform.Windows.Native;
 
+[StructLayout(LayoutKind.Sequential)]
+internal struct SYSTEMTIME
+{
+    public ushort wYear;
+    public ushort wMonth;
+    public ushort wDayOfWeek;
+    public ushort wDay;
+    public ushort wHour;
+    public ushort wMinute;
+    public ushort wSecond;
+    public ushort wMilliseconds;
+
+    public DateTimeOffset? ToDateTimeOffset()
+    {
+        if (wYear == 0) return null;
+        try
+        {
+            return new DateTimeOffset(new DateTime(wYear, wMonth, wDay, wHour, wMinute, wSecond, wMilliseconds, DateTimeKind.Utc));
+        }
+        catch
+        {
+            return null;
+        }
+    }
+}
+
 [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
 internal struct PRINTER_INFO_2
 {
@@ -26,6 +52,52 @@ internal struct PRINTER_INFO_2
     public uint Status;
     public uint cJobs;
     public uint AveragePPM;
+}
+
+[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+internal struct JOB_INFO_1
+{
+    public uint JobId;
+    public IntPtr pPrinterName;
+    public IntPtr pMachineName;
+    public IntPtr pUserName;
+    public IntPtr pDocument;
+    public IntPtr pDatatype;
+    public IntPtr pStatus;
+    public uint Status;
+    public uint Priority;
+    public uint Position;
+    public uint TotalPages;
+    public uint PagesPrinted;
+    public SYSTEMTIME Submitted;
+}
+
+[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+internal struct JOB_INFO_2
+{
+    public uint JobId;
+    public IntPtr pPrinterName;
+    public IntPtr pMachineName;
+    public IntPtr pUserName;
+    public IntPtr pDocument;
+    public IntPtr pNotifyName;
+    public IntPtr pDatatype;
+    public IntPtr pPrintProcessor;
+    public IntPtr pParameters;
+    public IntPtr pDriverName;
+    public IntPtr pDevMode;
+    public IntPtr pStatus;
+    public IntPtr pSecurityDescriptor;
+    public uint Status;
+    public uint Priority;
+    public uint Position;
+    public uint StartTime;
+    public uint UntilTime;
+    public uint TotalPages;
+    public uint Size;
+    public SYSTEMTIME Submitted;
+    public uint Time;
+    public uint PagesPrinted;
 }
 
 [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -112,6 +184,18 @@ internal static partial class WinSpoolNative
 
     public const uint DM_OUT_BUFFER = 2; // Copy current settings to output buffer
 
+    // Printer Change Notification Constants (winspool.h)
+    public const uint PRINTER_CHANGE_ADD_PRINTER = 0x00000001;
+    public const uint PRINTER_CHANGE_SET_PRINTER = 0x00000002;
+    public const uint PRINTER_CHANGE_DELETE_PRINTER = 0x00000004;
+    public const uint PRINTER_CHANGE_FAILED_ADD_PRINTER = 0x00000008;
+    public const uint PRINTER_CHANGE_ADD_JOB = 0x00000100;
+    public const uint PRINTER_CHANGE_SET_JOB = 0x00000200;
+    public const uint PRINTER_CHANGE_DELETE_JOB = 0x00000400;
+    public const uint PRINTER_CHANGE_WRITE_JOB = 0x00000800;
+    public const uint PRINTER_CHANGE_JOB = 0x0000FF00;
+    public const uint PRINTER_CHANGE_ALL = 0x7777FFFF;
+
     // DeviceCapabilities capabilities constants (wingdi.h)
     public const ushort DC_FIELDS = 1;
     public const ushort DC_PAPERS = 2;
@@ -197,4 +281,49 @@ internal static partial class WinSpoolNative
         ushort fwCapability,
         IntPtr pOutput,
         IntPtr pDevMode);
+
+    [LibraryImport("winspool.drv", EntryPoint = "FindFirstPrinterChangeNotification", SetLastError = true)]
+    public static partial SafePrinterChangeNotificationHandle FindFirstPrinterChangeNotification(
+        SafePrinterHandle hPrinter,
+        uint fdwFilter,
+        uint fdwOptions,
+        IntPtr pPrinterNotifyOptions);
+
+    [LibraryImport("winspool.drv", EntryPoint = "FindNextPrinterChangeNotification", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool FindNextPrinterChangeNotification(
+        SafePrinterChangeNotificationHandle hChange,
+        out uint pdwChange,
+        IntPtr pPrinterNotifyOptions,
+        out IntPtr ppPrinterNotifyInfo);
+
+    [LibraryImport("winspool.drv", EntryPoint = "FindClosePrinterChangeNotification", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool FindClosePrinterChangeNotification(IntPtr hChange);
+
+    [LibraryImport("winspool.drv", EntryPoint = "FreePrinterNotifyInfo", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool FreePrinterNotifyInfo(IntPtr pPrinterNotifyInfo);
+
+    [LibraryImport("winspool.drv", EntryPoint = "EnumJobsW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool EnumJobs(
+        SafePrinterHandle hPrinter,
+        uint firstJob,
+        uint noJobs,
+        uint level,
+        IntPtr pJob,
+        uint cbBuf,
+        out uint pcbNeeded,
+        out uint pcReturned);
+
+    [LibraryImport("winspool.drv", EntryPoint = "GetJobW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool GetJob(
+        SafePrinterHandle hPrinter,
+        uint jobId,
+        uint level,
+        IntPtr pJob,
+        uint cbBuf,
+        out uint pcbNeeded);
 }

@@ -8,7 +8,7 @@ namespace WinForge.App.Tests.ViewModels;
 
 public sealed class PrinterDetailsViewModelTests
 {
-    private static (PrinterDetailsViewModel ViewModel, FakePrinterDiagnosticPrintProvider PrintProvider) CreateViewModel(
+    private static (PrinterDetailsViewModel ViewModel, FakePrinterDiagnosticPrintProvider PrintProvider, FakePrinterJobMonitor JobMonitor) CreateViewModel(
         string printerName = "Canon MF750C II Series",
         PrinterQueueInfo? queue = null,
         PrinterConfigurationSnapshot? config = null,
@@ -120,23 +120,27 @@ public sealed class PrinterDetailsViewModelTests
             PrintTicketSnapshot = ticketDiag
         };
         var printProvider = new FakePrinterDiagnosticPrintProvider();
+        var jobMonitor = new FakePrinterJobMonitor();
 
         var detailsService = new PrinterDetailsService(inventory, configProvider);
         var diagnosticPrintService = new DiagnosticPrintService(printProvider);
+        var jobInspectorService = new PrinterJobInspectorService(jobMonitor);
 
-        var vm = new PrinterDetailsViewModel(detailsService, diagnosticPrintService, printerName, onBack: () => { });
-        return (vm, printProvider);
+        var vm = new PrinterDetailsViewModel(detailsService, diagnosticPrintService, jobInspectorService, printerName, onBack: () => { });
+        return (vm, printProvider, jobMonitor);
     }
 
     [Fact]
     public async Task LoadDetailsAsync_SuccessfullyPopulatesPropertiesAndComparisons()
     {
-        var (vm, _) = CreateViewModel();
+        var (vm, _, _) = CreateViewModel();
 
         Assert.Equal("Canon MF750C II Series", vm.PrinterName);
         Assert.False(vm.IsLoading);
         Assert.False(vm.HasError);
         Assert.False(vm.CanPrint); // Cannot print until validated
+        Assert.True(vm.CanStartCapture);
+        Assert.False(vm.CanStopCapture);
 
         await vm.LoadDetailsAsync();
 
@@ -210,7 +214,7 @@ public sealed class PrinterDetailsViewModelTests
     [Fact]
     public async Task ValidateA4JobAsync_PopulatesValidationResults_AndEnablesCanPrint()
     {
-        var (vm, printProvider) = CreateViewModel();
+        var (vm, printProvider, _) = CreateViewModel();
 
         Assert.False(vm.HasValidated);
         Assert.False(vm.CanPrint);
@@ -227,9 +231,47 @@ public sealed class PrinterDetailsViewModelTests
     }
 
     [Fact]
+    public async Task StartCaptureJobAsync_CapturesJobAndPopulatesComparisons()
+    {
+        var (vm, _, jobMonitor) = CreateViewModel();
+        jobMonitor.JobToReturn = new PrinterJobSnapshot
+        {
+            JobId = 101,
+            PrinterName = "Canon MF750C II Series",
+            DocumentName = "TestDoc.pdf",
+            UserName = "TestUser",
+            DataType = "RAW",
+            Configuration = new PrinterJobConfigurationSnapshot
+            {
+                Paper = "A4 (210 × 297 mm)",
+                InputSource = "Auto Select",
+                MediaType = "Auto Select / Plain Paper",
+                Orientation = PrinterOrientation.Portrait,
+                Duplex = PrinterDuplex.Simplex,
+                Copies = 1,
+                HasDevMode = true
+            }
+        };
+
+        Assert.False(vm.HasCapturedJob);
+        Assert.False(vm.IsCapturingJob);
+
+        await vm.StartCaptureJobAsync();
+
+        Assert.True(vm.HasCapturedJob);
+        Assert.False(vm.IsCapturingJob);
+        Assert.NotNull(vm.CapturedJob);
+        Assert.Equal(101u, vm.CapturedJob.JobId);
+        Assert.Equal("TestDoc.pdf", vm.CapturedJob.DocumentName);
+        Assert.Equal(6, vm.JobComparisons.Count);
+        Assert.All(vm.JobComparisons, c => Assert.Equal(JobComparisonStatus.Same, c.Status));
+        Assert.Contains("Captured job #101", vm.JobCaptureStatusMessage);
+    }
+
+    [Fact]
     public async Task ValidateA4JobAsync_WhenValidationThrows_HandlesGracefully()
     {
-        var (vm, printProvider) = CreateViewModel();
+        var (vm, printProvider, _) = CreateViewModel();
         printProvider.ValidationException = new InvalidOperationException("Print queue unreachable");
 
         await vm.ValidateA4JobAsync();
@@ -253,11 +295,13 @@ public sealed class PrinterDetailsViewModelTests
             ExceptionToThrow = new InvalidOperationException("Driver communication timeout")
         };
         var printProvider = new FakePrinterDiagnosticPrintProvider();
+        var jobMonitor = new FakePrinterJobMonitor();
 
         var detailsService = new PrinterDetailsService(inventory, configProvider);
         var diagnosticPrintService = new DiagnosticPrintService(printProvider);
+        var jobInspectorService = new PrinterJobInspectorService(jobMonitor);
 
-        var vm = new PrinterDetailsViewModel(detailsService, diagnosticPrintService, "BrokenPrinter", onBack: () => { });
+        var vm = new PrinterDetailsViewModel(detailsService, diagnosticPrintService, jobInspectorService, "BrokenPrinter", onBack: () => { });
 
         await vm.LoadDetailsAsync();
 

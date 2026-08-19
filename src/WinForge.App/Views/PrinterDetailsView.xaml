@@ -9,7 +9,7 @@
              mc:Ignorable="d"
              d:DataContext="{d:DesignInstance Type=vm:PrinterDetailsViewModel}"
              FontFamily="Segoe UI"
-             d:DesignHeight="1300" d:DesignWidth="900"
+             d:DesignHeight="1600" d:DesignWidth="900"
              Loaded="OnViewLoaded">
     <UserControl.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis" />
@@ -105,6 +105,41 @@
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter TargetName="border" Property="BorderBrush" Value="#CCCCCC" />
                                 <Setter Property="Foreground" Value="#888888" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Danger Button Style for Stop -->
+        <Style x:Key="DangerActionButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="#D83B01" />
+            <Setter Property="Foreground" Value="#FFFFFF" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="14,6" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="border"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="3"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="border" Property="Background" Value="#B22F00" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="border" Property="Background" Value="#8E2500" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="border" Property="Background" Value="#CCCCCC" />
+                                <Setter Property="Foreground" Value="#777777" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -243,7 +278,169 @@
                     </StackPanel>
                 </Border>
 
-                <!-- CARD 0: A4 Diagnostic Print Probe -->
+                <!-- CARD 0A: Application Job Inspector (NEW) -->
+                <Border Background="#FFFFFF"
+                        BorderBrush="#E0D0F5"
+                        BorderThickness="1"
+                        CornerRadius="3"
+                        Padding="14,12"
+                        Margin="0,0,0,10">
+                    <StackPanel>
+                        <DockPanel LastChildFill="False" Margin="0,0,0,6">
+                            <TextBlock DockPanel.Dock="Left"
+                                       Text="Application Job Inspector"
+                                       FontSize="13.5"
+                                       FontWeight="SemiBold"
+                                       Foreground="#5C2D91" />
+                            <Border DockPanel.Dock="Right"
+                                    Background="#F3EDFC"
+                                    CornerRadius="3"
+                                    Padding="6,1.5">
+                                <TextBlock Text="Live Job Capture" FontSize="11" FontWeight="Medium" Foreground="#5C2D91" />
+                            </Border>
+                        </DockPanel>
+
+                        <TextBlock Text="Capture the next print job sent to this printer and compare its job-specific settings with the known-good A4 configuration."
+                                   FontSize="11.5"
+                                   Foreground="#555555"
+                                   Margin="0,0,0,10" />
+
+                        <!-- Action Buttons Row -->
+                        <WrapPanel Orientation="Horizontal" Margin="0,0,0,10">
+                            <Button Content="Capture Next Print Job"
+                                    Command="{Binding StartCaptureJobCommand}"
+                                    IsEnabled="{Binding CanStartCapture}"
+                                    Style="{StaticResource PrimaryActionButtonStyle}"
+                                    Margin="0,0,10,6" />
+
+                            <Button Content="Stop Capture"
+                                    Command="{Binding StopCaptureJobCommand}"
+                                    IsEnabled="{Binding CanStopCapture}"
+                                    Style="{StaticResource DangerActionButtonStyle}"
+                                    Margin="0,0,10,6" />
+                        </WrapPanel>
+
+                        <!-- Live Waiting Progress Indicator -->
+                        <StackPanel Margin="0,0,0,8" Visibility="{Binding IsCapturingJob, Converter={StaticResource BoolToVis}}">
+                            <ProgressBar IsIndeterminate="True" Height="2.5" Foreground="#5C2D91" Background="#E5E5E5" BorderThickness="0" Margin="0,0,0,4" />
+                            <TextBlock Text="{Binding JobCaptureStatusMessage}" FontSize="11.5" Foreground="#5C2D91" FontWeight="SemiBold" />
+                        </StackPanel>
+
+                        <!-- Status Message (when not actively capturing) -->
+                        <Border Margin="0,0,0,10"
+                                Padding="10,7"
+                                CornerRadius="3"
+                                BorderThickness="1"
+                                Background="#F9F9F9"
+                                BorderBrush="#E0E0E0"
+                                Visibility="{Binding HasJobCaptureStatus, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="{Binding JobCaptureStatusMessage}" FontSize="11.5" Foreground="#444444" />
+                        </Border>
+
+                        <!-- Captured Job Details Section -->
+                        <StackPanel Visibility="{Binding HasCapturedJob, Converter={StaticResource BoolToVis}}" Margin="0,0,0,10">
+
+                            <!-- Application Job Metadata Grid -->
+                            <Border Background="#FBF9FE" BorderBrush="#E7DCF8" BorderThickness="1" CornerRadius="3" Padding="10,8" Margin="0,0,0,10">
+                                <StackPanel>
+                                    <TextBlock Text="Captured Job Metadata" FontWeight="SemiBold" FontSize="12" Foreground="#4A2277" Margin="0,0,0,8" />
+                                    <WrapPanel Orientation="Horizontal">
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,24,5">
+                                            <TextBlock Text="Document: " FontWeight="SemiBold" FontSize="11.5" Foreground="#666666" />
+                                            <TextBlock Text="{Binding CapturedJob.DocumentName, TargetNullValue='Untitled'}" FontWeight="Medium" FontSize="11.5" Foreground="#1A1A1A" />
+                                        </StackPanel>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,24,5">
+                                            <TextBlock Text="Job ID: " FontWeight="SemiBold" FontSize="11.5" Foreground="#666666" />
+                                            <TextBlock Text="{Binding CapturedJob.JobId}" FontSize="11.5" Foreground="#1A1A1A" />
+                                        </StackPanel>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,24,5">
+                                            <TextBlock Text="User: " FontWeight="SemiBold" FontSize="11.5" Foreground="#666666" />
+                                            <TextBlock Text="{Binding CapturedJob.UserName, TargetNullValue='N/A'}" FontSize="11.5" Foreground="#1A1A1A" />
+                                        </StackPanel>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,24,5">
+                                            <TextBlock Text="Driver: " FontWeight="SemiBold" FontSize="11.5" Foreground="#666666" />
+                                            <TextBlock Text="{Binding CapturedJob.DriverName, TargetNullValue='N/A'}" FontSize="11.5" Foreground="#1A1A1A" />
+                                        </StackPanel>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,24,5">
+                                            <TextBlock Text="Data Type: " FontWeight="SemiBold" FontSize="11.5" Foreground="#666666" />
+                                            <TextBlock Text="{Binding CapturedJob.DataType, TargetNullValue='RAW'}" FontSize="11.5" Foreground="#1A1A1A" />
+                                        </StackPanel>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,24,5">
+                                            <TextBlock Text="Pages: " FontWeight="SemiBold" FontSize="11.5" Foreground="#666666" />
+                                            <TextBlock Text="{Binding CapturedJob.TotalPages}" FontSize="11.5" Foreground="#1A1A1A" />
+                                        </StackPanel>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,24,5">
+                                            <TextBlock Text="Size: " FontWeight="SemiBold" FontSize="11.5" Foreground="#666666" />
+                                            <TextBlock Text="{Binding CapturedJob.SizeBytes, StringFormat='{}{0} bytes'}" FontSize="11.5" Foreground="#1A1A1A" />
+                                        </StackPanel>
+                                    </WrapPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Warning / Disclaimer if DEVMODE was unavailable -->
+                            <Border Background="#FFF4CE" BorderBrush="#F0D8A8" BorderThickness="1" CornerRadius="3" Padding="10,6" Margin="0,0,0,10"
+                                    Visibility="{Binding CapturedJob.CaptureWarning, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="{Binding CapturedJob.CaptureWarning}" FontSize="11" Foreground="#8A3B00" TextWrapping="Wrap" />
+                            </Border>
+
+                            <!-- Job Comparison Table -->
+                            <TextBlock Text="Job Configuration vs Known-Good A4 Baseline:"
+                                       FontWeight="SemiBold"
+                                       FontSize="12"
+                                       Foreground="#222222"
+                                       Margin="0,0,0,6" />
+
+                            <Grid Margin="0,0,0,6" Background="#F8F9FA">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="130" />
+                                    <ColumnDefinition Width="170" />
+                                    <ColumnDefinition Width="180" />
+                                    <ColumnDefinition Width="90" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Setting" FontWeight="SemiBold" FontSize="11" Foreground="#555555" Padding="6,4" />
+                                <TextBlock Grid.Column="1" Text="Known-Good A4" FontWeight="SemiBold" FontSize="11" Foreground="#555555" Padding="6,4" />
+                                <TextBlock Grid.Column="2" Text="Captured Application Job" FontWeight="SemiBold" FontSize="11" Foreground="#555555" Padding="6,4" />
+                                <TextBlock Grid.Column="3" Text="Result" FontWeight="SemiBold" FontSize="11" Foreground="#555555" Padding="6,4" />
+                                <TextBlock Grid.Column="4" Text="Notes" FontWeight="SemiBold" FontSize="11" Foreground="#555555" Padding="6,4" />
+                            </Grid>
+
+                            <ItemsControl ItemsSource="{Binding JobComparisons}" Margin="0,0,0,10">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate DataType="{x:Type core:JobComparisonResult}">
+                                        <Border BorderBrush="#EEEEEE" BorderThickness="0,0,0,1" Padding="0,4">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="130" />
+                                                    <ColumnDefinition Width="170" />
+                                                    <ColumnDefinition Width="180" />
+                                                    <ColumnDefinition Width="90" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="{Binding SettingName}" FontWeight="SemiBold" FontSize="11" Foreground="#222222" VerticalAlignment="Center" Margin="6,0" />
+                                                <TextBlock Grid.Column="1" Text="{Binding KnownGoodA4Value}" FontSize="11" Foreground="#444444" VerticalAlignment="Center" Margin="6,0" />
+                                                <TextBlock Grid.Column="2" Text="{Binding CapturedJobValue}" FontSize="11" Foreground="#222222" VerticalAlignment="Center" Margin="6,0" />
+                                                <Border Grid.Column="3" CornerRadius="2" Padding="5,1" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="6,0" Background="#F0F0F0">
+                                                    <TextBlock Text="{Binding Status}" FontSize="10.5" FontWeight="SemiBold" Foreground="#333333" />
+                                                </Border>
+                                                <TextBlock Grid.Column="4" Text="{Binding Notes}" FontSize="10.5" Foreground="#A80000" VerticalAlignment="Center" Margin="6,0" TextWrapping="Wrap" />
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+
+                            <!-- Limitation Note -->
+                            <TextBlock Text="Note: Reports settings exposed through the Windows Spooler JOB_INFO_2 DEVMODE layer. Applications using private XPS PrintTicket pipelines may not expose all settings in DEVMODE."
+                                       FontSize="10.5"
+                                       Foreground="#888888"
+                                       FontStyle="Italic"
+                                       TextWrapping="Wrap" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- CARD 0B: A4 Diagnostic Print Probe -->
                 <Border Background="#FFFFFF"
                         BorderBrush="#CCE0F5"
                         BorderThickness="1"

@@ -6,6 +6,7 @@
     <Project Path="src/WinForge.Platform.Windows/WinForge.Platform.Windows.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/WinForge.App.Tests/WinForge.App.Tests.csproj" />
     <Project Path="tests/WinForge.Core.Tests/WinForge.Core.Tests.csproj" />
     <Project Path="tests/WinForge.Modules.Printers.Tests/WinForge.Modules.Printers.Tests.csproj" />
     <Project Path="tests/WinForge.Platform.Windows.Tests/WinForge.Platform.Windows.Tests.csproj" />

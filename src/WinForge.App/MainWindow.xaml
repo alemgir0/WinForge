@@ -19,6 +19,9 @@
         <DataTemplate DataType="{x:Type vm:PrintersViewModel}">
             <views:PrintersView />
         </DataTemplate>
+        <DataTemplate DataType="{x:Type vm:PrinterDetailsViewModel}">
+            <views:PrinterDetailsView />
+        </DataTemplate>
         <DataTemplate DataType="{x:Type vm:ComingSoonViewModel}">
             <views:ComingSoonView />
         </DataTemplate>

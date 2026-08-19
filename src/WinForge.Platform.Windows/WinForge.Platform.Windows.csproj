@@ -2,10 +2,12 @@
 
   <ItemGroup>
     <ProjectReference Include="..\WinForge.Core\WinForge.Core.csproj" />
+    <InternalsVisibleTo Include="WinForge.Platform.Windows.Tests" />
   </ItemGroup>
 
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>

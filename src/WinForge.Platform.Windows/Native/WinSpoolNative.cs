@@ -28,6 +28,54 @@ internal struct PRINTER_INFO_2
     public uint AveragePPM;
 }
 
+[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+internal struct DEVMODEW
+{
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+    public string dmDeviceName;
+    public ushort dmSpecVersion;
+    public ushort dmDriverVersion;
+    public ushort dmSize;
+    public ushort dmDriverExtra;
+    public uint dmFields;
+    public short dmOrientation;
+    public short dmPaperSize;
+    public short dmPaperLength;
+    public short dmPaperWidth;
+    public short dmScale;
+    public short dmCopies;
+    public short dmDefaultSource;
+    public short dmPrintQuality;
+    public short dmColor;
+    public short dmDuplex;
+    public short dmYResolution;
+    public short dmTTOption;
+    public short dmCollate;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+    public string dmFormName;
+    public ushort dmLogPixels;
+    public uint dmBitsPerPel;
+    public uint dmPelsWidth;
+    public uint dmPelsHeight;
+    public uint dmNup;
+    public uint dmDisplayFrequency;
+    public uint dmICMMethod;
+    public uint dmICMIntent;
+    public uint dmMediaType;
+    public uint dmDitherType;
+    public uint dmReserved1;
+    public uint dmReserved2;
+    public uint dmPanningWidth;
+    public uint dmPanningHeight;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct POINT
+{
+    public int x;
+    public int y;
+}
+
 [Flags]
 internal enum PrinterAttributes : uint
 {
@@ -62,6 +110,40 @@ internal static partial class WinSpoolNative
     public const int ERROR_FILE_NOT_FOUND = 2;
     public const int ERROR_INSUFFICIENT_BUFFER = 122;
 
+    public const uint DM_OUT_BUFFER = 2; // Copy current settings to output buffer
+
+    // DeviceCapabilities capabilities constants (wingdi.h)
+    public const ushort DC_FIELDS = 1;
+    public const ushort DC_PAPERS = 2;
+    public const ushort DC_PAPERSIZE = 3;
+    public const ushort DC_MINEXTENT = 4;
+    public const ushort DC_MAXEXTENT = 5;
+    public const ushort DC_BINS = 6;
+    public const ushort DC_DUPLEX = 7;
+    public const ushort DC_SIZE = 8;
+    public const ushort DC_EXTRA = 9;
+    public const ushort DC_VERSION = 10;
+    public const ushort DC_DRIVER = 11;
+    public const ushort DC_BINNAMES = 12;
+    public const ushort DC_ENUMRESOLUTIONS = 13;
+    public const ushort DC_FILEDEPENDENCIES = 14;
+    public const ushort DC_TRUETYPE = 15;
+    public const ushort DC_PAPERNAMES = 16;
+    public const ushort DC_ORIENTATION = 17;
+    public const ushort DC_COPIES = 18;
+    public const ushort DC_COLLATE = 22;
+    public const ushort DC_MEDIAREADY = 29;
+    public const ushort DC_COLORDEVICE = 32;
+    public const ushort DC_NUP = 33;
+    public const ushort DC_MEDIATYPENAMES = 34;
+    public const ushort DC_MEDIATYPES = 35;
+
+    // Standard DEVMODE media types (wingdi.h)
+    public const uint DMMEDIA_STANDARD = 1;
+    public const uint DMMEDIA_TRANSPARENCY = 2;
+    public const uint DMMEDIA_GLOSSY = 3;
+    public const uint DMMEDIA_USER = 256;
+
     [LibraryImport("winspool.drv", EntryPoint = "EnumPrintersW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool EnumPrinters(
@@ -78,4 +160,41 @@ internal static partial class WinSpoolNative
     public static partial bool GetDefaultPrinter(
         IntPtr pszBuffer,
         ref uint pcchBuffer);
+
+    [LibraryImport("winspool.drv", EntryPoint = "OpenPrinterW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool OpenPrinter(
+        string pPrinterName,
+        out SafePrinterHandle phPrinter,
+        IntPtr pDefault);
+
+    [LibraryImport("winspool.drv", EntryPoint = "ClosePrinter", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool ClosePrinter(IntPtr hPrinter);
+
+    [LibraryImport("winspool.drv", EntryPoint = "GetPrinterW", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool GetPrinter(
+        SafePrinterHandle hPrinter,
+        uint level,
+        IntPtr pPrinter,
+        uint cbBuf,
+        out uint pcbNeeded);
+
+    [LibraryImport("winspool.drv", EntryPoint = "DocumentPropertiesW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    public static partial int DocumentProperties(
+        IntPtr hWnd,
+        SafePrinterHandle hPrinter,
+        string pDeviceName,
+        IntPtr pDevModeOutput,
+        IntPtr pDevModeInput,
+        uint fMode);
+
+    [LibraryImport("winspool.drv", EntryPoint = "DeviceCapabilitiesW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    public static partial int DeviceCapabilities(
+        string pDevice,
+        string? pPort,
+        ushort fwCapability,
+        IntPtr pOutput,
+        IntPtr pDevMode);
 }

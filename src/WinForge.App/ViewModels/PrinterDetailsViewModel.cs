@@ -1,0 +1,368 @@
+using System.Windows;
+using System.Windows.Input;
+using WinForge.App.Presentation;
+using WinForge.Core.Printing;
+using WinForge.Modules.Printers;
+
+namespace WinForge.App.ViewModels;
+
+/// <summary>
+/// ViewModel managing read-only printer details, DEVMODE configuration, driver capabilities,
+/// PrintTicket diagnostics, and multi-layer comparisons.
+/// </summary>
+public sealed class PrinterDetailsViewModel : ObservableObject
+{
+    private readonly PrinterDetailsService _detailsService;
+    private readonly Action _onBack;
+    private bool _isLoading;
+    private string? _errorMessage;
+    private PrinterDetailsSnapshot? _snapshot;
+
+    public PrinterDetailsViewModel(
+        PrinterDetailsService detailsService,
+        string printerName,
+        Action onBack)
+    {
+        _detailsService = detailsService ?? throw new ArgumentNullException(nameof(detailsService));
+        PrinterName = printerName ?? throw new ArgumentNullException(nameof(printerName));
+        _onBack = onBack ?? throw new ArgumentNullException(nameof(onBack));
+
+        BackCommand = new RelayCommand(_onBack);
+        RefreshCommand = new AsyncRelayCommand(() => LoadDetailsAsync());
+    }
+
+    public string PrinterName { get; }
+
+    public bool IsLoading
+    {
+        get => _isLoading;
+        private set => SetField(ref _isLoading, value);
+    }
+
+    public string? ErrorMessage
+    {
+        get => _errorMessage;
+        private set
+        {
+            if (SetField(ref _errorMessage, value))
+            {
+                OnPropertyChanged(nameof(HasError));
+            }
+        }
+    }
+
+    public bool HasError => !string.IsNullOrEmpty(ErrorMessage);
+
+    public PrinterDetailsSnapshot? Snapshot
+    {
+        get => _snapshot;
+        private set
+        {
+            if (SetField(ref _snapshot, value))
+            {
+                NotifyAllProperties();
+            }
+        }
+    }
+
+    public ICommand BackCommand { get; }
+    public AsyncRelayCommand RefreshCommand { get; }
+
+    // Queue properties
+    public bool IsDefault => Snapshot?.QueueInfo.IsDefault ?? false;
+    public string StatusText => Snapshot != null ? PrinterStatusFormatter.ToDisplayStatus(Snapshot.QueueInfo.Status) : "Unknown";
+    public PrinterStatusSeverity StatusSeverity => Snapshot != null ? PrinterStatusFormatter.GetStatusInfo(Snapshot.QueueInfo.Status).Severity : PrinterStatusSeverity.Normal;
+    public string? DriverName => Snapshot?.QueueInfo.DriverName;
+    public bool HasDriverName => !string.IsNullOrWhiteSpace(DriverName);
+    public string? PortName => Snapshot?.QueueInfo.PortName;
+    public string PortDisplayName => PortFormatter.Format(PortName);
+    public bool HasPortName => !string.IsNullOrWhiteSpace(PortName);
+    public string JobCountText => (Snapshot?.QueueInfo.JobCount ?? 0) == 1 ? "1 job" : $"{Snapshot?.QueueInfo.JobCount ?? 0} jobs";
+    public string? Location => Snapshot?.QueueInfo.Location;
+    public bool HasLocation => !string.IsNullOrWhiteSpace(Location);
+    public string? ShareName => Snapshot?.QueueInfo.ShareName;
+    public bool HasShareName => !string.IsNullOrWhiteSpace(ShareName);
+    public string? PrintProcessor => Snapshot?.QueueInfo.PrintProcessor;
+    public bool HasPrintProcessor => !string.IsNullOrWhiteSpace(PrintProcessor);
+    public string? DataType => Snapshot?.QueueInfo.DataType;
+    public bool HasDataType => !string.IsNullOrWhiteSpace(DataType);
+
+    // Active DEVMODE Configuration properties
+    public bool HasDevMode => Snapshot?.Configuration.HasDevMode ?? false;
+
+    public string OrientationDisplay => Snapshot?.Configuration.Orientation switch
+    {
+        PrinterOrientation.Portrait => "Portrait",
+        PrinterOrientation.Landscape => "Landscape",
+        _ => "Unknown / Unspecified"
+    };
+
+    public string PaperDisplay
+    {
+        get
+        {
+            if (Snapshot?.Configuration.Paper == null)
+            {
+                return "Unknown / Default";
+            }
+
+            var paper = Snapshot.Configuration.Paper;
+            var matchedPaper = Snapshot.Capabilities.SupportedPaperSizes.FirstOrDefault(p => p.RawKind == paper.RawKind);
+            string baseName = (matchedPaper != null && !string.IsNullOrWhiteSpace(matchedPaper.Name))
+                ? matchedPaper.Name
+                : paper.Name;
+
+            string? dimDisplay = paper.DimensionsDisplay ?? matchedPaper?.DimensionsDisplay;
+            if (!string.IsNullOrEmpty(dimDisplay))
+            {
+                return $"{baseName} ({dimDisplay})";
+            }
+
+            return baseName;
+        }
+    }
+
+    public string RawPaperCodeDisplay => Snapshot?.Configuration.Paper != null
+        ? $"ID {Snapshot.Configuration.Paper.RawKind}"
+        : "N/A";
+
+    public string InputSourceDisplay => Snapshot?.Configuration.InputSource?.DisplayName ?? "Unknown / Default";
+    public string StandardBinSemanticDisplay => Snapshot?.Configuration.InputSource?.StandardName ?? "N/A";
+    public string DriverBinNameDisplay => Snapshot?.Configuration.InputSource?.DriverName ?? "None / Standard";
+    public string RawBinCodeDisplay => Snapshot?.Configuration.InputSource != null
+        ? $"ID {Snapshot.Configuration.InputSource.RawId}"
+        : "N/A";
+
+    public string MediaTypeDisplay => Snapshot?.Configuration.MediaType?.DisplayName ?? "Unknown / Unspecified";
+    public string StandardMediaSemanticDisplay => Snapshot?.Configuration.MediaType?.StandardName ?? "N/A";
+    public string DriverMediaNameDisplay => Snapshot?.Configuration.MediaType?.DriverName ?? "None / Standard";
+    public string RawMediaCodeDisplay => Snapshot?.Configuration.MediaType != null
+        ? $"ID {Snapshot.Configuration.MediaType.RawId}"
+        : "N/A";
+
+    public string FormNameDisplay => !string.IsNullOrWhiteSpace(Snapshot?.Configuration.FormName)
+        ? Snapshot!.Configuration.FormName!
+        : "Unspecified";
+
+    public string DuplexDisplay => Snapshot?.Configuration.Duplex switch
+    {
+        PrinterDuplex.Simplex => "Single-sided (Simplex)",
+        PrinterDuplex.Vertical => "Double-sided (Long edge / Vertical)",
+        PrinterDuplex.Horizontal => "Double-sided (Short edge / Horizontal)",
+        _ => "Unknown / Unspecified"
+    };
+
+    public string ColorDisplay => Snapshot?.Configuration.Color switch
+    {
+        PrinterColorMode.Color => "Color",
+        PrinterColorMode.Monochrome => "Monochrome / Grayscale",
+        _ => "Unknown / Unspecified"
+    };
+
+    public string CopiesDisplay => Snapshot?.Configuration.Copies.HasValue == true
+        ? $"{Snapshot.Configuration.Copies.Value} {(Snapshot.Configuration.Copies.Value == 1 ? "copy" : "copies")}"
+        : "Default (1 copy)";
+
+    public string ScaleDisplay => Snapshot?.Configuration.Scale.HasValue == true
+        ? $"{Snapshot.Configuration.Scale.Value}%"
+        : "100% (Normal)";
+
+    public string QualityDisplay => Snapshot?.Configuration.PrintQuality ?? "Driver Default";
+
+    // Capabilities properties
+    public IReadOnlyList<PrinterPaperSize> SupportedPapers => Snapshot?.Capabilities.SupportedPaperSizes ?? Array.Empty<PrinterPaperSize>();
+    public bool HasSupportedPapers => SupportedPapers.Count > 0;
+
+    public IReadOnlyList<PrinterInputSource> SupportedTrays => Snapshot?.Capabilities.SupportedInputSources ?? Array.Empty<PrinterInputSource>();
+    public bool HasSupportedTrays => SupportedTrays.Count > 0;
+
+    public IReadOnlyList<PrinterMediaType> SupportedMediaTypes => Snapshot?.Capabilities.SupportedMediaTypes ?? Array.Empty<PrinterMediaType>();
+    public bool HasSupportedMediaTypes => SupportedMediaTypes.Count > 0;
+
+    public IReadOnlyList<string> ReadyMediaForms => Snapshot?.Capabilities.ReadyMediaForms ?? Array.Empty<string>();
+    public bool HasReadyMediaForms => ReadyMediaForms.Count > 0;
+
+    public string DuplexCapabilityDisplay => Snapshot?.Capabilities.SupportsDuplex switch
+    {
+        true => "Supported (Hardware Duplexer)",
+        false => "Not supported (Manual duplex only)",
+        null => "Unknown / Not reported by driver"
+    };
+
+    public string ColorCapabilityDisplay => Snapshot?.Capabilities.SupportsColor switch
+    {
+        true => "Color capable",
+        false => "Monochrome only",
+        null => "Unknown / Not reported by driver"
+    };
+
+    public string CollateCapabilityDisplay => Snapshot?.Capabilities.SupportsCollate switch
+    {
+        true => "Supported",
+        false => "Not supported",
+        null => "Unknown"
+    };
+
+    public string MaxCopiesDisplay => Snapshot?.Capabilities.MaxCopies.HasValue == true
+        ? $"{Snapshot.Capabilities.MaxCopies.Value} copies"
+        : "Unknown / Not reported";
+
+    // Multi-layer Comparison properties
+    public IReadOnlyList<LayerComparisonItem> ComparisonItems => Snapshot?.ComparisonItems ?? Array.Empty<LayerComparisonItem>();
+    public bool HasComparisonItems => ComparisonItems.Count > 0;
+
+    // PrintTicket Diagnostics properties
+    public PrintTicketDiagnosticsSnapshot? PrintTicketDiagnostics => Snapshot?.PrintTicketDiagnostics;
+    public bool HasPrintTicketDiagnostics => PrintTicketDiagnostics?.IsAvailable == true;
+
+    // Technical / Diagnostics properties
+    public int PublicDevModeSize => Snapshot?.Configuration.PublicDevModeSize ?? 0;
+    public int DriverPrivateDataSize => Snapshot?.Configuration.DriverPrivateDataSize ?? 0;
+    public string DevModeFieldsHex => Snapshot != null ? $"0x{(uint)Snapshot.Configuration.Fields:X8}" : "0x00000000";
+
+    public IReadOnlyList<string> ActiveDevModeFields
+    {
+        get
+        {
+            if (Snapshot == null) return Array.Empty<string>();
+            var fields = Snapshot.Configuration.Fields;
+            var list = new List<string>();
+            foreach (DevModeFields val in Enum.GetValues<DevModeFields>())
+            {
+                if (val != DevModeFields.None && (fields & val) == val)
+                {
+                    list.Add(val.ToString());
+                }
+            }
+            return list;
+        }
+    }
+
+    public IReadOnlyList<string> DiagnosticWarnings
+    {
+        get
+        {
+            if (Snapshot == null) return Array.Empty<string>();
+            var all = new List<string>();
+            all.AddRange(Snapshot.Configuration.DiagnosticWarnings);
+            all.AddRange(Snapshot.Capabilities.DiagnosticWarnings);
+            if (Snapshot.PrintTicketDiagnostics != null)
+            {
+                all.AddRange(Snapshot.PrintTicketDiagnostics.DiagnosticWarnings);
+            }
+            return all;
+        }
+    }
+
+    public bool HasDiagnosticWarnings => DiagnosticWarnings.Count > 0;
+
+    public async Task LoadDetailsAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            UpdateUi(() =>
+            {
+                IsLoading = true;
+                ErrorMessage = null;
+            });
+
+            var snapshot = await _detailsService.GetPrinterDetailsAsync(PrinterName, cancellationToken).ConfigureAwait(false);
+
+            UpdateUi(() =>
+            {
+                Snapshot = snapshot;
+            });
+        }
+        catch (OperationCanceledException)
+        {
+            // Cancelled
+        }
+        catch (Exception ex)
+        {
+            UpdateUi(() =>
+            {
+                ErrorMessage = $"Failed to load printer diagnostics: {ex.Message}";
+            });
+        }
+        finally
+        {
+            UpdateUi(() =>
+            {
+                IsLoading = false;
+            });
+        }
+    }
+
+    private void NotifyAllProperties()
+    {
+        OnPropertyChanged(nameof(IsDefault));
+        OnPropertyChanged(nameof(StatusText));
+        OnPropertyChanged(nameof(StatusSeverity));
+        OnPropertyChanged(nameof(DriverName));
+        OnPropertyChanged(nameof(HasDriverName));
+        OnPropertyChanged(nameof(PortName));
+        OnPropertyChanged(nameof(PortDisplayName));
+        OnPropertyChanged(nameof(HasPortName));
+        OnPropertyChanged(nameof(JobCountText));
+        OnPropertyChanged(nameof(Location));
+        OnPropertyChanged(nameof(HasLocation));
+        OnPropertyChanged(nameof(ShareName));
+        OnPropertyChanged(nameof(HasShareName));
+        OnPropertyChanged(nameof(PrintProcessor));
+        OnPropertyChanged(nameof(HasPrintProcessor));
+        OnPropertyChanged(nameof(DataType));
+        OnPropertyChanged(nameof(HasDataType));
+        OnPropertyChanged(nameof(HasDevMode));
+        OnPropertyChanged(nameof(OrientationDisplay));
+        OnPropertyChanged(nameof(PaperDisplay));
+        OnPropertyChanged(nameof(RawPaperCodeDisplay));
+        OnPropertyChanged(nameof(InputSourceDisplay));
+        OnPropertyChanged(nameof(StandardBinSemanticDisplay));
+        OnPropertyChanged(nameof(DriverBinNameDisplay));
+        OnPropertyChanged(nameof(RawBinCodeDisplay));
+        OnPropertyChanged(nameof(MediaTypeDisplay));
+        OnPropertyChanged(nameof(StandardMediaSemanticDisplay));
+        OnPropertyChanged(nameof(DriverMediaNameDisplay));
+        OnPropertyChanged(nameof(RawMediaCodeDisplay));
+        OnPropertyChanged(nameof(FormNameDisplay));
+        OnPropertyChanged(nameof(DuplexDisplay));
+        OnPropertyChanged(nameof(ColorDisplay));
+        OnPropertyChanged(nameof(CopiesDisplay));
+        OnPropertyChanged(nameof(ScaleDisplay));
+        OnPropertyChanged(nameof(QualityDisplay));
+        OnPropertyChanged(nameof(SupportedPapers));
+        OnPropertyChanged(nameof(HasSupportedPapers));
+        OnPropertyChanged(nameof(SupportedTrays));
+        OnPropertyChanged(nameof(HasSupportedTrays));
+        OnPropertyChanged(nameof(SupportedMediaTypes));
+        OnPropertyChanged(nameof(HasSupportedMediaTypes));
+        OnPropertyChanged(nameof(ReadyMediaForms));
+        OnPropertyChanged(nameof(HasReadyMediaForms));
+        OnPropertyChanged(nameof(DuplexCapabilityDisplay));
+        OnPropertyChanged(nameof(ColorCapabilityDisplay));
+        OnPropertyChanged(nameof(CollateCapabilityDisplay));
+        OnPropertyChanged(nameof(MaxCopiesDisplay));
+        OnPropertyChanged(nameof(ComparisonItems));
+        OnPropertyChanged(nameof(HasComparisonItems));
+        OnPropertyChanged(nameof(PrintTicketDiagnostics));
+        OnPropertyChanged(nameof(HasPrintTicketDiagnostics));
+        OnPropertyChanged(nameof(PublicDevModeSize));
+        OnPropertyChanged(nameof(DriverPrivateDataSize));
+        OnPropertyChanged(nameof(DevModeFieldsHex));
+        OnPropertyChanged(nameof(ActiveDevModeFields));
+        OnPropertyChanged(nameof(DiagnosticWarnings));
+        OnPropertyChanged(nameof(HasDiagnosticWarnings));
+    }
+
+    private static void UpdateUi(Action action)
+    {
+        if (Application.Current?.Dispatcher != null && !Application.Current.Dispatcher.CheckAccess())
+        {
+            Application.Current.Dispatcher.Invoke(action);
+        }
+        else
+        {
+            action();
+        }
+    }
+}

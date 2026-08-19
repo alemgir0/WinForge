@@ -14,10 +14,14 @@ public partial class App : Application
     {
         base.OnStartup(e);
 
-        var provider = new WindowsPrinterInventoryProvider();
-        var inventoryService = new PrinterInventoryService(provider);
+        var inventoryProvider = new WindowsPrinterInventoryProvider();
+        var configurationProvider = new WindowsPrinterConfigurationProvider();
+
+        var inventoryService = new PrinterInventoryService(inventoryProvider);
+        var detailsService = new PrinterDetailsService(inventoryProvider, configurationProvider);
+
         var printersVm = new PrintersViewModel(inventoryService);
-        var mainVm = new MainWindowViewModel(printersVm);
+        var mainVm = new MainWindowViewModel(printersVm, detailsService);
 
         var mainWindow = new MainWindow
         {

@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Windows;
+using System.Windows.Input;
 using WinForge.App.Presentation;
 using WinForge.Modules.Printers;
 
@@ -21,7 +22,23 @@ public sealed class PrintersViewModel : ObservableObject
         _inventoryService = inventoryService ?? throw new ArgumentNullException(nameof(inventoryService));
         Printers = new ObservableCollection<PrinterItemViewModel>();
         RefreshCommand = new AsyncRelayCommand(() => RefreshAsync());
+        OpenDetailsCommand = new RelayCommand(param =>
+        {
+            string? printerName = param switch
+            {
+                PrinterItemViewModel item => item.Name,
+                string name => name,
+                _ => null
+            };
+
+            if (!string.IsNullOrWhiteSpace(printerName))
+            {
+                RequestOpenDetails?.Invoke(printerName);
+            }
+        });
     }
+
+    public event Action<string>? RequestOpenDetails;
 
     public ObservableCollection<PrinterItemViewModel> Printers { get; }
 
@@ -63,6 +80,8 @@ public sealed class PrintersViewModel : ObservableObject
     public bool IsEmpty => !IsLoading && !HasError && Printers.Count == 0;
 
     public AsyncRelayCommand RefreshCommand { get; }
+
+    public ICommand OpenDetailsCommand { get; }
 
     /// <summary>
     /// Refreshes the printer queue inventory asynchronously without blocking the UI.

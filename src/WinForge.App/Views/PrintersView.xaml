@@ -60,7 +60,6 @@
             <Setter Property="Padding" Value="10,4" />
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="FontSize" Value="11.5" />
-            <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
@@ -76,6 +75,41 @@
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
                                 <Setter TargetName="border" Property="Background" Value="#660000" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Details Button Style -->
+        <Style x:Key="DetailsButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="#F0F4F9" />
+            <Setter Property="Foreground" Value="#005FB8" />
+            <Setter Property="BorderBrush" Value="#CCE0F5" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="9,2" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="border"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="3"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="border" Property="Background" Value="#E0EEFA" />
+                                <Setter TargetName="border" Property="BorderBrush" Value="#99C7F0" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="border" Property="Background" Value="#CCE0F5" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -225,22 +259,30 @@
                                         <RowDefinition Height="Auto" />
                                     </Grid.RowDefinitions>
 
-                                    <!-- Row 1: Header (Name + Default on Left, Status Badge on Right) -->
+                                    <!-- Row 1: Header (Name + Default on Left, Status Badge + Details on Right) -->
                                     <DockPanel Grid.Row="0" Margin="0,0,0,5" LastChildFill="True">
-                                        <!-- Status Badge Aligned Right -->
-                                        <Border DockPanel.Dock="Right"
-                                                Background="{Binding StatusSeverity, Converter={StaticResource SeverityToBg}}"
-                                                BorderBrush="{Binding StatusSeverity, Converter={StaticResource SeverityToBorder}}"
-                                                BorderThickness="1"
-                                                CornerRadius="3"
-                                                Padding="7,1.5"
-                                                Margin="10,0,0,0"
-                                                VerticalAlignment="Center">
-                                            <TextBlock Text="{Binding StatusText}"
-                                                       Foreground="{Binding StatusSeverity, Converter={StaticResource SeverityToFg}}"
-                                                       FontWeight="SemiBold"
-                                                       FontSize="11" />
-                                        </Border>
+                                        <!-- Actions on Right: Status Badge & Details Button -->
+                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Border Background="{Binding StatusSeverity, Converter={StaticResource SeverityToBg}}"
+                                                    BorderBrush="{Binding StatusSeverity, Converter={StaticResource SeverityToBorder}}"
+                                                    BorderThickness="1"
+                                                    CornerRadius="3"
+                                                    Padding="7,1.5"
+                                                    Margin="10,0,0,0"
+                                                    VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding StatusText}"
+                                                           Foreground="{Binding StatusSeverity, Converter={StaticResource SeverityToFg}}"
+                                                           FontWeight="SemiBold"
+                                                           FontSize="11" />
+                                            </Border>
+
+                                            <Button Content="Details"
+                                                    Command="{Binding DataContext.OpenDetailsCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    CommandParameter="{Binding}"
+                                                    Style="{StaticResource DetailsButtonStyle}"
+                                                    Margin="8,0,0,0"
+                                                    VerticalAlignment="Center" />
+                                        </StackPanel>
 
                                         <!-- Printer Name + Default Badge -->
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">

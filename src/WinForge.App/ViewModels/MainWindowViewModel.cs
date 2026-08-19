@@ -1,5 +1,6 @@
 using System.Windows.Input;
 using WinForge.App.Presentation;
+using WinForge.Modules.Printers;
 
 namespace WinForge.App.ViewModels;
 
@@ -8,14 +9,19 @@ namespace WinForge.App.ViewModels;
 /// </summary>
 public sealed class MainWindowViewModel : ObservableObject
 {
+    private readonly PrinterDetailsService _printerDetailsService;
     private object _currentViewModel;
     private NavigationItemViewModel _selectedNavigationItem;
 
-    public MainWindowViewModel(PrintersViewModel printersViewModel)
+    public MainWindowViewModel(PrintersViewModel printersViewModel, PrinterDetailsService printerDetailsService)
     {
         ArgumentNullException.ThrowIfNull(printersViewModel);
+        ArgumentNullException.ThrowIfNull(printerDetailsService);
 
         PrintersVm = printersViewModel;
+        _printerDetailsService = printerDetailsService;
+
+        PrintersVm.RequestOpenDetails += OpenPrinterDetails;
 
         var dashboardItem = new NavigationItemViewModel("Dashboard", new ComingSoonViewModel("Dashboard", "System health overview, recent actions, and quick IT diagnostics."));
         var appsItem = new NavigationItemViewModel("Apps", new ComingSoonViewModel("Apps", "Installed software inventory, application management, and deployment tools."));
@@ -84,5 +90,15 @@ public sealed class MainWindowViewModel : ObservableObject
         _selectedNavigationItem = navItem;
         OnPropertyChanged(nameof(SelectedNavigationItem));
         CurrentViewModel = navItem.TargetViewModel;
+    }
+
+    public void OpenPrinterDetails(string printerName)
+    {
+        var detailsVm = new PrinterDetailsViewModel(
+            _printerDetailsService,
+            printerName,
+            onBack: () => CurrentViewModel = PrintersVm);
+
+        CurrentViewModel = detailsVm;
     }
 }

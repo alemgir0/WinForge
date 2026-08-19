@@ -122,4 +122,26 @@ public sealed class PrintersViewModelTests
 
         Assert.Equal(1, callCount);
     }
+
+    [Fact]
+    public void OpenDetailsCommand_TriggersRequestOpenDetailsEvent()
+    {
+        var provider = new FakePrinterInventoryProvider([]);
+        var service = new PrinterInventoryService(provider);
+        var vm = new PrintersViewModel(service);
+
+        string? requestedName = null;
+        vm.RequestOpenDetails += name => requestedName = name;
+
+        var item = new PrinterItemViewModel(new PrinterQueueInfo { Name = "Canon MF750C", Status = PrinterQueueStatus.None, JobCount = 0 });
+        vm.OpenDetailsCommand.Execute(item);
+
+        Assert.Equal("Canon MF750C", requestedName);
+
+        // Also test passing string directly
+        string? requestedString = null;
+        vm.RequestOpenDetails += name => requestedString = name;
+        vm.OpenDetailsCommand.Execute("HP LaserJet");
+        Assert.Equal("HP LaserJet", requestedString);
+    }
 }

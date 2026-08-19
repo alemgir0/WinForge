@@ -1,0 +1,12 @@
+
+# .NET build artifacts
+**/bin/
+**/obj/
+
+# Visual Studio / IDE generated files
+.vs/
+*.user
+*.suo
+
+# Test output
+TestResults/

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using WinForge.Core.Printing;
 using WinForge.Platform.Windows.Printing;
 using Xunit.Abstractions;
 
@@ -110,6 +111,45 @@ public sealed class WindowsPrinterConfigurationProviderIntegrationTests
 
             Assert.Equal(printer.Name, config.PrinterName);
             Assert.Equal(printer.Name, caps.PrinterName);
+        }
+    }
+
+    [WindowsIntegrationFact]
+    public async Task ValidateA4JobAsync_WhenOptedIn_ValidatesRealPrintTicketsWithoutPrinting()
+    {
+        var inventoryProvider = new WindowsPrinterInventoryProvider();
+        var printProvider = new WindowsPrinterDiagnosticPrintProvider();
+
+        var printers = await inventoryProvider.GetPrintersAsync();
+        Assert.NotNull(printers);
+
+        _output.WriteLine($"\n=== Testing A4 Diagnostic Print Validation (Read-Only) for {printers.Count} queues ===");
+
+        foreach (var printer in printers)
+        {
+            var req = DiagnosticPrintRequest.CreateStandardA4(printer.Name);
+            var sw = Stopwatch.StartNew();
+            var valResult = await printProvider.ValidateAsync(req);
+            sw.Stop();
+
+            _output.WriteLine($"\n--- Queue: '{printer.Name}' ({sw.ElapsedMilliseconds} ms) ---");
+            _output.WriteLine($"  IsValid: {valResult.IsValid} | ConflictStatus: {valResult.ConflictStatus}");
+
+            foreach (var comp in valResult.SettingComparisons)
+            {
+                _output.WriteLine($"    - {comp.SettingName,-14} | Requested: {comp.RequestedValue,-22} | Validated: {comp.ValidatedValue,-22} | Status: {comp.Status}");
+                if (!string.IsNullOrWhiteSpace(comp.Notes))
+                {
+                    _output.WriteLine($"        Notes: {comp.Notes}");
+                }
+            }
+
+            if (valResult.ValidationWarnings.Count > 0)
+            {
+                _output.WriteLine($"  Validation Warnings: {string.Join("; ", valResult.ValidationWarnings)}");
+            }
+
+            Assert.Equal(printer.Name, valResult.PrinterName);
         }
     }
 }

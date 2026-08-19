@@ -10,16 +10,22 @@ namespace WinForge.App.ViewModels;
 public sealed class MainWindowViewModel : ObservableObject
 {
     private readonly PrinterDetailsService _printerDetailsService;
+    private readonly DiagnosticPrintService _diagnosticPrintService;
     private object _currentViewModel;
     private NavigationItemViewModel _selectedNavigationItem;
 
-    public MainWindowViewModel(PrintersViewModel printersViewModel, PrinterDetailsService printerDetailsService)
+    public MainWindowViewModel(
+        PrintersViewModel printersViewModel,
+        PrinterDetailsService printerDetailsService,
+        DiagnosticPrintService diagnosticPrintService)
     {
         ArgumentNullException.ThrowIfNull(printersViewModel);
         ArgumentNullException.ThrowIfNull(printerDetailsService);
+        ArgumentNullException.ThrowIfNull(diagnosticPrintService);
 
         PrintersVm = printersViewModel;
         _printerDetailsService = printerDetailsService;
+        _diagnosticPrintService = diagnosticPrintService;
 
         PrintersVm.RequestOpenDetails += OpenPrinterDetails;
 
@@ -96,6 +102,7 @@ public sealed class MainWindowViewModel : ObservableObject
     {
         var detailsVm = new PrinterDetailsViewModel(
             _printerDetailsService,
+            _diagnosticPrintService,
             printerName,
             onBack: () => CurrentViewModel = PrintersVm);
 

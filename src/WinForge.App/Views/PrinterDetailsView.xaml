@@ -9,7 +9,7 @@
              mc:Ignorable="d"
              d:DataContext="{d:DesignInstance Type=vm:PrinterDetailsViewModel}"
              FontFamily="Segoe UI"
-             d:DesignHeight="1100" d:DesignWidth="900"
+             d:DesignHeight="1300" d:DesignWidth="900"
              Loaded="OnViewLoaded">
     <UserControl.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis" />
@@ -39,12 +39,12 @@
             </Setter>
         </Style>
 
-        <!-- Refresh Button Style -->
-        <Style x:Key="RefreshButtonStyle" TargetType="Button">
+        <!-- Primary Action Button Style -->
+        <Style x:Key="PrimaryActionButtonStyle" TargetType="Button">
             <Setter Property="Background" Value="#005FB8" />
             <Setter Property="Foreground" Value="#FFFFFF" />
             <Setter Property="BorderThickness" Value="0" />
-            <Setter Property="Padding" Value="12,5" />
+            <Setter Property="Padding" Value="14,6" />
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="FontSize" Value="12" />
             <Setter Property="Cursor" Value="Hand" />
@@ -67,6 +67,44 @@
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter TargetName="border" Property="Background" Value="#CCCCCC" />
                                 <Setter Property="Foreground" Value="#777777" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Secondary Outline Button Style -->
+        <Style x:Key="SecondaryActionButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="#FFFFFF" />
+            <Setter Property="Foreground" Value="#005FB8" />
+            <Setter Property="BorderBrush" Value="#005FB8" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="14,5" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="border"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="3"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="border" Property="Background" Value="#F0F6FC" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="border" Property="Background" Value="#E1EDF9" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="border" Property="BorderBrush" Value="#CCCCCC" />
+                                <Setter Property="Foreground" Value="#888888" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -135,7 +173,7 @@
                 <Button DockPanel.Dock="Right"
                         Content="Refresh"
                         Command="{Binding RefreshCommand}"
-                        Style="{StaticResource RefreshButtonStyle}"
+                        Style="{StaticResource PrimaryActionButtonStyle}"
                         VerticalAlignment="Center" />
             </DockPanel>
         </StackPanel>
@@ -202,6 +240,146 @@
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
+                    </StackPanel>
+                </Border>
+
+                <!-- CARD 0: A4 Diagnostic Print Probe -->
+                <Border Background="#FFFFFF"
+                        BorderBrush="#CCE0F5"
+                        BorderThickness="1"
+                        CornerRadius="3"
+                        Padding="14,12"
+                        Margin="0,0,0,10">
+                    <StackPanel>
+                        <DockPanel LastChildFill="False" Margin="0,0,0,6">
+                            <TextBlock DockPanel.Dock="Left"
+                                       Text="A4 Diagnostic Print Probe"
+                                       FontSize="13.5"
+                                       FontWeight="SemiBold"
+                                       Foreground="#004E98" />
+                            <Border DockPanel.Dock="Right"
+                                    Background="#EBF3FC"
+                                    CornerRadius="3"
+                                    Padding="6,1.5">
+                                <TextBlock Text="Controlled Job Probe" FontSize="11" FontWeight="Medium" Foreground="#004E98" />
+                            </Border>
+                        </DockPanel>
+
+                        <TextBlock Text="Validates and optionally prints one controlled A4 test page without changing queue or device defaults."
+                                   FontSize="11.5"
+                                   Foreground="#555555"
+                                   Margin="0,0,0,10" />
+
+                        <!-- Action Buttons Row -->
+                        <WrapPanel Orientation="Horizontal" Margin="0,0,0,10">
+                            <Button Content="Validate A4 Job"
+                                    Command="{Binding ValidateA4Command}"
+                                    Style="{StaticResource SecondaryActionButtonStyle}"
+                                    Margin="0,0,10,6" />
+
+                            <Button Content="Print Diagnostic Page"
+                                    Command="{Binding PrintDiagnosticPageCommand}"
+                                    IsEnabled="{Binding CanPrint}"
+                                    Style="{StaticResource PrimaryActionButtonStyle}"
+                                    Margin="0,0,10,6" />
+                        </WrapPanel>
+
+                        <!-- Validating Indicator -->
+                        <StackPanel Margin="0,0,0,8" Visibility="{Binding IsValidating, Converter={StaticResource BoolToVis}}">
+                            <ProgressBar IsIndeterminate="True" Height="2" Foreground="#005FB8" Background="#E5E5E5" BorderThickness="0" Margin="0,0,0,3" />
+                            <TextBlock Text="Validating A4 job PrintTicket against printer driver..." FontSize="11" Foreground="#666666" FontStyle="Italic" />
+                        </StackPanel>
+
+                        <!-- Printing Indicator -->
+                        <StackPanel Margin="0,0,0,8" Visibility="{Binding IsPrinting, Converter={StaticResource BoolToVis}}">
+                            <ProgressBar IsIndeterminate="True" Height="2" Foreground="#005FB8" Background="#E5E5E5" BorderThickness="0" Margin="0,0,0,3" />
+                            <TextBlock Text="Submitting single A4 diagnostic test page via XPS document writer..." FontSize="11" Foreground="#666666" FontStyle="Italic" />
+                        </StackPanel>
+
+                        <!-- Print Submission Result Message -->
+                        <Border Margin="0,0,0,10"
+                                Padding="10,8"
+                                CornerRadius="3"
+                                BorderThickness="1"
+                                Visibility="{Binding HasPrintResult, Converter={StaticResource BoolToVis}}"
+                                Background="{Binding IsPrintSuccess, Converter={StaticResource SeverityToBg}}"
+                                BorderBrush="{Binding IsPrintSuccess, Converter={StaticResource SeverityToBorder}}">
+                            <StackPanel>
+                                <TextBlock Text="{Binding PrintResultMessage}"
+                                           FontSize="11.5"
+                                           FontWeight="SemiBold"
+                                           Foreground="{Binding IsPrintSuccess, Converter={StaticResource SeverityToFg}}" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Validation Result Comparison Table -->
+                        <StackPanel Visibility="{Binding HasValidated, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="A4 PrintTicket Validation Results:"
+                                       FontWeight="SemiBold"
+                                       FontSize="12"
+                                       Foreground="#222222"
+                                       Margin="0,0,0,6" />
+
+                            <Grid Margin="0,0,0,8" Background="#F8F9FA">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="120" />
+                                    <ColumnDefinition Width="160" />
+                                    <ColumnDefinition Width="180" />
+                                    <ColumnDefinition Width="90" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Setting" FontWeight="SemiBold" FontSize="11" Foreground="#555555" Padding="6,4" />
+                                <TextBlock Grid.Column="1" Text="Requested" FontWeight="SemiBold" FontSize="11" Foreground="#555555" Padding="6,4" />
+                                <TextBlock Grid.Column="2" Text="Driver Validated" FontWeight="SemiBold" FontSize="11" Foreground="#555555" Padding="6,4" />
+                                <TextBlock Grid.Column="3" Text="Status" FontWeight="SemiBold" FontSize="11" Foreground="#555555" Padding="6,4" />
+                                <TextBlock Grid.Column="4" Text="Notes" FontWeight="SemiBold" FontSize="11" Foreground="#555555" Padding="6,4" />
+                            </Grid>
+
+                            <ItemsControl ItemsSource="{Binding ValidationComparisons}" Margin="0,0,0,8">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate DataType="{x:Type core:DiagnosticSettingComparison}">
+                                        <Border BorderBrush="#EEEEEE" BorderThickness="0,0,0,1" Padding="0,4">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="120" />
+                                                    <ColumnDefinition Width="160" />
+                                                    <ColumnDefinition Width="180" />
+                                                    <ColumnDefinition Width="90" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="{Binding SettingName}" FontWeight="SemiBold" FontSize="11" Foreground="#222222" VerticalAlignment="Center" Margin="6,0" />
+                                                <TextBlock Grid.Column="1" Text="{Binding RequestedValue}" FontSize="11" Foreground="#444444" VerticalAlignment="Center" Margin="6,0" />
+                                                <TextBlock Grid.Column="2" Text="{Binding ValidatedValue}" FontSize="11" Foreground="#222222" VerticalAlignment="Center" Margin="6,0" />
+                                                <Border Grid.Column="3" CornerRadius="2" Padding="5,1" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="6,0" Background="#F0F0F0">
+                                                    <TextBlock Text="{Binding Status}" FontSize="10.5" FontWeight="SemiBold" Foreground="#333333" />
+                                                </Border>
+                                                <TextBlock Grid.Column="4" Text="{Binding Notes}" FontSize="10.5" Foreground="#777777" VerticalAlignment="Center" Margin="6,0" TextWrapping="Wrap" />
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+
+                            <!-- Guidance Text Box -->
+                            <Border Background="#F9F9F9" BorderBrush="#E0E0E0" BorderThickness="1" CornerRadius="3" Padding="10,8">
+                                <StackPanel>
+                                    <TextBlock Text="Diagnostic Result Guidance:"
+                                               FontWeight="SemiBold"
+                                               FontSize="11.5"
+                                               Foreground="#444444"
+                                               Margin="0,0,0,4" />
+                                    <TextBlock Text="• If the diagnostic page prints without a printer-panel confirmation, the printer/queue path accepts the controlled A4 job and the original problem is more likely application/job specific."
+                                               FontSize="11"
+                                               Foreground="#555555"
+                                               TextWrapping="Wrap"
+                                               Margin="0,0,0,4" />
+                                    <TextBlock Text="• If the printer still requests paper confirmation on its front LCD panel, device tray/media settings or device policy are more likely involved."
+                                               FontSize="11"
+                                               Foreground="#555555"
+                                               TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
                     </StackPanel>
                 </Border>
 

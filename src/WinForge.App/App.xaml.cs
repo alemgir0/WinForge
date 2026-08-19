@@ -16,12 +16,14 @@ public partial class App : Application
 
         var inventoryProvider = new WindowsPrinterInventoryProvider();
         var configurationProvider = new WindowsPrinterConfigurationProvider();
+        var diagnosticPrintProvider = new WindowsPrinterDiagnosticPrintProvider();
 
         var inventoryService = new PrinterInventoryService(inventoryProvider);
         var detailsService = new PrinterDetailsService(inventoryProvider, configurationProvider);
+        var diagnosticPrintService = new DiagnosticPrintService(diagnosticPrintProvider);
 
         var printersVm = new PrintersViewModel(inventoryService);
-        var mainVm = new MainWindowViewModel(printersVm, detailsService);
+        var mainVm = new MainWindowViewModel(printersVm, detailsService, diagnosticPrintService);
 
         var mainWindow = new MainWindow
         {

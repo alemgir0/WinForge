@@ -6,32 +6,34 @@ namespace WinForge.App.Tests.ViewModels;
 
 public sealed class MainWindowViewModelTests
 {
-    [Fact]
-    public void InitialState_SelectsPrintersByDefault()
+    private static MainWindowViewModel CreateViewModel()
     {
         var inventoryProvider = new FakePrinterInventoryProvider([]);
         var configProvider = new FakePrinterConfigurationProvider();
+        var printProvider = new FakePrinterDiagnosticPrintProvider();
         var inventoryService = new PrinterInventoryService(inventoryProvider);
         var detailsService = new PrinterDetailsService(inventoryProvider, configProvider);
+        var diagnosticPrintService = new DiagnosticPrintService(printProvider);
         var printersVm = new PrintersViewModel(inventoryService);
-        var mainVm = new MainWindowViewModel(printersVm, detailsService);
+        return new MainWindowViewModel(printersVm, detailsService, diagnosticPrintService);
+    }
+
+    [Fact]
+    public void InitialState_SelectsPrintersByDefault()
+    {
+        var mainVm = CreateViewModel();
 
         Assert.NotNull(mainVm.SelectedNavigationItem);
         Assert.Equal("Printers", mainVm.SelectedNavigationItem.Title);
         Assert.True(mainVm.SelectedNavigationItem.IsSelected);
-        Assert.Same(printersVm, mainVm.CurrentViewModel);
+        Assert.Same(mainVm.PrintersVm, mainVm.CurrentViewModel);
         Assert.Equal("v2.0.0-dev", mainVm.AppVersion);
     }
 
     [Fact]
     public void TopNavigationItems_ContainsExpectedModules()
     {
-        var inventoryProvider = new FakePrinterInventoryProvider([]);
-        var configProvider = new FakePrinterConfigurationProvider();
-        var inventoryService = new PrinterInventoryService(inventoryProvider);
-        var detailsService = new PrinterDetailsService(inventoryProvider, configProvider);
-        var printersVm = new PrintersViewModel(inventoryService);
-        var mainVm = new MainWindowViewModel(printersVm, detailsService);
+        var mainVm = CreateViewModel();
 
         var titles = mainVm.TopNavigationItems.Select(x => x.Title).ToList();
         Assert.Equal(["Dashboard", "Apps", "Windows", "Printers", "Network", "System"], titles);
@@ -40,12 +42,7 @@ public sealed class MainWindowViewModelTests
     [Fact]
     public void BottomNavigationItems_ContainsLogs()
     {
-        var inventoryProvider = new FakePrinterInventoryProvider([]);
-        var configProvider = new FakePrinterConfigurationProvider();
-        var inventoryService = new PrinterInventoryService(inventoryProvider);
-        var detailsService = new PrinterDetailsService(inventoryProvider, configProvider);
-        var printersVm = new PrintersViewModel(inventoryService);
-        var mainVm = new MainWindowViewModel(printersVm, detailsService);
+        var mainVm = CreateViewModel();
 
         var titles = mainVm.BottomNavigationItems.Select(x => x.Title).ToList();
         Assert.Equal(["Logs"], titles);
@@ -54,12 +51,7 @@ public sealed class MainWindowViewModelTests
     [Fact]
     public void SelectNavigationItem_SwitchesCurrentViewModel_AndUpdatesIsSelected()
     {
-        var inventoryProvider = new FakePrinterInventoryProvider([]);
-        var configProvider = new FakePrinterConfigurationProvider();
-        var inventoryService = new PrinterInventoryService(inventoryProvider);
-        var detailsService = new PrinterDetailsService(inventoryProvider, configProvider);
-        var printersVm = new PrintersViewModel(inventoryService);
-        var mainVm = new MainWindowViewModel(printersVm, detailsService);
+        var mainVm = CreateViewModel();
 
         var dashboardItem = mainVm.TopNavigationItems.First(x => x.Title == "Dashboard");
         var printersItem = mainVm.TopNavigationItems.First(x => x.Title == "Printers");
@@ -77,18 +69,13 @@ public sealed class MainWindowViewModelTests
         Assert.Equal("Printers", mainVm.SelectedNavigationItem.Title);
         Assert.True(printersItem.IsSelected);
         Assert.False(dashboardItem.IsSelected);
-        Assert.Same(printersVm, mainVm.CurrentViewModel);
+        Assert.Same(mainVm.PrintersVm, mainVm.CurrentViewModel);
     }
 
     [Fact]
     public void OpenPrinterDetails_NavigatesToPrinterDetailsViewModel()
     {
-        var inventoryProvider = new FakePrinterInventoryProvider([]);
-        var configProvider = new FakePrinterConfigurationProvider();
-        var inventoryService = new PrinterInventoryService(inventoryProvider);
-        var detailsService = new PrinterDetailsService(inventoryProvider, configProvider);
-        var printersVm = new PrintersViewModel(inventoryService);
-        var mainVm = new MainWindowViewModel(printersVm, detailsService);
+        var mainVm = CreateViewModel();
 
         mainVm.OpenPrinterDetails("MF750C II Series");
 
@@ -98,6 +85,6 @@ public sealed class MainWindowViewModelTests
 
         // Verify back button switches back to PrintersViewModel
         detailsVm.BackCommand.Execute(null);
-        Assert.Same(printersVm, mainVm.CurrentViewModel);
+        Assert.Same(mainVm.PrintersVm, mainVm.CurrentViewModel);
     }
 }

@@ -8,27 +8,36 @@ namespace WinForge.App.ViewModels;
 
 /// <summary>
 /// ViewModel managing read-only printer details, DEVMODE configuration, driver capabilities,
-/// PrintTicket diagnostics, and multi-layer comparisons.
+/// PrintTicket diagnostics, multi-layer comparisons, and controlled A4 diagnostic print probes.
 /// </summary>
 public sealed class PrinterDetailsViewModel : ObservableObject
 {
     private readonly PrinterDetailsService _detailsService;
+    private readonly DiagnosticPrintService _diagnosticPrintService;
     private readonly Action _onBack;
     private bool _isLoading;
+    private bool _isValidating;
+    private bool _isPrinting;
     private string? _errorMessage;
     private PrinterDetailsSnapshot? _snapshot;
+    private DiagnosticPrintValidationResult? _validationResult;
+    private DiagnosticPrintResult? _printResult;
 
     public PrinterDetailsViewModel(
         PrinterDetailsService detailsService,
+        DiagnosticPrintService diagnosticPrintService,
         string printerName,
         Action onBack)
     {
         _detailsService = detailsService ?? throw new ArgumentNullException(nameof(detailsService));
+        _diagnosticPrintService = diagnosticPrintService ?? throw new ArgumentNullException(nameof(diagnosticPrintService));
         PrinterName = printerName ?? throw new ArgumentNullException(nameof(printerName));
         _onBack = onBack ?? throw new ArgumentNullException(nameof(onBack));
 
         BackCommand = new RelayCommand(_onBack);
         RefreshCommand = new AsyncRelayCommand(() => LoadDetailsAsync());
+        ValidateA4Command = new AsyncRelayCommand(() => ValidateA4JobAsync());
+        PrintDiagnosticPageCommand = new AsyncRelayCommand(() => PrintDiagnosticPageAsync());
     }
 
     public string PrinterName { get; }
@@ -36,7 +45,37 @@ public sealed class PrinterDetailsViewModel : ObservableObject
     public bool IsLoading
     {
         get => _isLoading;
-        private set => SetField(ref _isLoading, value);
+        private set
+        {
+            if (SetField(ref _isLoading, value))
+            {
+                OnPropertyChanged(nameof(CanPrint));
+            }
+        }
+    }
+
+    public bool IsValidating
+    {
+        get => _isValidating;
+        private set
+        {
+            if (SetField(ref _isValidating, value))
+            {
+                OnPropertyChanged(nameof(CanPrint));
+            }
+        }
+    }
+
+    public bool IsPrinting
+    {
+        get => _isPrinting;
+        private set
+        {
+            if (SetField(ref _isPrinting, value))
+            {
+                OnPropertyChanged(nameof(CanPrint));
+            }
+        }
     }
 
     public string? ErrorMessage
@@ -65,8 +104,53 @@ public sealed class PrinterDetailsViewModel : ObservableObject
         }
     }
 
+    public DiagnosticPrintValidationResult? ValidationResult
+    {
+        get => _validationResult;
+        private set
+        {
+            if (SetField(ref _validationResult, value))
+            {
+                OnPropertyChanged(nameof(HasValidated));
+                OnPropertyChanged(nameof(IsValidationValid));
+                OnPropertyChanged(nameof(ValidationComparisons));
+                OnPropertyChanged(nameof(HasValidationConflicts));
+                OnPropertyChanged(nameof(CanPrint));
+            }
+        }
+    }
+
+    public bool HasValidated => ValidationResult != null;
+    public bool IsValidationValid => ValidationResult?.IsValid == true;
+    public bool HasValidationConflicts => ValidationResult?.HasModifiedOrUnsupportedSettings == true;
+    public IReadOnlyList<DiagnosticSettingComparison> ValidationComparisons => ValidationResult?.SettingComparisons ?? Array.Empty<DiagnosticSettingComparison>();
+
+    public DiagnosticPrintResult? PrintResult
+    {
+        get => _printResult;
+        private set
+        {
+            if (SetField(ref _printResult, value))
+            {
+                OnPropertyChanged(nameof(HasPrintResult));
+                OnPropertyChanged(nameof(IsPrintSuccess));
+                OnPropertyChanged(nameof(PrintResultMessage));
+            }
+        }
+    }
+
+    public bool HasPrintResult => PrintResult != null;
+    public bool IsPrintSuccess => PrintResult?.IsSuccess == true;
+    public string? PrintResultMessage => PrintResult != null
+        ? (PrintResult.IsSuccess ? $"Successfully submitted diagnostic print job '{PrintResult.JobName}'." : PrintResult.ErrorMessage)
+        : null;
+
+    public bool CanPrint => HasValidated && IsValidationValid && !IsPrinting && !IsValidating && !IsLoading;
+
     public ICommand BackCommand { get; }
     public AsyncRelayCommand RefreshCommand { get; }
+    public AsyncRelayCommand ValidateA4Command { get; }
+    public AsyncRelayCommand PrintDiagnosticPageCommand { get; }
 
     // Queue properties
     public bool IsDefault => Snapshot?.QueueInfo.IsDefault ?? false;
@@ -293,6 +377,122 @@ public sealed class PrinterDetailsViewModel : ObservableObject
         }
     }
 
+    public async Task ValidateA4JobAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            UpdateUi(() =>
+            {
+                IsValidating = true;
+                PrintResult = null;
+            });
+
+            var valResult = await _diagnosticPrintService.ValidateA4Async(PrinterName, cancellationToken).ConfigureAwait(false);
+
+            UpdateUi(() =>
+            {
+                ValidationResult = valResult;
+            });
+        }
+        catch (OperationCanceledException)
+        {
+            // Cancelled
+        }
+        catch (Exception ex)
+        {
+            UpdateUi(() =>
+            {
+                ValidationResult = new DiagnosticPrintValidationResult
+                {
+                    PrinterName = PrinterName,
+                    IsValid = false,
+                    ConflictStatus = DiagnosticConflictStatus.ValidationFailed,
+                    Requested = DiagnosticPrintRequest.CreateStandardA4(PrinterName),
+                    Validated = null,
+                    ValidationWarnings = [$"Validation exception: {ex.Message}"]
+                };
+            });
+        }
+        finally
+        {
+            UpdateUi(() =>
+            {
+                IsValidating = false;
+            });
+        }
+    }
+
+    public async Task PrintDiagnosticPageAsync(CancellationToken cancellationToken = default)
+    {
+        if (!CanPrint || ValidationResult == null)
+        {
+            return;
+        }
+
+        // Show confirmation dialog before sending any print job
+        bool confirmed = ShowPrintConfirmationDialog();
+        if (!confirmed)
+        {
+            return;
+        }
+
+        try
+        {
+            UpdateUi(() =>
+            {
+                IsPrinting = true;
+                PrintResult = null;
+            });
+
+            var request = ValidationResult.Requested;
+            var result = await _diagnosticPrintService.PrintDiagnosticPageAsync(request, cancellationToken).ConfigureAwait(false);
+
+            UpdateUi(() =>
+            {
+                PrintResult = result;
+            });
+        }
+        catch (OperationCanceledException)
+        {
+            // Cancelled
+        }
+        catch (Exception ex)
+        {
+            UpdateUi(() =>
+            {
+                PrintResult = new DiagnosticPrintResult
+                {
+                    PrinterName = PrinterName,
+                    JobName = "WinForge Diagnostic Probe",
+                    IsSuccess = false,
+                    ErrorMessage = $"Print job submission error: {ex.Message}",
+                    ValidationResult = ValidationResult
+                };
+            });
+        }
+        finally
+        {
+            UpdateUi(() =>
+            {
+                IsPrinting = false;
+            });
+        }
+    }
+
+    private bool ShowPrintConfirmationDialog()
+    {
+        string message = $"This will send one A4 diagnostic page to:\n{PrinterName}\n\nPrinter defaults and device settings will not be changed.\n\nDo you want to proceed?";
+        string title = "Confirm Diagnostic Print";
+
+        if (Application.Current?.Dispatcher != null && !Application.Current.Dispatcher.CheckAccess())
+        {
+            return Application.Current.Dispatcher.Invoke(() =>
+                MessageBox.Show(message, title, MessageBoxButton.OKCancel, MessageBoxImage.Information) == MessageBoxResult.OK);
+        }
+
+        return MessageBox.Show(message, title, MessageBoxButton.OKCancel, MessageBoxImage.Information) == MessageBoxResult.OK;
+    }
+
     private void NotifyAllProperties()
     {
         OnPropertyChanged(nameof(IsDefault));
@@ -352,6 +552,7 @@ public sealed class PrinterDetailsViewModel : ObservableObject
         OnPropertyChanged(nameof(ActiveDevModeFields));
         OnPropertyChanged(nameof(DiagnosticWarnings));
         OnPropertyChanged(nameof(HasDiagnosticWarnings));
+        OnPropertyChanged(nameof(CanPrint));
     }
 
     private static void UpdateUi(Action action)

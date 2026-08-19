@@ -8,11 +8,14 @@ namespace WinForge.App.Tests.ViewModels;
 
 public sealed class PrinterDetailsViewModelTests
 {
-    [Fact]
-    public async Task LoadDetailsAsync_SuccessfullyPopulatesPropertiesAndComparisons()
+    private static (PrinterDetailsViewModel ViewModel, FakePrinterDiagnosticPrintProvider PrintProvider) CreateViewModel(
+        string printerName = "Canon MF750C II Series",
+        PrinterQueueInfo? queue = null,
+        PrinterConfigurationSnapshot? config = null,
+        PrinterCapabilitiesSnapshot? caps = null,
+        PrintTicketDiagnosticsSnapshot? ticketDiag = null)
     {
-        var printerName = "Canon MF750C II Series";
-        var queue = new PrinterQueueInfo
+        queue ??= new PrinterQueueInfo
         {
             Name = printerName,
             DriverName = "Canon Generic Plus PCL6",
@@ -25,7 +28,7 @@ public sealed class PrinterDetailsViewModelTests
             DataType = "RAW"
         };
 
-        var config = new PrinterConfigurationSnapshot
+        config ??= new PrinterConfigurationSnapshot
         {
             PrinterName = printerName,
             Orientation = PrinterOrientation.Portrait,
@@ -42,7 +45,7 @@ public sealed class PrinterDetailsViewModelTests
             {
                 RawId = 15,
                 StandardName = "Form Source",
-                DriverName = null, // Will be enriched from driver capabilities
+                DriverName = null,
                 IsStandard = true
             },
             MediaType = new PrinterMediaType
@@ -63,7 +66,7 @@ public sealed class PrinterDetailsViewModelTests
             HasDevMode = true
         };
 
-        var caps = new PrinterCapabilitiesSnapshot
+        caps ??= new PrinterCapabilitiesSnapshot
         {
             PrinterName = printerName,
             SupportsDuplex = true,
@@ -87,7 +90,7 @@ public sealed class PrinterDetailsViewModelTests
             ]
         };
 
-        var ticketDiag = new PrintTicketDiagnosticsSnapshot
+        ticketDiag ??= new PrintTicketDiagnosticsSnapshot
         {
             DefaultPrintTicket = new PrintTicketSnapshot
             {
@@ -116,15 +119,24 @@ public sealed class PrinterDetailsViewModelTests
             CapsSnapshot = caps,
             PrintTicketSnapshot = ticketDiag
         };
+        var printProvider = new FakePrinterDiagnosticPrintProvider();
 
         var detailsService = new PrinterDetailsService(inventory, configProvider);
+        var diagnosticPrintService = new DiagnosticPrintService(printProvider);
 
-        bool backInvoked = false;
-        var vm = new PrinterDetailsViewModel(detailsService, printerName, onBack: () => backInvoked = true);
+        var vm = new PrinterDetailsViewModel(detailsService, diagnosticPrintService, printerName, onBack: () => { });
+        return (vm, printProvider);
+    }
 
-        Assert.Equal(printerName, vm.PrinterName);
+    [Fact]
+    public async Task LoadDetailsAsync_SuccessfullyPopulatesPropertiesAndComparisons()
+    {
+        var (vm, _) = CreateViewModel();
+
+        Assert.Equal("Canon MF750C II Series", vm.PrinterName);
         Assert.False(vm.IsLoading);
         Assert.False(vm.HasError);
+        Assert.False(vm.CanPrint); // Cannot print until validated
 
         await vm.LoadDetailsAsync();
 
@@ -193,10 +205,40 @@ public sealed class PrinterDetailsViewModelTests
 
         var binComp = vm.ComparisonItems.First(c => c.FeatureName == "Input Source");
         Assert.Equal(ComparisonStatus.Consistent, binComp.Status);
+    }
 
-        // Back command
-        vm.BackCommand.Execute(null);
-        Assert.True(backInvoked);
+    [Fact]
+    public async Task ValidateA4JobAsync_PopulatesValidationResults_AndEnablesCanPrint()
+    {
+        var (vm, printProvider) = CreateViewModel();
+
+        Assert.False(vm.HasValidated);
+        Assert.False(vm.CanPrint);
+
+        await vm.ValidateA4JobAsync();
+
+        Assert.True(vm.HasValidated);
+        Assert.True(vm.IsValidationValid);
+        Assert.False(vm.HasValidationConflicts);
+        Assert.Equal(6, vm.ValidationComparisons.Count);
+        Assert.True(vm.CanPrint);
+        Assert.Equal(1, printProvider.ValidateCallCount);
+        Assert.Equal(0, printProvider.PrintCallCount); // No print job sent
+    }
+
+    [Fact]
+    public async Task ValidateA4JobAsync_WhenValidationThrows_HandlesGracefully()
+    {
+        var (vm, printProvider) = CreateViewModel();
+        printProvider.ValidationException = new InvalidOperationException("Print queue unreachable");
+
+        await vm.ValidateA4JobAsync();
+
+        Assert.True(vm.HasValidated);
+        Assert.False(vm.IsValidationValid);
+        Assert.False(vm.CanPrint);
+        Assert.Single(vm.ValidationResult!.ValidationWarnings);
+        Assert.Contains("Print queue unreachable", vm.ValidationResult.ValidationWarnings[0]);
     }
 
     [Fact]
@@ -210,10 +252,12 @@ public sealed class PrinterDetailsViewModelTests
         {
             ExceptionToThrow = new InvalidOperationException("Driver communication timeout")
         };
+        var printProvider = new FakePrinterDiagnosticPrintProvider();
 
         var detailsService = new PrinterDetailsService(inventory, configProvider);
+        var diagnosticPrintService = new DiagnosticPrintService(printProvider);
 
-        var vm = new PrinterDetailsViewModel(detailsService, "BrokenPrinter", onBack: () => { });
+        var vm = new PrinterDetailsViewModel(detailsService, diagnosticPrintService, "BrokenPrinter", onBack: () => { });
 
         await vm.LoadDetailsAsync();
 

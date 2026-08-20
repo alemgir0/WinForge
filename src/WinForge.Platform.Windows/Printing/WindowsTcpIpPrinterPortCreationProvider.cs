@@ -186,125 +186,21 @@ public sealed class WindowsTcpIpPrinterPortCreationProvider : ITcpIpPrinterPortC
             };
         }
 
-        // Open handle to Standard TCP/IP Port Monitor Xcv endpoint
-        var defaults = new PRINTER_DEFAULTS
+        // Perform Standard TCP/IP port creation
+        var (createSuccess, createErrorMsg, _, _) = CreatePortCore(plan.PortName, canonicalIp, plan.TcpPort);
+        if (!createSuccess)
         {
-            pDataType = IntPtr.Zero,
-            pDevMode = IntPtr.Zero,
-            DesiredAccess = WinSpoolNative.SERVER_ACCESS_ADMINISTER
-        };
-
-        if (!WinSpoolNative.OpenPrinter(XcvMonitorEndpoint, out SafePrinterHandle hMonitor, in defaults) || hMonitor.IsInvalid)
-        {
-            int openError = Marshal.GetLastPInvokeError();
-            string openMsg = openError == 5
-                ? "Access is denied (Win32 error 5). Administrative permissions are required to manage Standard TCP/IP printer ports."
-                : new Win32Exception(openError).Message;
-
             return new TcpIpPrinterPortCreationApplyResult
             {
                 Success = false,
                 PortName = plan.PortName,
                 VerificationStatus = RemediationVerificationStatus.Failed,
-                Message = $"Failed to open Standard TCP/IP Port Monitor: {openMsg} (Win32 error {openError})."
+                Message = createErrorMsg ?? $"Failed to create Standard TCP/IP printer port '{plan.PortName}'."
             };
-        }
-
-        using (hMonitor)
-        {
-            var portData = new PORT_DATA_1
-            {
-                sztPortName = plan.PortName,
-                dwVersion = 1,
-                dwProtocol = WinSpoolNative.PROTOCOL_RAWTCP_TYPE,
-                cbSize = (uint)Marshal.SizeOf<PORT_DATA_1>(),
-                dwReserved = 0,
-                sztHostAddress = canonicalIp,
-                sztSNMPCommunity = string.Empty,
-                dwDoubleSpool = 0,
-                sztQueue = string.Empty,
-                sztIPAddress = canonicalIp,
-                Reserved = new byte[540],
-                dwPortNumber = (uint)plan.TcpPort,
-                dwSNMPEnabled = 0,
-                dwSNMPDevIndex = 1
-            };
-
-            IntPtr pPortData = Marshal.AllocHGlobal(Marshal.SizeOf<PORT_DATA_1>());
-            try
-            {
-                Marshal.StructureToPtr(portData, pPortData, false);
-
-                bool xcvSuccess = WinSpoolNative.XcvData(
-                    hMonitor,
-                    "AddPort",
-                    pPortData,
-                    (uint)Marshal.SizeOf<PORT_DATA_1>(),
-                    IntPtr.Zero,
-                    0,
-                    out _,
-                    out uint pdwStatus);
-
-                if (!xcvSuccess)
-                {
-                    int xcvError = Marshal.GetLastPInvokeError();
-                    return new TcpIpPrinterPortCreationApplyResult
-                    {
-                        Success = false,
-                        PortName = plan.PortName,
-                        VerificationStatus = RemediationVerificationStatus.Failed,
-                        Message = $"Communication with Standard TCP/IP Port Monitor failed: {new Win32Exception(xcvError).Message} (Win32 error {xcvError})."
-                    };
-                }
-
-                if (pdwStatus != WinSpoolNative.ERROR_SUCCESS)
-                {
-                    string statusMsg = pdwStatus == 5
-                        ? "Access is denied (Win32 error 5). Administrative permissions are required to create a Standard TCP/IP printer port."
-                        : new Win32Exception((int)pdwStatus).Message;
-
-                    return new TcpIpPrinterPortCreationApplyResult
-                    {
-                        Success = false,
-                        PortName = plan.PortName,
-                        VerificationStatus = RemediationVerificationStatus.Failed,
-                        Message = $"Standard TCP/IP Port Monitor rejected port creation: {statusMsg} (Error code {pdwStatus})."
-                    };
-                }
-            }
-            finally
-            {
-                Marshal.FreeHGlobal(pPortData);
-            }
         }
 
         // Bounded asynchronous verification of effective configuration
-        bool isVerified = false;
-        PortConfigSnapshot? verifiedConfig = null;
-
-        for (int attempt = 1; attempt <= MaxVerificationAttempts; attempt++)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (attempt > 1)
-            {
-                await Task.Delay(VerificationDelayMilliseconds, cancellationToken).ConfigureAwait(false);
-            }
-
-            if (TryGetPortConfigInfo(plan.PortName, out verifiedConfig) && verifiedConfig != null)
-            {
-                bool nameMatch = string.Equals(verifiedConfig.PortName, plan.PortName, StringComparison.OrdinalIgnoreCase);
-                bool protoMatch = verifiedConfig.Protocol == WinSpoolNative.PROTOCOL_RAWTCP_TYPE;
-                bool portMatch = verifiedConfig.PortNumber == plan.TcpPort;
-                bool ipMatch = IsTargetAddressVerified(verifiedConfig.HostAddress, verifiedConfig.IPAddress, canonicalIp);
-                bool snmpDisabled = verifiedConfig.SNMPEnabled == 0;
-
-                if (nameMatch && protoMatch && portMatch && ipMatch && snmpDisabled)
-                {
-                    isVerified = true;
-                    break;
-                }
-            }
-        }
+        var (isVerified, verifiedConfig) = await VerifyPortConfigAsyncCore(plan.PortName, canonicalIp, plan.TcpPort, cancellationToken).ConfigureAwait(false);
 
         if (!isVerified)
         {
@@ -352,6 +248,123 @@ public sealed class WindowsTcpIpPrinterPortCreationProvider : ITcpIpPrinterPortC
         };
     }
 
+    internal static (bool Success, string? ErrorMessage, int Win32Error, uint PdwStatus) CreatePortCore(
+        string portName,
+        string canonicalIp,
+        int tcpPort)
+    {
+        var defaults = new PRINTER_DEFAULTS
+        {
+            pDataType = IntPtr.Zero,
+            pDevMode = IntPtr.Zero,
+            DesiredAccess = WinSpoolNative.SERVER_ACCESS_ADMINISTER
+        };
+
+        if (!WinSpoolNative.OpenPrinter(XcvMonitorEndpoint, out SafePrinterHandle hMonitor, in defaults) || hMonitor.IsInvalid)
+        {
+            int openError = Marshal.GetLastPInvokeError();
+            string openMsg = openError == 5
+                ? "Access is denied (Win32 error 5). Administrative permissions are required to manage Standard TCP/IP printer ports."
+                : new Win32Exception(openError).Message;
+
+            return (false, $"Failed to open Standard TCP/IP Port Monitor: {openMsg} (Win32 error {openError}).", openError, 0);
+        }
+
+        using (hMonitor)
+        {
+            var portData = new PORT_DATA_1
+            {
+                sztPortName = portName,
+                dwVersion = 1,
+                dwProtocol = WinSpoolNative.PROTOCOL_RAWTCP_TYPE,
+                cbSize = (uint)Marshal.SizeOf<PORT_DATA_1>(),
+                dwReserved = 0,
+                sztHostAddress = canonicalIp,
+                sztSNMPCommunity = string.Empty,
+                dwDoubleSpool = 0,
+                sztQueue = string.Empty,
+                sztIPAddress = canonicalIp,
+                Reserved = new byte[540],
+                dwPortNumber = (uint)tcpPort,
+                dwSNMPEnabled = 0,
+                dwSNMPDevIndex = 1
+            };
+
+            IntPtr pPortData = Marshal.AllocHGlobal(Marshal.SizeOf<PORT_DATA_1>());
+            try
+            {
+                Marshal.StructureToPtr(portData, pPortData, false);
+
+                bool xcvSuccess = WinSpoolNative.XcvData(
+                    hMonitor,
+                    "AddPort",
+                    pPortData,
+                    (uint)Marshal.SizeOf<PORT_DATA_1>(),
+                    IntPtr.Zero,
+                    0,
+                    out _,
+                    out uint pdwStatus);
+
+                if (!xcvSuccess)
+                {
+                    int xcvError = Marshal.GetLastPInvokeError();
+                    return (false, $"Communication with Standard TCP/IP Port Monitor failed: {new Win32Exception(xcvError).Message} (Win32 error {xcvError}).", xcvError, 0);
+                }
+
+                if (pdwStatus != WinSpoolNative.ERROR_SUCCESS)
+                {
+                    string statusMsg = pdwStatus == 5
+                        ? "Access is denied (Win32 error 5). Administrative permissions are required to create a Standard TCP/IP printer port."
+                        : new Win32Exception((int)pdwStatus).Message;
+
+                    return (false, $"Standard TCP/IP Port Monitor rejected port creation: {statusMsg} (Error code {pdwStatus}).", 0, pdwStatus);
+                }
+
+                return (true, null, 0, WinSpoolNative.ERROR_SUCCESS);
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(pPortData);
+            }
+        }
+    }
+
+    internal static async Task<(bool Verified, PortConfigSnapshot? Snapshot)> VerifyPortConfigAsyncCore(
+        string portName,
+        string canonicalIp,
+        int tcpPort,
+        CancellationToken cancellationToken = default)
+    {
+        bool isVerified = false;
+        PortConfigSnapshot? verifiedConfig = null;
+
+        for (int attempt = 1; attempt <= MaxVerificationAttempts; attempt++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (attempt > 1)
+            {
+                await Task.Delay(VerificationDelayMilliseconds, cancellationToken).ConfigureAwait(false);
+            }
+
+            if (TryGetPortConfigInfo(portName, out verifiedConfig) && verifiedConfig != null)
+            {
+                bool nameMatch = string.Equals(verifiedConfig.PortName, portName, StringComparison.OrdinalIgnoreCase);
+                bool protoMatch = verifiedConfig.Protocol == WinSpoolNative.PROTOCOL_RAWTCP_TYPE;
+                bool portMatch = verifiedConfig.PortNumber == tcpPort;
+                bool ipMatch = IsTargetAddressVerified(verifiedConfig.HostAddress, verifiedConfig.IPAddress, canonicalIp);
+                bool snmpDisabled = verifiedConfig.SNMPEnabled == 0;
+
+                if (nameMatch && protoMatch && portMatch && ipMatch && snmpDisabled)
+                {
+                    isVerified = true;
+                    break;
+                }
+            }
+        }
+
+        return (isVerified, verifiedConfig);
+    }
+
     /// <summary>
     /// Internal helper used exclusively for controlled integration-test cleanup.
     /// Not exposed to general user-facing workflows or automatic rollback.
@@ -384,6 +397,7 @@ public sealed class WindowsTcpIpPrinterPortCreationProvider : ITcpIpPrinterPortC
             var deleteData = new DELETE_PORT_DATA_1
             {
                 sztPortName = portName,
+                Reserved = new byte[98],
                 dwVersion = 1,
                 dwReserved = 0
             };
@@ -470,7 +484,7 @@ public sealed class WindowsTcpIpPrinterPortCreationProvider : ITcpIpPrinterPortC
         return true;
     }
 
-    private static bool ValidateIPv4Address(string input, out string canonicalIp, out string? error)
+    internal static bool ValidateIPv4Address(string input, out string canonicalIp, out string? error)
     {
         canonicalIp = string.Empty;
         error = null;
@@ -518,13 +532,13 @@ public sealed class WindowsTcpIpPrinterPortCreationProvider : ITcpIpPrinterPortC
         return true;
     }
 
-    private static bool CheckStandardTcpIpMonitorExists()
+    internal static bool CheckStandardTcpIpMonitorExists()
     {
         var monitors = EnumerateMonitorsCore();
         return monitors.Any(m => string.Equals(m, StandardTcpIpMonitorName, StringComparison.OrdinalIgnoreCase));
     }
 
-    private static bool CheckPortExists(string portName)
+    internal static bool CheckPortExists(string portName)
     {
         if (string.IsNullOrWhiteSpace(portName)) return false;
         var ports = EnumerateExistingPortsCore();
@@ -619,7 +633,7 @@ public sealed class WindowsTcpIpPrinterPortCreationProvider : ITcpIpPrinterPortC
             .ToList();
     }
 
-    private sealed record PortConfigSnapshot(
+    internal sealed record PortConfigSnapshot(
         string PortName,
         uint Protocol,
         uint PortNumber,
@@ -627,7 +641,7 @@ public sealed class WindowsTcpIpPrinterPortCreationProvider : ITcpIpPrinterPortC
         string IPAddress,
         uint SNMPEnabled);
 
-    private static bool TryGetPortConfigInfo(string portName, out PortConfigSnapshot? snapshot)
+    internal static bool TryGetPortConfigInfo(string portName, out PortConfigSnapshot? snapshot)
     {
         snapshot = null;
         if (string.IsNullOrWhiteSpace(portName)) return false;

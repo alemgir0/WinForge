@@ -17,6 +17,7 @@ public sealed class PrintersViewModel : ObservableObject
     private readonly PrinterRemovalService? _removalService;
     private readonly PrinterQueueCreationService? _creationService;
     private readonly TcpIpPrinterPortCreationService? _portCreationService;
+    private readonly NetworkPrinterCreationService? _networkPrinterCreationService;
     private readonly SemaphoreSlim _refreshLock = new(1, 1);
 
     private bool _isLoading;
@@ -55,18 +56,35 @@ public sealed class PrintersViewModel : ObservableObject
     private TcpIpPrinterPortCreationPlan? _pendingPortCreationPlan;
     private string? _addPortErrorMessage;
 
+    // Add Network Printer state
+    private bool _isAddNetworkPrinterModalVisible;
+    private bool _isAddNetworkPrinterConfirming;
+    private bool _isLoadingAddNetworkPrinterSources;
+    private bool _isAnalyzingAddNetworkPrinter;
+    private bool _isCreatingNetworkPrinter;
+    private string _addNetworkPrinterQueueName = string.Empty;
+    private string _addNetworkPrinterIPv4Address = string.Empty;
+    private string _addNetworkPrinterTcpPort = "9100";
+    private string _addNetworkPrinterPortName = string.Empty;
+    private bool _isNetworkPrinterPortNameManuallyEdited;
+    private InstalledDriverInfo? _selectedNetworkPrinterDriver;
+    private NetworkPrinterCreationPlan? _pendingNetworkPrinterCreationPlan;
+    private string? _addNetworkPrinterErrorMessage;
+
     public PrintersViewModel(
         PrinterInventoryService inventoryService,
         DefaultPrinterRemediationService? defaultPrinterService = null,
         PrinterRemovalService? removalService = null,
         PrinterQueueCreationService? creationService = null,
-        TcpIpPrinterPortCreationService? portCreationService = null)
+        TcpIpPrinterPortCreationService? portCreationService = null,
+        NetworkPrinterCreationService? networkPrinterCreationService = null)
     {
         _inventoryService = inventoryService ?? throw new ArgumentNullException(nameof(inventoryService));
         _defaultPrinterService = defaultPrinterService;
         _removalService = removalService;
         _creationService = creationService;
         _portCreationService = portCreationService;
+        _networkPrinterCreationService = networkPrinterCreationService;
 
         Printers = new ObservableCollection<PrinterItemViewModel>();
         AvailableDrivers = new ObservableCollection<InstalledDriverInfo>();
@@ -109,6 +127,14 @@ public sealed class PrintersViewModel : ObservableObject
         BackToAddPortInputsCommand = new RelayCommand(_ => BackToAddPortInputs());
         ConfirmCreatePortCommand = new RelayCommand(async _ => await ConfirmCreatePortAsync());
         CancelAddPortCommand = new RelayCommand(_ => CancelAddPort());
+
+        // Add Network Printer commands
+        OpenAddNetworkPrinterCommand = new RelayCommand(async _ => await OpenAddNetworkPrinterAsync());
+        RefreshAddNetworkPrinterSourcesCommand = new RelayCommand(async _ => await RefreshAddNetworkPrinterSourcesAsync());
+        AnalyzeAddNetworkPrinterCommand = new RelayCommand(async _ => await AnalyzeAddNetworkPrinterAsync());
+        BackToAddNetworkPrinterInputsCommand = new RelayCommand(_ => BackToAddNetworkPrinterInputs());
+        ConfirmCreateNetworkPrinterCommand = new RelayCommand(async _ => await ConfirmCreateNetworkPrinterAsync());
+        CancelAddNetworkPrinterCommand = new RelayCommand(_ => CancelAddNetworkPrinter());
     }
 
     public event Action<string>? RequestOpenDetails;
@@ -421,6 +447,150 @@ public sealed class PrintersViewModel : ObservableObject
         !IsAnalyzingAddPort &&
         !IsCreatingPort;
 
+    // Add Network Printer properties
+    public bool IsAddNetworkPrinterModalVisible
+    {
+        get => _isAddNetworkPrinterModalVisible;
+        private set => SetField(ref _isAddNetworkPrinterModalVisible, value);
+    }
+
+    public bool IsAddNetworkPrinterConfirming
+    {
+        get => _isAddNetworkPrinterConfirming;
+        private set => SetField(ref _isAddNetworkPrinterConfirming, value);
+    }
+
+    public bool IsLoadingAddNetworkPrinterSources
+    {
+        get => _isLoadingAddNetworkPrinterSources;
+        private set => SetField(ref _isLoadingAddNetworkPrinterSources, value);
+    }
+
+    public bool IsAnalyzingAddNetworkPrinter
+    {
+        get => _isAnalyzingAddNetworkPrinter;
+        private set => SetField(ref _isAnalyzingAddNetworkPrinter, value);
+    }
+
+    public bool IsCreatingNetworkPrinter
+    {
+        get => _isCreatingNetworkPrinter;
+        private set => SetField(ref _isCreatingNetworkPrinter, value);
+    }
+
+    public string AddNetworkPrinterQueueName
+    {
+        get => _addNetworkPrinterQueueName;
+        set
+        {
+            if (SetField(ref _addNetworkPrinterQueueName, value))
+            {
+                OnPropertyChanged(nameof(CanAnalyzeAddNetworkPrinter));
+            }
+        }
+    }
+
+    public string AddNetworkPrinterIPv4Address
+    {
+        get => _addNetworkPrinterIPv4Address;
+        set
+        {
+            if (SetField(ref _addNetworkPrinterIPv4Address, value))
+            {
+                if (!_isNetworkPrinterPortNameManuallyEdited)
+                {
+                    UpdateSuggestedNetworkPortName();
+                }
+                OnPropertyChanged(nameof(CanAnalyzeAddNetworkPrinter));
+            }
+        }
+    }
+
+    public string AddNetworkPrinterTcpPort
+    {
+        get => _addNetworkPrinterTcpPort;
+        set
+        {
+            if (SetField(ref _addNetworkPrinterTcpPort, value))
+            {
+                if (!_isNetworkPrinterPortNameManuallyEdited)
+                {
+                    UpdateSuggestedNetworkPortName();
+                }
+                OnPropertyChanged(nameof(CanAnalyzeAddNetworkPrinter));
+            }
+        }
+    }
+
+    public string AddNetworkPrinterPortName
+    {
+        get => _addNetworkPrinterPortName;
+        set
+        {
+            if (SetField(ref _addNetworkPrinterPortName, value))
+            {
+                OnPropertyChanged(nameof(CanAnalyzeAddNetworkPrinter));
+            }
+        }
+    }
+
+    public void OnNetworkPrinterPortNameUserEdited(string newName)
+    {
+        _isNetworkPrinterPortNameManuallyEdited = true;
+        AddNetworkPrinterPortName = newName;
+    }
+
+    public InstalledDriverInfo? SelectedNetworkPrinterDriver
+    {
+        get => _selectedNetworkPrinterDriver;
+        set
+        {
+            if (SetField(ref _selectedNetworkPrinterDriver, value))
+            {
+                OnPropertyChanged(nameof(CanAnalyzeAddNetworkPrinter));
+            }
+        }
+    }
+
+    public NetworkPrinterCreationPlan? PendingNetworkPrinterCreationPlan
+    {
+        get => _pendingNetworkPrinterCreationPlan;
+        private set
+        {
+            if (SetField(ref _pendingNetworkPrinterCreationPlan, value))
+            {
+                OnPropertyChanged(nameof(HasPendingNetworkPrinterCreationPlan));
+            }
+        }
+    }
+
+    public bool HasPendingNetworkPrinterCreationPlan => PendingNetworkPrinterCreationPlan != null;
+
+    public string? AddNetworkPrinterErrorMessage
+    {
+        get => _addNetworkPrinterErrorMessage;
+        private set
+        {
+            if (SetField(ref _addNetworkPrinterErrorMessage, value))
+            {
+                OnPropertyChanged(nameof(HasAddNetworkPrinterError));
+            }
+        }
+    }
+
+    public bool HasAddNetworkPrinterError => !string.IsNullOrWhiteSpace(AddNetworkPrinterErrorMessage);
+
+    public bool CanAnalyzeAddNetworkPrinter =>
+        !string.IsNullOrWhiteSpace(AddNetworkPrinterQueueName) &&
+        !string.IsNullOrWhiteSpace(AddNetworkPrinterIPv4Address) &&
+        !string.IsNullOrWhiteSpace(AddNetworkPrinterPortName) &&
+        SelectedNetworkPrinterDriver != null &&
+        int.TryParse(AddNetworkPrinterTcpPort, out int np) &&
+        np >= 1 && np <= 65535 &&
+        !IsAnalyzingAddNetworkPrinter &&
+        !IsCreatingNetworkPrinter &&
+        !IsLoadingAddNetworkPrinterSources;
+
     public bool HasPrinters => Printers.Count > 0;
 
     public bool IsEmpty => !IsLoading && !HasError && Printers.Count == 0;
@@ -448,6 +618,14 @@ public sealed class PrintersViewModel : ObservableObject
     public ICommand BackToAddPortInputsCommand { get; }
     public ICommand ConfirmCreatePortCommand { get; }
     public ICommand CancelAddPortCommand { get; }
+
+    // Add Network Printer commands
+    public ICommand OpenAddNetworkPrinterCommand { get; }
+    public ICommand RefreshAddNetworkPrinterSourcesCommand { get; }
+    public ICommand AnalyzeAddNetworkPrinterCommand { get; }
+    public ICommand BackToAddNetworkPrinterInputsCommand { get; }
+    public ICommand ConfirmCreateNetworkPrinterCommand { get; }
+    public ICommand CancelAddNetworkPrinterCommand { get; }
 
     /// <summary>
     /// Refreshes the printer queue inventory asynchronously without blocking the UI.
@@ -1181,6 +1359,251 @@ public sealed class PrintersViewModel : ObservableObject
         AddPortTcpPort = "9100";
         AddPortName = string.Empty;
         _isPortNameManuallyEdited = false;
+    }
+
+    // Add Network Printer methods
+    private void UpdateSuggestedNetworkPortName()
+    {
+        string ip = (_addNetworkPrinterIPv4Address ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(ip))
+        {
+            AddNetworkPrinterPortName = string.Empty;
+            return;
+        }
+
+        if (int.TryParse(_addNetworkPrinterTcpPort, out int port) && port != 9100 && port >= 1 && port <= 65535)
+        {
+            AddNetworkPrinterPortName = $"IP_{ip}_{port}";
+        }
+        else
+        {
+            AddNetworkPrinterPortName = $"IP_{ip}";
+        }
+    }
+
+    public async Task OpenAddNetworkPrinterAsync(CancellationToken cancellationToken = default)
+    {
+        UpdateUi(() =>
+        {
+            _isNetworkPrinterPortNameManuallyEdited = false;
+            AddNetworkPrinterQueueName = string.Empty;
+            AddNetworkPrinterIPv4Address = string.Empty;
+            AddNetworkPrinterTcpPort = "9100";
+            AddNetworkPrinterPortName = string.Empty;
+            SelectedNetworkPrinterDriver = null;
+            PendingNetworkPrinterCreationPlan = null;
+            AddNetworkPrinterErrorMessage = null;
+            IsAddNetworkPrinterConfirming = false;
+            IsAddNetworkPrinterModalVisible = true;
+        });
+
+        await RefreshAddNetworkPrinterSourcesAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task RefreshAddNetworkPrinterSourcesAsync(CancellationToken cancellationToken = default)
+    {
+        if (_networkPrinterCreationService == null)
+        {
+            return;
+        }
+
+        UpdateUi(() =>
+        {
+            IsLoadingAddNetworkPrinterSources = true;
+            AddNetworkPrinterErrorMessage = null;
+        });
+
+        try
+        {
+            var drivers = await _networkPrinterCreationService.GetInstalledDriversAsync(cancellationToken).ConfigureAwait(false);
+
+            UpdateUi(() =>
+            {
+                AvailableDrivers.Clear();
+                foreach (var driver in drivers)
+                {
+                    AvailableDrivers.Add(driver);
+                }
+
+                if (SelectedNetworkPrinterDriver != null)
+                {
+                    SelectedNetworkPrinterDriver = AvailableDrivers.FirstOrDefault(d => string.Equals(d.Name, SelectedNetworkPrinterDriver.Name, StringComparison.OrdinalIgnoreCase));
+                }
+            });
+        }
+        catch (OperationCanceledException)
+        {
+            // Canceled cleanly
+        }
+        catch (Exception ex)
+        {
+            UpdateUi(() =>
+            {
+                AddNetworkPrinterErrorMessage = $"Failed to load drivers: {ex.Message}";
+            });
+        }
+        finally
+        {
+            UpdateUi(() =>
+            {
+                IsLoadingAddNetworkPrinterSources = false;
+            });
+        }
+    }
+
+    public async Task AnalyzeAddNetworkPrinterAsync(CancellationToken cancellationToken = default)
+    {
+        if (_networkPrinterCreationService == null)
+        {
+            return;
+        }
+
+        string queueName = (AddNetworkPrinterQueueName ?? string.Empty).Trim();
+        string driverName = SelectedNetworkPrinterDriver?.Name ?? string.Empty;
+        string portName = (AddNetworkPrinterPortName ?? string.Empty).Trim();
+        string ipAddress = (AddNetworkPrinterIPv4Address ?? string.Empty).Trim();
+        if (!int.TryParse(AddNetworkPrinterTcpPort, out int tcpPort))
+        {
+            tcpPort = 9100;
+        }
+
+        UpdateUi(() =>
+        {
+            IsAnalyzingAddNetworkPrinter = true;
+            AddNetworkPrinterErrorMessage = null;
+        });
+
+        try
+        {
+            var request = new NetworkPrinterCreationRequest
+            {
+                QueueName = queueName,
+                DriverName = driverName,
+                PortName = portName,
+                IPv4Address = ipAddress,
+                TcpPort = tcpPort
+            };
+
+            var plan = await _networkPrinterCreationService.AnalyzeNetworkPrinterCreationAsync(request, cancellationToken).ConfigureAwait(false);
+            if (!plan.CanApply)
+            {
+                UpdateUi(() =>
+                {
+                    AddNetworkPrinterErrorMessage = plan.Assessment;
+                    PendingNetworkPrinterCreationPlan = null;
+                    IsAddNetworkPrinterConfirming = false;
+                });
+                return;
+            }
+
+            UpdateUi(() =>
+            {
+                PendingNetworkPrinterCreationPlan = plan;
+                IsAddNetworkPrinterConfirming = true;
+                AddNetworkPrinterErrorMessage = null;
+            });
+        }
+        catch (OperationCanceledException)
+        {
+            // Canceled cleanly
+        }
+        catch (Exception ex)
+        {
+            UpdateUi(() =>
+            {
+                AddNetworkPrinterErrorMessage = $"Failed to analyze network printer creation: {ex.Message}";
+                PendingNetworkPrinterCreationPlan = null;
+                IsAddNetworkPrinterConfirming = false;
+            });
+        }
+        finally
+        {
+            UpdateUi(() =>
+            {
+                IsAnalyzingAddNetworkPrinter = false;
+            });
+        }
+    }
+
+    public void BackToAddNetworkPrinterInputs()
+    {
+        IsAddNetworkPrinterConfirming = false;
+        AddNetworkPrinterErrorMessage = null;
+    }
+
+    public async Task ConfirmCreateNetworkPrinterAsync(CancellationToken cancellationToken = default)
+    {
+        if (_networkPrinterCreationService == null || PendingNetworkPrinterCreationPlan == null)
+        {
+            return;
+        }
+
+        var plan = PendingNetworkPrinterCreationPlan;
+
+        UpdateUi(() =>
+        {
+            IsCreatingNetworkPrinter = true;
+            AddNetworkPrinterErrorMessage = null;
+        });
+
+        try
+        {
+            var result = await _networkPrinterCreationService.ApplyNetworkPrinterCreationAsync(plan.QueueName, plan, cancellationToken).ConfigureAwait(false);
+            if (result.Success)
+            {
+                UpdateUi(() =>
+                {
+                    NotificationMessage = $"Network printer '{plan.QueueName}' was successfully created.";
+                    CanRollbackDefault = false;
+                    RollbackPrinterName = null;
+                    _lastBackup = null;
+                    IsAddNetworkPrinterModalVisible = false;
+                    IsAddNetworkPrinterConfirming = false;
+                    PendingNetworkPrinterCreationPlan = null;
+                });
+
+                await RefreshAsync(cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                UpdateUi(() =>
+                {
+                    AddNetworkPrinterErrorMessage = result.Message;
+                });
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Canceled cleanly
+        }
+        catch (Exception ex)
+        {
+            UpdateUi(() =>
+            {
+                AddNetworkPrinterErrorMessage = $"Failed to create network printer: {ex.Message}";
+            });
+        }
+        finally
+        {
+            UpdateUi(() =>
+            {
+                IsCreatingNetworkPrinter = false;
+            });
+        }
+    }
+
+    public void CancelAddNetworkPrinter()
+    {
+        IsAddNetworkPrinterModalVisible = false;
+        IsAddNetworkPrinterConfirming = false;
+        PendingNetworkPrinterCreationPlan = null;
+        AddNetworkPrinterErrorMessage = null;
+        AddNetworkPrinterQueueName = string.Empty;
+        AddNetworkPrinterIPv4Address = string.Empty;
+        AddNetworkPrinterTcpPort = "9100";
+        AddNetworkPrinterPortName = string.Empty;
+        _isNetworkPrinterPortNameManuallyEdited = false;
+        SelectedNetworkPrinterDriver = null;
     }
 
     public void DismissNotification()

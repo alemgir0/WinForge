@@ -209,61 +209,7 @@ public sealed class WindowsPrinterQueueCreationProvider : IPrinterQueueCreationP
         }
 
         // Perform AddPrinterW native call
-        int win32Error = 0;
-        bool addPrinterSuccess = false;
-
-        var printerInfo = new PRINTER_INFO_2
-        {
-            pServerName = IntPtr.Zero,
-            pPrinterName = Marshal.StringToHGlobalUni(plan.QueueName),
-            pShareName = IntPtr.Zero,
-            pPortName = Marshal.StringToHGlobalUni(plan.PortName),
-            pDriverName = Marshal.StringToHGlobalUni(plan.DriverName),
-            pComment = IntPtr.Zero,
-            pLocation = IntPtr.Zero,
-            pDevMode = IntPtr.Zero,
-            pSepFile = IntPtr.Zero,
-            pPrintProcessor = Marshal.StringToHGlobalUni(plan.PrintProcessor),
-            pDatatype = Marshal.StringToHGlobalUni(plan.DataType),
-            pParameters = IntPtr.Zero,
-            pSecurityDescriptor = IntPtr.Zero,
-            Attributes = (uint)PrinterAttributes.PRINTER_ATTRIBUTE_LOCAL,
-            Priority = 0,
-            DefaultPriority = 0,
-            StartTime = 0,
-            UntilTime = 0,
-            Status = 0,
-            cJobs = 0,
-            AveragePPM = 0
-        };
-
-        IntPtr pPrinterInfo2 = Marshal.AllocHGlobal(Marshal.SizeOf<PRINTER_INFO_2>());
-        try
-        {
-            Marshal.StructureToPtr(printerInfo, pPrinterInfo2, false);
-
-            using (var handle = WinSpoolNative.AddPrinter(null, 2, pPrinterInfo2))
-            {
-                if (handle.IsInvalid)
-                {
-                    win32Error = Marshal.GetLastPInvokeError();
-                    addPrinterSuccess = false;
-                }
-                else
-                {
-                    addPrinterSuccess = true;
-                }
-            }
-        }
-        finally
-        {
-            Marshal.FreeHGlobal(printerInfo.pPrinterName);
-            Marshal.FreeHGlobal(printerInfo.pPortName);
-            Marshal.FreeHGlobal(printerInfo.pDriverName);
-            Marshal.FreeHGlobal(printerInfo.pPrintProcessor);
-            Marshal.FreeHGlobal(printerInfo.pDatatype);
-            Marshal.FreeHGlobal(pPrinterInfo2);
-        }
+        var (addPrinterSuccess, win32Error) = AddPrinterCore(plan.QueueName, plan.DriverName, plan.PortName, plan.PrintProcessor, plan.DataType);
 
         if (!addPrinterSuccess)
         {
@@ -281,28 +227,7 @@ public sealed class WindowsPrinterQueueCreationProvider : IPrinterQueueCreationP
         }
 
         // Bounded asynchronous verification
-        bool isVerified = false;
-        string? verifiedDriver = null;
-        string? verifiedPort = null;
-
-        for (int attempt = 1; attempt <= MaxVerificationAttempts; attempt++)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (attempt > 1)
-            {
-                await Task.Delay(VerificationDelayMilliseconds, cancellationToken).ConfigureAwait(false);
-            }
-
-            if (TryGetPrinterInfo2(plan.QueueName, out _, out verifiedDriver, out verifiedPort, out _))
-            {
-                if (string.Equals(verifiedDriver, plan.DriverName, StringComparison.OrdinalIgnoreCase) &&
-                    string.Equals(verifiedPort, plan.PortName, StringComparison.OrdinalIgnoreCase))
-                {
-                    isVerified = true;
-                    break;
-                }
-            }
-        }
+        var (isVerified, verifiedDriver, verifiedPort) = await VerifyPrinterQueueCoreAsync(plan.QueueName, plan.DriverName, plan.PortName, cancellationToken).ConfigureAwait(false);
 
         if (!isVerified)
         {
@@ -346,7 +271,105 @@ public sealed class WindowsPrinterQueueCreationProvider : IPrinterQueueCreationP
         };
     }
 
-    private static (string PrintProcessor, string DataType, bool Resolved, string Notes) ResolvePrintProcessorAndDataType(string driverName)
+    internal static (bool Success, int Win32Error) AddPrinterCore(
+        string queueName,
+        string driverName,
+        string portName,
+        string printProcessor,
+        string dataType)
+    {
+        int win32Error = 0;
+        bool addPrinterSuccess = false;
+
+        var printerInfo = new PRINTER_INFO_2
+        {
+            pServerName = IntPtr.Zero,
+            pPrinterName = Marshal.StringToHGlobalUni(queueName),
+            pShareName = IntPtr.Zero,
+            pPortName = Marshal.StringToHGlobalUni(portName),
+            pDriverName = Marshal.StringToHGlobalUni(driverName),
+            pComment = IntPtr.Zero,
+            pLocation = IntPtr.Zero,
+            pDevMode = IntPtr.Zero,
+            pSepFile = IntPtr.Zero,
+            pPrintProcessor = Marshal.StringToHGlobalUni(printProcessor),
+            pDatatype = Marshal.StringToHGlobalUni(dataType),
+            pParameters = IntPtr.Zero,
+            pSecurityDescriptor = IntPtr.Zero,
+            Attributes = (uint)PrinterAttributes.PRINTER_ATTRIBUTE_LOCAL,
+            Priority = 0,
+            DefaultPriority = 0,
+            StartTime = 0,
+            UntilTime = 0,
+            Status = 0,
+            cJobs = 0,
+            AveragePPM = 0
+        };
+
+        IntPtr pPrinterInfo2 = Marshal.AllocHGlobal(Marshal.SizeOf<PRINTER_INFO_2>());
+        try
+        {
+            Marshal.StructureToPtr(printerInfo, pPrinterInfo2, false);
+
+            using (var handle = WinSpoolNative.AddPrinter(null, 2, pPrinterInfo2))
+            {
+                if (handle.IsInvalid)
+                {
+                    win32Error = Marshal.GetLastPInvokeError();
+                    addPrinterSuccess = false;
+                }
+                else
+                {
+                    addPrinterSuccess = true;
+                }
+            }
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(printerInfo.pPrinterName);
+            Marshal.FreeHGlobal(printerInfo.pPortName);
+            Marshal.FreeHGlobal(printerInfo.pDriverName);
+            Marshal.FreeHGlobal(printerInfo.pPrintProcessor);
+            Marshal.FreeHGlobal(printerInfo.pDatatype);
+            Marshal.FreeHGlobal(pPrinterInfo2);
+        }
+
+        return (addPrinterSuccess, win32Error);
+    }
+
+    internal static async Task<(bool Verified, string? VerifiedDriver, string? VerifiedPort)> VerifyPrinterQueueCoreAsync(
+        string queueName,
+        string expectedDriver,
+        string expectedPort,
+        CancellationToken cancellationToken = default)
+    {
+        bool isVerified = false;
+        string? verifiedDriver = null;
+        string? verifiedPort = null;
+
+        for (int attempt = 1; attempt <= MaxVerificationAttempts; attempt++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (attempt > 1)
+            {
+                await Task.Delay(VerificationDelayMilliseconds, cancellationToken).ConfigureAwait(false);
+            }
+
+            if (TryGetPrinterInfo2(queueName, out _, out verifiedDriver, out verifiedPort, out _))
+            {
+                if (string.Equals(verifiedDriver, expectedDriver, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(verifiedPort, expectedPort, StringComparison.OrdinalIgnoreCase))
+                {
+                    isVerified = true;
+                    break;
+                }
+            }
+        }
+
+        return (isVerified, verifiedDriver, verifiedPort);
+    }
+
+    internal static (string PrintProcessor, string DataType, bool Resolved, string Notes) ResolvePrintProcessorAndDataType(string driverName)
     {
         var installedProcessors = EnumeratePrintProcessorsCore();
 
@@ -408,7 +431,7 @@ public sealed class WindowsPrinterQueueCreationProvider : IPrinterQueueCreationP
             $"Resolved from existing printer queue configuration using driver '{driverName}'.");
     }
 
-    private static IReadOnlyList<InstalledDriverInfo> EnumerateInstalledDriversCore()
+    internal static IReadOnlyList<InstalledDriverInfo> EnumerateInstalledDriversCore()
     {
         var results = new List<InstalledDriverInfo>();
         uint level = 2;
@@ -457,7 +480,7 @@ public sealed class WindowsPrinterQueueCreationProvider : IPrinterQueueCreationP
             .ToList();
     }
 
-    private static IReadOnlyList<ExistingPortInfo> EnumerateExistingPortsCore()
+    internal static IReadOnlyList<ExistingPortInfo> EnumerateExistingPortsCore()
     {
         var results = new List<ExistingPortInfo>();
         uint level = 2;
@@ -508,7 +531,7 @@ public sealed class WindowsPrinterQueueCreationProvider : IPrinterQueueCreationP
             .ToList();
     }
 
-    private static IReadOnlyList<string> EnumeratePrintProcessorsCore()
+    internal static IReadOnlyList<string> EnumeratePrintProcessorsCore()
     {
         var results = new List<string>();
         uint level = 1;
@@ -546,7 +569,7 @@ public sealed class WindowsPrinterQueueCreationProvider : IPrinterQueueCreationP
         return results.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
     }
 
-    private static IReadOnlyList<string> EnumeratePrintProcessorDatatypesCore(string printProcessorName)
+    internal static IReadOnlyList<string> EnumeratePrintProcessorDatatypesCore(string printProcessorName)
     {
         var results = new List<string>();
         if (string.IsNullOrWhiteSpace(printProcessorName))
@@ -632,7 +655,7 @@ public sealed class WindowsPrinterQueueCreationProvider : IPrinterQueueCreationP
         return results;
     }
 
-    private static bool CheckPrinterExists(string printerName)
+    internal static bool CheckPrinterExists(string printerName)
     {
         if (WinSpoolNative.OpenPrinter(printerName, out var handle, IntPtr.Zero))
         {
@@ -644,7 +667,7 @@ public sealed class WindowsPrinterQueueCreationProvider : IPrinterQueueCreationP
         return false;
     }
 
-    private static bool TryGetPrinterInfo2(
+    internal static bool TryGetPrinterInfo2(
         string printerName,
         out string? name,
         out string? driverName,

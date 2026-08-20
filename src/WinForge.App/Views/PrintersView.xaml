@@ -337,6 +337,11 @@
             </StackPanel>
 
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button Content="+ Add Network Printer"
+                        Command="{Binding OpenAddNetworkPrinterCommand}"
+                        Style="{StaticResource AddPrinterHeaderButtonStyle}"
+                        Margin="0,0,8,0"
+                        VerticalAlignment="Center" />
                 <Button Content="+ Add TCP/IP Port"
                         Command="{Binding OpenAddPortCommand}"
                         Style="{StaticResource AddPrinterHeaderButtonStyle}"
@@ -1242,6 +1247,304 @@
                                     Content="Cancel"
                                     Command="{Binding CancelAddPortCommand}"
                                     IsEnabled="{Binding IsCreatingPort, Converter={StaticResource InverseBoolToVis}}"
+                                    Style="{StaticResource CancelButtonStyle}" />
+                        </DockPanel>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- Add Network Printer Modal Overlay -->
+        <Grid Visibility="{Binding IsAddNetworkPrinterModalVisible, Converter={StaticResource BoolToVis}}"
+              Background="#60000000"
+              Grid.RowSpan="4"
+              Margin="-24,-20,-24,-18">
+            <Border HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Background="#FFFFFF"
+                    BorderBrush="#D0D0D0"
+                    BorderThickness="1"
+                    CornerRadius="6"
+                    Padding="22,18"
+                    Width="540"
+                    MaxWidth="580">
+                <StackPanel>
+                    <!-- Step 1: Configuration Form (Visibility = !IsAddNetworkPrinterConfirming) -->
+                    <StackPanel Visibility="{Binding IsAddNetworkPrinterConfirming, Converter={StaticResource InverseBoolToVis}}">
+                        <!-- Modal Header -->
+                        <DockPanel LastChildFill="True" Margin="0,0,0,14">
+                            <Button DockPanel.Dock="Right"
+                                    Content="✕"
+                                    Command="{Binding CancelAddNetworkPrinterCommand}"
+                                    Background="Transparent"
+                                    BorderThickness="0"
+                                    Foreground="#777777"
+                                    FontSize="13"
+                                    FontWeight="Bold"
+                                    Padding="4,2"
+                                    Cursor="Hand"
+                                    VerticalAlignment="Top" />
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="Add Network Printer"
+                                           FontSize="15"
+                                           FontWeight="SemiBold"
+                                           Foreground="#1A1A1A" />
+                                <TextBlock Text="Create a Standard TCP/IP printer port and printer queue using an installed driver."
+                                           FontSize="11.5"
+                                           Foreground="#555555"
+                                           Margin="0,2,0,0" />
+                            </StackPanel>
+                        </DockPanel>
+
+                        <!-- Input Error Banner inside modal -->
+                        <Border Background="#FDE7E9"
+                                BorderBrush="#E8A0A0"
+                                BorderThickness="1"
+                                CornerRadius="3"
+                                Padding="10,6"
+                                Margin="0,0,0,12"
+                                Visibility="{Binding HasAddNetworkPrinterError, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="{Binding AddNetworkPrinterErrorMessage}"
+                                       FontSize="11.5"
+                                       Foreground="#A80000"
+                                       TextWrapping="Wrap" />
+                        </Border>
+
+                        <!-- Queue Name Input -->
+                        <TextBlock Text="Printer Queue Name" FontWeight="SemiBold" FontSize="11.5" Foreground="#333333" Margin="0,0,0,4" />
+                        <TextBox Text="{Binding AddNetworkPrinterQueueName, UpdateSourceTrigger=PropertyChanged}"
+                                 Padding="6,5"
+                                 FontSize="12"
+                                 BorderBrush="#CCCCCC"
+                                 BorderThickness="1"
+                                 Margin="0,0,0,12" />
+
+                        <!-- IPv4 Address Input -->
+                        <TextBlock Text="IPv4 Address" FontWeight="SemiBold" FontSize="11.5" Foreground="#333333" Margin="0,0,0,4" />
+                        <TextBox Text="{Binding AddNetworkPrinterIPv4Address, UpdateSourceTrigger=PropertyChanged}"
+                                 Padding="6,5"
+                                 FontSize="12"
+                                 BorderBrush="#CCCCCC"
+                                 BorderThickness="1"
+                                 Margin="0,0,0,12" />
+
+                        <!-- TCP Port Input -->
+                        <TextBlock Text="TCP Destination Port" FontWeight="SemiBold" FontSize="11.5" Foreground="#333333" Margin="0,0,0,4" />
+                        <TextBox Text="{Binding AddNetworkPrinterTcpPort, UpdateSourceTrigger=PropertyChanged}"
+                                 Padding="6,5"
+                                 FontSize="12"
+                                 BorderBrush="#CCCCCC"
+                                 BorderThickness="1"
+                                 Margin="0,0,0,12" />
+
+                        <!-- Port Name Input -->
+                        <TextBlock Text="TCP/IP Port Name" FontWeight="SemiBold" FontSize="11.5" Foreground="#333333" Margin="0,0,0,4" />
+                        <TextBox Text="{Binding AddNetworkPrinterPortName, UpdateSourceTrigger=PropertyChanged}"
+                                 Padding="6,5"
+                                 FontSize="12"
+                                 BorderBrush="#CCCCCC"
+                                 BorderThickness="1"
+                                 Margin="0,0,0,12" />
+
+                        <!-- Driver Selector -->
+                        <DockPanel LastChildFill="True" Margin="0,0,0,4">
+                            <Button DockPanel.Dock="Right"
+                                    Content="Refresh"
+                                    Command="{Binding RefreshAddNetworkPrinterSourcesCommand}"
+                                    Style="{StaticResource DetailsButtonStyle}"
+                                    Padding="6,1"
+                                    FontSize="10.5"
+                                    VerticalAlignment="Center" />
+                            <TextBlock Text="Installed Driver" FontWeight="SemiBold" FontSize="11.5" Foreground="#333333" VerticalAlignment="Center" />
+                        </DockPanel>
+                        <ComboBox ItemsSource="{Binding AvailableDrivers}"
+                                  SelectedItem="{Binding SelectedNetworkPrinterDriver}"
+                                  DisplayMemberPath="Name"
+                                  Padding="6,5"
+                                  FontSize="12"
+                                  Margin="0,0,0,12" />
+
+                        <!-- Protocol & SNMP Read-Only Scope Disclosures -->
+                        <Grid Margin="0,0,0,16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <TextBlock Text="Protocol" FontWeight="SemiBold" FontSize="11.5" Foreground="#333333" Margin="0,0,0,2" />
+                                <TextBlock Text="RAW TCP" FontSize="11.5" Foreground="#666666" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1">
+                                <TextBlock Text="SNMP Status" FontWeight="SemiBold" FontSize="11.5" Foreground="#333333" Margin="0,0,0,2" />
+                                <TextBlock Text="Disabled" FontSize="11.5" Foreground="#666666" />
+                            </StackPanel>
+                        </Grid>
+
+                        <!-- Action Buttons (Step 1) -->
+                        <DockPanel LastChildFill="False">
+                            <Button DockPanel.Dock="Right"
+                                    Content="Analyze / Continue"
+                                    Command="{Binding AnalyzeAddNetworkPrinterCommand}"
+                                    IsEnabled="{Binding CanAnalyzeAddNetworkPrinter}"
+                                    Style="{StaticResource RefreshButtonStyle}"
+                                    Margin="8,0,0,0" />
+                            <Button DockPanel.Dock="Right"
+                                    Content="Cancel"
+                                    Command="{Binding CancelAddNetworkPrinterCommand}"
+                                    Style="{StaticResource CancelButtonStyle}" />
+                        </DockPanel>
+                    </StackPanel>
+
+                    <!-- Step 2: Confirmation / Plan Review (Visibility = IsAddNetworkPrinterConfirming) -->
+                    <StackPanel Visibility="{Binding IsAddNetworkPrinterConfirming, Converter={StaticResource BoolToVis}}">
+                        <!-- Modal Header -->
+                        <DockPanel LastChildFill="True" Margin="0,0,0,10">
+                            <Button DockPanel.Dock="Right"
+                                    Content="✕"
+                                    Command="{Binding CancelAddNetworkPrinterCommand}"
+                                    Background="Transparent"
+                                    BorderThickness="0"
+                                    Foreground="#777777"
+                                    FontSize="13"
+                                    FontWeight="Bold"
+                                    Padding="4,2"
+                                    Cursor="Hand"
+                                    VerticalAlignment="Top" />
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="Confirm Network Printer Creation"
+                                           FontSize="15"
+                                           FontWeight="SemiBold"
+                                           Foreground="#005FB8" />
+                                <TextBlock Text="Review the configuration before creating the printer port and queue."
+                                           FontSize="11.5"
+                                           Foreground="#555555"
+                                           Margin="0,2,0,0" />
+                            </StackPanel>
+                        </DockPanel>
+
+                        <!-- Creation Error Banner (if Apply failed) -->
+                        <Border Background="#FDE7E9"
+                                BorderBrush="#E8A0A0"
+                                BorderThickness="1"
+                                CornerRadius="3"
+                                Padding="10,6"
+                                Margin="0,0,0,12"
+                                Visibility="{Binding HasAddNetworkPrinterError, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="{Binding AddNetworkPrinterErrorMessage}"
+                                       FontSize="11.5"
+                                       Foreground="#A80000"
+                                       TextWrapping="Wrap" />
+                        </Border>
+
+                        <!-- Metadata Details Card -->
+                        <Border Background="#F9F9FB"
+                                BorderBrush="#E5E5E9"
+                                BorderThickness="1"
+                                CornerRadius="4"
+                                Padding="12,10"
+                                Margin="0,0,0,12">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+
+                                <TextBlock Grid.Row="0" Grid.Column="0" Text="Printer Queue:" FontWeight="SemiBold" FontSize="11" Foreground="#555555" Margin="0,2,12,2" />
+                                <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding PendingNetworkPrinterCreationPlan.QueueName}" FontWeight="SemiBold" FontSize="11" Foreground="#111111" Margin="0,2,0,2" />
+
+                                <TextBlock Grid.Row="1" Grid.Column="0" Text="Driver:" FontWeight="SemiBold" FontSize="11" Foreground="#555555" Margin="0,2,12,2" />
+                                <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding PendingNetworkPrinterCreationPlan.DriverName}" FontSize="11" Foreground="#222222" Margin="0,2,0,2" />
+
+                                <TextBlock Grid.Row="2" Grid.Column="0" Text="TCP/IP Port:" FontWeight="SemiBold" FontSize="11" Foreground="#555555" Margin="0,2,12,2" />
+                                <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding PendingNetworkPrinterCreationPlan.PortName}" FontSize="11" Foreground="#222222" Margin="0,2,0,2" />
+
+                                <TextBlock Grid.Row="3" Grid.Column="0" Text="IPv4 Address:" FontWeight="SemiBold" FontSize="11" Foreground="#555555" Margin="0,2,12,2" />
+                                <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding PendingNetworkPrinterCreationPlan.IPv4Address}" FontSize="11" Foreground="#222222" Margin="0,2,0,2" />
+
+                                <TextBlock Grid.Row="4" Grid.Column="0" Text="Protocol:" FontWeight="SemiBold" FontSize="11" Foreground="#555555" Margin="0,2,12,2" />
+                                <TextBlock Grid.Row="4" Grid.Column="1" Text="{Binding PendingNetworkPrinterCreationPlan.Protocol}" FontSize="11" Foreground="#222222" Margin="0,2,0,2" />
+
+                                <TextBlock Grid.Row="5" Grid.Column="0" Text="Destination Port:" FontWeight="SemiBold" FontSize="11" Foreground="#555555" Margin="0,2,12,2" />
+                                <TextBlock Grid.Row="5" Grid.Column="1" Text="{Binding PendingNetworkPrinterCreationPlan.TcpPort}" FontSize="11" Foreground="#222222" Margin="0,2,0,2" />
+
+                                <TextBlock Grid.Row="6" Grid.Column="0" Text="SNMP:" FontWeight="SemiBold" FontSize="11" Foreground="#555555" Margin="0,2,12,2" />
+                                <TextBlock Grid.Row="6" Grid.Column="1" Text="Disabled" FontSize="11" Foreground="#222222" Margin="0,2,0,2" />
+
+                                <TextBlock Grid.Row="7" Grid.Column="0" Text="Print Processor:" FontWeight="SemiBold" FontSize="11" Foreground="#555555" Margin="0,2,12,2" />
+                                <TextBlock Grid.Row="7" Grid.Column="1" Text="{Binding PendingNetworkPrinterCreationPlan.PrintProcessor}" FontSize="11" Foreground="#222222" Margin="0,2,0,2" />
+
+                                <TextBlock Grid.Row="8" Grid.Column="0" Text="Data Type:" FontWeight="SemiBold" FontSize="11" Foreground="#555555" Margin="0,2,12,2" />
+                                <TextBlock Grid.Row="8" Grid.Column="1" Text="{Binding PendingNetworkPrinterCreationPlan.DataType}" FontSize="11" Foreground="#222222" Margin="0,2,0,2" />
+                            </Grid>
+                        </Border>
+
+                        <!-- Scope Disclosures / Warnings -->
+                        <Border Background="#F4F8FC"
+                                BorderBrush="#CCE0F5"
+                                BorderThickness="1"
+                                CornerRadius="4"
+                                Padding="12,8"
+                                Margin="0,0,0,14">
+                            <StackPanel>
+                                <TextBlock Text="• What will be created: Windows Standard TCP/IP port and printer queue"
+                                           FontSize="11"
+                                           Foreground="#003D7A"
+                                           Margin="0,0,0,2" />
+                                <TextBlock Text="• What will NOT happen: No driver installation, no default change, no A4 fix, no test print"
+                                           FontSize="11"
+                                           Foreground="#003D7A"
+                                           Margin="0,0,0,2" />
+                                <TextBlock Text="• Partial failure warning: If port succeeds but queue fails, the port remains installed without auto-deletion"
+                                           FontSize="11"
+                                           Foreground="#A80000"
+                                           FontWeight="SemiBold"
+                                           Margin="0,0,0,2" />
+                                <TextBlock Text="• Rollback: Not available automatically"
+                                           FontSize="11"
+                                           Foreground="#003D7A"
+                                           Margin="0,0,0,2" />
+                                <TextBlock Text="• Permission: Administrative permissions may be required"
+                                           FontSize="11"
+                                           FontWeight="Medium"
+                                           Foreground="#555555" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Creating Progress Indicator -->
+                        <StackPanel Visibility="{Binding IsCreatingNetworkPrinter, Converter={StaticResource BoolToVis}}" Margin="0,0,0,10">
+                            <ProgressBar IsIndeterminate="True" Height="2" Foreground="#005FB8" Background="#E5E5E5" BorderThickness="0" Margin="0,0,0,4" />
+                            <TextBlock Text="Creating port and printer queue in Windows Print Spooler..." FontSize="11" Foreground="#666666" FontStyle="Italic" />
+                        </StackPanel>
+
+                        <!-- Actions (Step 2) -->
+                        <DockPanel LastChildFill="False">
+                            <Button DockPanel.Dock="Right"
+                                    Content="Create Network Printer"
+                                    Command="{Binding ConfirmCreateNetworkPrinterCommand}"
+                                    IsEnabled="{Binding IsCreatingNetworkPrinter, Converter={StaticResource InverseBoolToVis}}"
+                                    Style="{StaticResource RefreshButtonStyle}"
+                                    Margin="8,0,0,0" />
+                            <Button DockPanel.Dock="Right"
+                                    Content="Back"
+                                    Command="{Binding BackToAddNetworkPrinterInputsCommand}"
+                                    IsEnabled="{Binding IsCreatingNetworkPrinter, Converter={StaticResource InverseBoolToVis}}"
+                                    Style="{StaticResource CancelButtonStyle}"
+                                    Margin="8,0,0,0" />
+                            <Button DockPanel.Dock="Right"
+                                    Content="Cancel"
+                                    Command="{Binding CancelAddNetworkPrinterCommand}"
+                                    IsEnabled="{Binding IsCreatingNetworkPrinter, Converter={StaticResource InverseBoolToVis}}"
                                     Style="{StaticResource CancelButtonStyle}" />
                         </DockPanel>
                     </StackPanel>

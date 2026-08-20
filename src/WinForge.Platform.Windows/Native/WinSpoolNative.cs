@@ -153,6 +153,9 @@ internal struct DELETE_PORT_DATA_1
     [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)]
     public string sztPortName;
 
+    [MarshalAs(UnmanagedType.ByValArray, SizeConst = 98)]
+    public byte[] Reserved;
+
     public uint dwVersion;
     public uint dwReserved;
 }

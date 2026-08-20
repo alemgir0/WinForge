@@ -189,11 +189,12 @@ public sealed class StandardPrintingConstantsTests
         Assert.Equal((nint)0, System.Runtime.InteropServices.Marshal.OffsetOf<Native.CONFIG_INFO_DATA_1>(nameof(Native.CONFIG_INFO_DATA_1.Reserved)));
         Assert.Equal((nint)128, System.Runtime.InteropServices.Marshal.OffsetOf<Native.CONFIG_INFO_DATA_1>(nameof(Native.CONFIG_INFO_DATA_1.dwVersion)));
 
-        // DELETE_PORT_DATA_1 (136 bytes total)
-        Assert.Equal(136, System.Runtime.InteropServices.Marshal.SizeOf<Native.DELETE_PORT_DATA_1>());
+        // DELETE_PORT_DATA_1 (236 bytes total: 128 bytes psztPortName + 98 bytes Reserved + 2 padding + 4 bytes dwVersion + 4 bytes dwReserved)
+        Assert.Equal(236, System.Runtime.InteropServices.Marshal.SizeOf<Native.DELETE_PORT_DATA_1>());
         Assert.Equal((nint)0, System.Runtime.InteropServices.Marshal.OffsetOf<Native.DELETE_PORT_DATA_1>(nameof(Native.DELETE_PORT_DATA_1.sztPortName)));
-        Assert.Equal((nint)128, System.Runtime.InteropServices.Marshal.OffsetOf<Native.DELETE_PORT_DATA_1>(nameof(Native.DELETE_PORT_DATA_1.dwVersion)));
-        Assert.Equal((nint)132, System.Runtime.InteropServices.Marshal.OffsetOf<Native.DELETE_PORT_DATA_1>(nameof(Native.DELETE_PORT_DATA_1.dwReserved)));
+        Assert.Equal((nint)128, System.Runtime.InteropServices.Marshal.OffsetOf<Native.DELETE_PORT_DATA_1>(nameof(Native.DELETE_PORT_DATA_1.Reserved)));
+        Assert.Equal((nint)228, System.Runtime.InteropServices.Marshal.OffsetOf<Native.DELETE_PORT_DATA_1>(nameof(Native.DELETE_PORT_DATA_1.dwVersion)));
+        Assert.Equal((nint)232, System.Runtime.InteropServices.Marshal.OffsetOf<Native.DELETE_PORT_DATA_1>(nameof(Native.DELETE_PORT_DATA_1.dwReserved)));
     }
 
     [Theory]

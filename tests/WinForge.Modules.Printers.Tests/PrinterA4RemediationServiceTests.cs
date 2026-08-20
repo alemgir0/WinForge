@@ -1,4 +1,5 @@
 using WinForge.Core.Printing;
+using WinForge.Core.Remediation;
 using WinForge.Modules.Printers.Tests.Fakes;
 using Xunit;
 
@@ -20,7 +21,7 @@ public sealed class PrinterA4RemediationServiceTests
                 IsAlreadyA4 = true,
                 CanApply = false,
                 DetectedPaperSize = "A4 (210 × 297 mm)",
-                PlannedChanges = new List<A4SettingPlanItem>
+                PlannedChanges = new List<RemediationPlanItem>
                 {
                     new()
                     {
@@ -28,7 +29,7 @@ public sealed class PrinterA4RemediationServiceTests
                         SettingName = "Paper Size",
                         CurrentValue = "A4 (210 × 297 mm)",
                         TargetValue = "A4 (210 × 297 mm)",
-                        WillChange = false,
+                        Action = RemediationAction.Preserve,
                         Notes = "Already A4 in DEVMODE."
                     }
                 },
@@ -58,7 +59,7 @@ public sealed class PrinterA4RemediationServiceTests
                 IsAlreadyA4 = false,
                 CanApply = true,
                 DetectedPaperSize = "Letter (8.5 × 11 in)",
-                PlannedChanges = new List<A4SettingPlanItem>
+                PlannedChanges = new List<RemediationPlanItem>
                 {
                     new()
                     {
@@ -66,7 +67,7 @@ public sealed class PrinterA4RemediationServiceTests
                         SettingName = "Paper Size",
                         CurrentValue = "Letter (8.5 × 11 in)",
                         TargetValue = "A4 (210 × 297 mm)",
-                        WillChange = true,
+                        Action = RemediationAction.Update,
                         Notes = "Will update per-user default paper size to A4."
                     }
                 },
@@ -97,7 +98,7 @@ public sealed class PrinterA4RemediationServiceTests
                 IsAlreadyA4 = false,
                 CanApply = false,
                 DetectedPaperSize = "Custom",
-                PlannedChanges = Array.Empty<A4SettingPlanItem>(),
+                PlannedChanges = Array.Empty<RemediationPlanItem>(),
                 Summary = "Driver does not report support for A4 paper size in DeviceCapabilities."
             }
         };
@@ -139,7 +140,18 @@ public sealed class PrinterA4RemediationServiceTests
             PrinterName = TestPrinter,
             IsA4Supported = true,
             CanApply = true,
-            DetectedPaperSize = "Letter (8.5 × 11 in)"
+            DetectedPaperSize = "Letter (8.5 × 11 in)",
+            PlannedChanges = new List<RemediationPlanItem>
+            {
+                new()
+                {
+                    Layer = "User Printing Preferences (DEVMODE)",
+                    SettingName = "Paper Size",
+                    CurrentValue = "Letter (8.5 × 11 in)",
+                    TargetValue = "A4 (210 × 297 mm)",
+                    Action = RemediationAction.Update
+                }
+            }
         };
 
         var result = await service.ApplyA4DefaultsFixAsync(plan);
@@ -181,7 +193,18 @@ public sealed class PrinterA4RemediationServiceTests
             PrinterName = TestPrinter,
             IsA4Supported = true,
             CanApply = true,
-            DetectedPaperSize = "Letter"
+            DetectedPaperSize = "Letter",
+            PlannedChanges = new List<RemediationPlanItem>
+            {
+                new()
+                {
+                    Layer = "User Printing Preferences (DEVMODE)",
+                    SettingName = "Paper Size",
+                    CurrentValue = "Letter",
+                    TargetValue = "A4",
+                    Action = RemediationAction.Update
+                }
+            }
         };
 
         var result = await service.ApplyA4DefaultsFixAsync(plan);
@@ -270,12 +293,12 @@ public sealed class PrinterA4RemediationServiceTests
                 DetectedInputSource = "Cassette 1",
                 DetectedMediaType = "Auto",
                 DetectedDuplex = "Two-sided (Vertical)",
-                PlannedChanges = new List<A4SettingPlanItem>
+                PlannedChanges = new List<RemediationPlanItem>
                 {
-                    new() { Layer = "DEVMODE", SettingName = "Paper Size", CurrentValue = "Letter", TargetValue = "A4", WillChange = true },
-                    new() { Layer = "DEVMODE", SettingName = "DefaultSource", CurrentValue = "Cassette 1", TargetValue = "Cassette 1 (Preserved)", WillChange = false, Notes = "Preserved" },
-                    new() { Layer = "DEVMODE", SettingName = "MediaType", CurrentValue = "Auto", TargetValue = "Auto (Preserved)", WillChange = false, Notes = "Preserved" },
-                    new() { Layer = "DEVMODE", SettingName = "Duplex", CurrentValue = "Vertical", TargetValue = "Vertical (Preserved)", WillChange = false, Notes = "Preserved" }
+                    new() { Layer = "DEVMODE", SettingName = "Paper Size", CurrentValue = "Letter", TargetValue = "A4", Action = RemediationAction.Update },
+                    new() { Layer = "DEVMODE", SettingName = "DefaultSource", CurrentValue = "Cassette 1", TargetValue = "Cassette 1 (Preserved)", Action = RemediationAction.Preserve, Notes = "Preserved" },
+                    new() { Layer = "DEVMODE", SettingName = "MediaType", CurrentValue = "Auto", TargetValue = "Auto (Preserved)", Action = RemediationAction.Preserve, Notes = "Preserved" },
+                    new() { Layer = "DEVMODE", SettingName = "Duplex", CurrentValue = "Vertical", TargetValue = "Vertical (Preserved)", Action = RemediationAction.Preserve, Notes = "Preserved" }
                 }
             }
         };
@@ -314,7 +337,7 @@ public sealed class PrinterA4RemediationServiceTests
                 DetectedInputSourceCode = 15,
                 DetectedMediaType = "Auto (Driver ID 257)",
                 DetectedMediaTypeCode = 257,
-                PlannedChanges = new List<A4SettingPlanItem>
+                PlannedChanges = new List<RemediationPlanItem>
                 {
                     new()
                     {
@@ -322,8 +345,7 @@ public sealed class PrinterA4RemediationServiceTests
                         SettingName = "Paper Size",
                         CurrentValue = "A4 (210 × 297 mm)",
                         TargetValue = "A4 (210 × 297 mm)",
-                        WillChange = false,
-                        ActionLabel = "Preserve",
+                        Action = RemediationAction.Preserve,
                         Notes = "Already A4 in DEVMODE."
                     },
                     new()
@@ -332,8 +354,7 @@ public sealed class PrinterA4RemediationServiceTests
                         SettingName = "PageMediaSize",
                         CurrentValue = "ISOA4",
                         TargetValue = "ISOA4 (210 × 297 mm)",
-                        WillChange = false,
-                        ActionLabel = "Preserve",
+                        Action = RemediationAction.Preserve,
                         Notes = "Already ISOA4 in UserPrintTicket."
                     },
                     new()
@@ -342,8 +363,7 @@ public sealed class PrinterA4RemediationServiceTests
                         SettingName = "PageMediaSize",
                         CurrentValue = "NorthAmericaLetter",
                         TargetValue = "ISOA4 (Optional / Admin)",
-                        WillChange = true,
-                        ActionLabel = "Optional",
+                        Action = RemediationAction.Optional,
                         Notes = "Queue default update is optional and attempted opportunistically when permissions allow."
                     }
                 },
@@ -384,7 +404,7 @@ public sealed class PrinterA4RemediationServiceTests
                 CanApply = true,
                 DetectedPaperSize = "Letter (8.5 × 11 in)",
                 DetectedPaperCode = 1,
-                PlannedChanges = new List<A4SettingPlanItem>
+                PlannedChanges = new List<RemediationPlanItem>
                 {
                     new()
                     {
@@ -392,8 +412,7 @@ public sealed class PrinterA4RemediationServiceTests
                         SettingName = "Paper Size",
                         CurrentValue = "Letter (8.5 × 11 in)",
                         TargetValue = "A4 (210 × 297 mm)",
-                        WillChange = true,
-                        ActionLabel = "Update",
+                        Action = RemediationAction.Update,
                         Notes = "Will update per-user default paper size to A4."
                     },
                     new()
@@ -402,8 +421,7 @@ public sealed class PrinterA4RemediationServiceTests
                         SettingName = "PageMediaSize",
                         CurrentValue = "NorthAmericaLetter",
                         TargetValue = "ISOA4 (210 × 297 mm)",
-                        WillChange = true,
-                        ActionLabel = "Update",
+                        Action = RemediationAction.Update,
                         Notes = "Will update UserPrintTicket to ISOA4."
                     },
                     new()
@@ -412,8 +430,7 @@ public sealed class PrinterA4RemediationServiceTests
                         SettingName = "PageMediaSize",
                         CurrentValue = "NorthAmericaLetter",
                         TargetValue = "ISOA4 (Optional / Admin)",
-                        WillChange = true,
-                        ActionLabel = "Optional",
+                        Action = RemediationAction.Optional,
                         Notes = "Queue default update is optional and attempted opportunistically when permissions allow."
                     }
                 },
@@ -455,7 +472,7 @@ public sealed class PrinterA4RemediationServiceTests
                 DetectedInputSourceCode = 15,
                 DetectedMediaType = "Auto (Driver ID 257)",
                 DetectedMediaTypeCode = 257,
-                PlannedChanges = new List<A4SettingPlanItem>
+                PlannedChanges = new List<RemediationPlanItem>
                 {
                     new()
                     {
@@ -463,8 +480,7 @@ public sealed class PrinterA4RemediationServiceTests
                         SettingName = "DefaultSource",
                         CurrentValue = "Automatically Select",
                         TargetValue = "Automatically Select (Preserved)",
-                        WillChange = false,
-                        ActionLabel = "Preserve"
+                        Action = RemediationAction.Preserve
                     },
                     new()
                     {
@@ -472,8 +488,7 @@ public sealed class PrinterA4RemediationServiceTests
                         SettingName = "MediaType",
                         CurrentValue = "Auto (Driver ID 257)",
                         TargetValue = "Auto (Driver ID 257) (Preserved)",
-                        WillChange = false,
-                        ActionLabel = "Preserve"
+                        Action = RemediationAction.Preserve
                     }
                 }
             }
@@ -488,5 +503,292 @@ public sealed class PrinterA4RemediationServiceTests
         Assert.Equal(257u, plan.DetectedMediaTypeCode);
         Assert.Equal("Automatically Select", plan.DetectedInputSource);
         Assert.Equal("Auto (Driver ID 257)", plan.DetectedMediaType);
+    }
+
+    [Fact]
+    public async Task ApplyA4DefaultsFix_WhenPlanPrinterDoesNotMatchTarget_ThrowsInvalidOperationException()
+    {
+        var provider = new FakePrinterA4RemediationProvider();
+        var service = new PrinterA4RemediationService(provider);
+
+        var plan = new A4RemediationPlan
+        {
+            PrinterName = "OtherPrinter",
+            IsA4Supported = true,
+            CanApply = true,
+            DetectedPaperSize = "Letter"
+        };
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => service.ApplyA4DefaultsFixAsync(TestPrinter, plan));
+
+        Assert.Contains("OtherPrinter", ex.Message);
+        Assert.Contains(TestPrinter, ex.Message);
+        Assert.Equal(0, provider.ApplyCalls);
+    }
+
+    [Fact]
+    public async Task RollbackA4DefaultsFix_WhenBackupPrinterDoesNotMatchTarget_ThrowsInvalidOperationException()
+    {
+        var provider = new FakePrinterA4RemediationProvider();
+        var service = new PrinterA4RemediationService(provider);
+
+        var backup = new A4RemediationBackup
+        {
+            PrinterName = "OtherPrinter",
+            PreviousPaperSummary = "Letter"
+        };
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => service.RollbackA4DefaultsFixAsync(TestPrinter, backup));
+
+        Assert.Contains("OtherPrinter", ex.Message);
+        Assert.Contains(TestPrinter, ex.Message);
+        Assert.Equal(0, provider.RollbackCalls);
+    }
+
+    [Fact]
+    public async Task ApplyA4DefaultsFix_WhenPlanPrinterNameIsEmpty_ThrowsArgumentException()
+    {
+        var provider = new FakePrinterA4RemediationProvider();
+        var service = new PrinterA4RemediationService(provider);
+
+        var plan = new A4RemediationPlan
+        {
+            PrinterName = "",
+            IsA4Supported = true,
+            CanApply = true
+        };
+
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => service.ApplyA4DefaultsFixAsync(plan));
+
+        Assert.Equal(0, provider.ApplyCalls);
+    }
+
+    [Fact]
+    public async Task RollbackA4DefaultsFix_WhenBackupPrinterNameIsEmpty_ThrowsArgumentException()
+    {
+        var provider = new FakePrinterA4RemediationProvider();
+        var service = new PrinterA4RemediationService(provider);
+
+        var backup = new A4RemediationBackup
+        {
+            PrinterName = ""
+        };
+
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => service.RollbackA4DefaultsFixAsync(backup));
+
+        Assert.Equal(0, provider.RollbackCalls);
+    }
+
+    [Fact]
+    public async Task ApplyA4DefaultsFix_WithStructuredStatus_ExposesVerificationAndRollbackStatus()
+    {
+        var provider = new FakePrinterA4RemediationProvider
+        {
+            ApplyFunc = plan => new A4RemediationApplyResult
+            {
+                Success = true,
+                PrinterName = plan.PrinterName,
+                AppliedLayers = new[] { "User Printing Preferences (DEVMODE)", "User PrintTicket" },
+                VerificationStatus = RemediationVerificationStatus.Succeeded,
+                Backup = new A4RemediationBackup
+                {
+                    PrinterName = plan.PrinterName,
+                    PreviousPaperSummary = plan.DetectedPaperSize,
+                    PreviousDevModeBytes = new byte[] { 1, 2, 3 }
+                },
+                Message = "A4 defaults applied successfully."
+            }
+        };
+
+        var service = new PrinterA4RemediationService(provider);
+        var plan = new A4RemediationPlan
+        {
+            PrinterName = TestPrinter,
+            IsA4Supported = true,
+            CanApply = true,
+            DetectedPaperSize = "Letter",
+            PlannedChanges = new List<RemediationPlanItem>
+            {
+                new()
+                {
+                    Layer = "User Printing Preferences (DEVMODE)",
+                    SettingName = "Paper Size",
+                    CurrentValue = "Letter",
+                    TargetValue = "A4",
+                    Action = RemediationAction.Update
+                }
+            }
+        };
+
+        var result = await service.ApplyA4DefaultsFixAsync(plan);
+
+        Assert.True(result.Success);
+        Assert.True(result.IsVerified);
+        Assert.Equal(RemediationVerificationStatus.Succeeded, result.VerificationStatus);
+        Assert.Equal(RemediationRollbackStatus.Available, result.RollbackStatus);
+        Assert.True(result.CanRollback);
+    }
+
+    [Fact]
+    public async Task RollbackA4DefaultsFix_WithStructuredStatus_ExposesVerificationAndRollbackStatus()
+    {
+        var provider = new FakePrinterA4RemediationProvider
+        {
+            RollbackFunc = backup => new A4RemediationRollbackResult
+            {
+                Success = true,
+                PrinterName = backup.PrinterName,
+                RestoredLayers = new[] { "User Printing Preferences (DEVMODE)", "User PrintTicket" },
+                VerificationStatus = RemediationVerificationStatus.Succeeded,
+                RollbackStatus = RemediationRollbackStatus.Succeeded,
+                Message = "Previous settings restored."
+            }
+        };
+
+        var service = new PrinterA4RemediationService(provider);
+        var backup = new A4RemediationBackup
+        {
+            PrinterName = TestPrinter,
+            PreviousPaperSummary = "Letter"
+        };
+
+        var result = await service.RollbackA4DefaultsFixAsync(backup);
+
+        Assert.True(result.Success);
+        Assert.True(result.IsVerified);
+        Assert.Equal(RemediationVerificationStatus.Succeeded, result.VerificationStatus);
+        Assert.Equal(RemediationRollbackStatus.Succeeded, result.RollbackStatus);
+    }
+
+    [Fact]
+    public async Task ApplyA4DefaultsFix_WhenPlanCanApplyIsFalse_ThrowsInvalidOperationException()
+    {
+        var provider = new FakePrinterA4RemediationProvider();
+        var service = new PrinterA4RemediationService(provider);
+
+        var plan = new A4RemediationPlan
+        {
+            PrinterName = TestPrinter,
+            IsA4Supported = true,
+            IsAlreadyA4 = true,
+            CanApply = false,
+            DetectedPaperSize = "A4 (210 × 297 mm)",
+            PlannedChanges = new List<RemediationPlanItem>
+            {
+                new()
+                {
+                    Layer = "User Printing Preferences (DEVMODE)",
+                    SettingName = "Paper Size",
+                    CurrentValue = "A4 (210 × 297 mm)",
+                    TargetValue = "A4 (210 × 297 mm)",
+                    Action = RemediationAction.Preserve
+                }
+            }
+        };
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => service.ApplyA4DefaultsFixAsync(plan));
+
+        Assert.Contains("not applicable", ex.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(0, provider.ApplyCalls);
+    }
+
+    [Fact]
+    public async Task ApplyA4DefaultsFix_WhenPlanHasOnlyOptionalQueueWork_ThrowsInvalidOperationException()
+    {
+        var provider = new FakePrinterA4RemediationProvider();
+        var service = new PrinterA4RemediationService(provider);
+
+        var plan = new A4RemediationPlan
+        {
+            PrinterName = TestPrinter,
+            IsA4Supported = true,
+            IsAlreadyA4 = true,
+            CanApply = false,
+            DetectedPaperSize = "A4 (210 × 297 mm)",
+            PlannedChanges = new List<RemediationPlanItem>
+            {
+                new()
+                {
+                    Layer = "User Printing Preferences (DEVMODE)",
+                    SettingName = "Paper Size",
+                    CurrentValue = "A4 (210 × 297 mm)",
+                    TargetValue = "A4 (210 × 297 mm)",
+                    Action = RemediationAction.Preserve
+                },
+                new()
+                {
+                    Layer = "Queue Default PrintTicket",
+                    SettingName = "PageMediaSize",
+                    CurrentValue = "NorthAmericaLetter",
+                    TargetValue = "ISOA4 (Optional / Admin)",
+                    Action = RemediationAction.Optional
+                }
+            }
+        };
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => service.ApplyA4DefaultsFixAsync(plan));
+
+        Assert.Contains("not applicable", ex.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(0, provider.ApplyCalls);
+    }
+
+    [Fact]
+    public async Task ApplyA4DefaultsFix_WhenPlanHasNoRequiredUpdates_ThrowsInvalidOperationException()
+    {
+        var provider = new FakePrinterA4RemediationProvider();
+        var service = new PrinterA4RemediationService(provider);
+
+        var plan = new A4RemediationPlan
+        {
+            PrinterName = TestPrinter,
+            IsA4Supported = true,
+            CanApply = true,
+            DetectedPaperSize = "Letter",
+            PlannedChanges = new List<RemediationPlanItem>
+            {
+                new()
+                {
+                    Layer = "DEVMODE Input Source / Tray",
+                    SettingName = "DefaultSource",
+                    CurrentValue = "Auto",
+                    TargetValue = "Auto (Preserved)",
+                    Action = RemediationAction.Preserve
+                }
+            }
+        };
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => service.ApplyA4DefaultsFixAsync(plan));
+
+        Assert.Contains("no required remediation updates", ex.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(0, provider.ApplyCalls);
+    }
+
+    [Fact]
+    public async Task ApplyA4DefaultsFix_WhenCanApplyIsTrueButPlannedChangesIsEmpty_ThrowsInvalidOperationException()
+    {
+        var provider = new FakePrinterA4RemediationProvider();
+        var service = new PrinterA4RemediationService(provider);
+
+        var plan = new A4RemediationPlan
+        {
+            PrinterName = TestPrinter,
+            IsA4Supported = true,
+            CanApply = true,
+            DetectedPaperSize = "Letter",
+            PlannedChanges = Array.Empty<RemediationPlanItem>()
+        };
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => service.ApplyA4DefaultsFixAsync(plan));
+
+        Assert.Contains("no required remediation updates", ex.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(0, provider.ApplyCalls);
     }
 }

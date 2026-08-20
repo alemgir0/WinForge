@@ -1,7 +1,10 @@
+using WinForge.Core.Remediation;
+
 namespace WinForge.Core.Printing;
 
 /// <summary>
 /// A single planned setting modification or preservation within an A4 remediation plan.
+/// Kept as a compatibility wrapper referencing the generic <see cref="RemediationPlanItem"/>.
 /// </summary>
 public sealed record A4SettingPlanItem
 {
@@ -9,9 +12,25 @@ public sealed record A4SettingPlanItem
     public required string SettingName { get; init; }
     public required string CurrentValue { get; init; }
     public required string TargetValue { get; init; }
-    public bool WillChange { get; init; }
-    public string ActionLabel { get; init; } = "Preserve";
+    public RemediationAction Action { get; init; } = RemediationAction.Preserve;
+    public bool WillChange => Action == RemediationAction.Update;
+    public string ActionLabel => Action switch
+    {
+        RemediationAction.Update => "Update",
+        RemediationAction.Optional => "Optional",
+        _ => "Preserve"
+    };
     public string? Notes { get; init; }
+
+    public static implicit operator RemediationPlanItem(A4SettingPlanItem item) => new()
+    {
+        Layer = item.Layer,
+        SettingName = item.SettingName,
+        CurrentValue = item.CurrentValue,
+        TargetValue = item.TargetValue,
+        Action = item.Action,
+        Notes = item.Notes
+    };
 }
 
 /// <summary>
@@ -31,7 +50,7 @@ public sealed record A4RemediationPlan
     public string? DetectedMediaType { get; init; }
     public uint? DetectedMediaTypeCode { get; init; }
     public string? DetectedDuplex { get; init; }
-    public IReadOnlyList<A4SettingPlanItem> PlannedChanges { get; init; } = Array.Empty<A4SettingPlanItem>();
+    public IReadOnlyList<RemediationPlanItem> PlannedChanges { get; init; } = Array.Empty<RemediationPlanItem>();
     public string Summary { get; init; } = string.Empty;
     public IReadOnlyList<string> Warnings { get; init; } = Array.Empty<string>();
 }
@@ -54,13 +73,21 @@ public sealed record A4RemediationBackup
 /// </summary>
 public sealed record A4RemediationApplyResult
 {
+    private readonly bool? _isVerified;
+
     public bool Success { get; init; }
     public required string PrinterName { get; init; }
     public IReadOnlyList<string> AppliedLayers { get; init; } = Array.Empty<string>();
     public IReadOnlyList<string> FailedLayers { get; init; } = Array.Empty<string>();
     public A4RemediationBackup? Backup { get; init; }
-    public bool IsVerified { get; init; }
-    public IReadOnlyList<A4SettingPlanItem> VerificationDetails { get; init; } = Array.Empty<A4SettingPlanItem>();
+    public RemediationVerificationStatus VerificationStatus { get; init; } = RemediationVerificationStatus.NotRun;
+    public RemediationRollbackStatus RollbackStatus => (Success && Backup != null) ? RemediationRollbackStatus.Available : RemediationRollbackStatus.Unavailable;
+    public bool IsVerified
+    {
+        get => _isVerified ?? (VerificationStatus == RemediationVerificationStatus.Succeeded);
+        init => _isVerified = value;
+    }
+    public IReadOnlyList<RemediationPlanItem> VerificationDetails { get; init; } = Array.Empty<RemediationPlanItem>();
     public string Message { get; init; } = string.Empty;
     public bool CanRollback => Success && Backup != null;
 }
@@ -70,11 +97,19 @@ public sealed record A4RemediationApplyResult
 /// </summary>
 public sealed record A4RemediationRollbackResult
 {
+    private readonly bool? _isVerified;
+
     public bool Success { get; init; }
     public required string PrinterName { get; init; }
     public IReadOnlyList<string> RestoredLayers { get; init; } = Array.Empty<string>();
     public IReadOnlyList<string> FailedLayers { get; init; } = Array.Empty<string>();
-    public bool IsVerified { get; init; }
+    public RemediationVerificationStatus VerificationStatus { get; init; } = RemediationVerificationStatus.NotRun;
+    public RemediationRollbackStatus RollbackStatus { get; init; } = RemediationRollbackStatus.Unavailable;
+    public bool IsVerified
+    {
+        get => _isVerified ?? (VerificationStatus == RemediationVerificationStatus.Succeeded);
+        init => _isVerified = value;
+    }
     public string Message { get; init; } = string.Empty;
 }
 

@@ -307,8 +307,8 @@ public sealed class PrinterDetailsViewModel : ObservableObject
 
     public bool HasA4RollbackResult => _a4RollbackResult != null;
 
-    public bool CanApplyA4Fix => A4Plan != null && A4Plan.CanApply && !IsApplyingA4Fix && !IsAnalyzingA4 && !IsRollingBackA4Fix;
-    public bool CanRollbackA4Fix => _a4Backup != null && !IsApplyingA4Fix && !IsAnalyzingA4 && !IsRollingBackA4Fix;
+    public bool CanApplyA4Fix => A4Plan != null && A4Plan.CanApply && string.Equals(A4Plan.PrinterName, PrinterName, StringComparison.OrdinalIgnoreCase) && !IsApplyingA4Fix && !IsAnalyzingA4 && !IsRollingBackA4Fix;
+    public bool CanRollbackA4Fix => _a4Backup != null && string.Equals(_a4Backup.PrinterName, PrinterName, StringComparison.OrdinalIgnoreCase) && !IsApplyingA4Fix && !IsAnalyzingA4 && !IsRollingBackA4Fix;
 
     public ICommand BackCommand { get; }
     public AsyncRelayCommand RefreshCommand { get; }
@@ -754,15 +754,17 @@ public sealed class PrinterDetailsViewModel : ObservableObject
 
     public async Task ApplyA4DefaultsFixAsync()
     {
-        if (!CanApplyA4Fix || A4Plan == null) return;
+        if (!CanApplyA4Fix || A4Plan == null || !string.Equals(A4Plan.PrinterName, PrinterName, StringComparison.OrdinalIgnoreCase)) return;
 
         try
         {
             IsApplyingA4Fix = true;
             A4ApplyResult = null;
             A4RollbackResult = null;
+            _a4Backup = null;
+            OnPropertyChanged(nameof(CanRollbackA4Fix));
 
-            var result = await _a4RemediationService.ApplyA4DefaultsFixAsync(A4Plan).ConfigureAwait(false);
+            var result = await _a4RemediationService.ApplyA4DefaultsFixAsync(PrinterName, A4Plan).ConfigureAwait(false);
             UpdateUi(() =>
             {
                 A4ApplyResult = result;
@@ -806,14 +808,14 @@ public sealed class PrinterDetailsViewModel : ObservableObject
 
     public async Task RollbackA4DefaultsFixAsync()
     {
-        if (!CanRollbackA4Fix || _a4Backup == null) return;
+        if (!CanRollbackA4Fix || _a4Backup == null || !string.Equals(_a4Backup.PrinterName, PrinterName, StringComparison.OrdinalIgnoreCase)) return;
 
         try
         {
             IsRollingBackA4Fix = true;
             A4RollbackResult = null;
 
-            var result = await _a4RemediationService.RollbackA4DefaultsFixAsync(_a4Backup).ConfigureAwait(false);
+            var result = await _a4RemediationService.RollbackA4DefaultsFixAsync(PrinterName, _a4Backup).ConfigureAwait(false);
             UpdateUi(() =>
             {
                 A4RollbackResult = result;

@@ -371,4 +371,47 @@ public sealed class PrinterDetailsViewModelTests
         Assert.False(vm.CanRollbackA4Fix);
         Assert.Equal(1, a4Provider.RollbackCalls);
     }
+
+    [Fact]
+    public async Task ApplyA4DefaultsFixAsync_WhenPlanBelongsToDifferentPrinter_DoesNotExecute()
+    {
+        var (vm, _, _, a4Provider) = CreateViewModel("TargetPrinter");
+        a4Provider.PlanFunc = _ => new A4RemediationPlan
+        {
+            PrinterName = "DifferentPrinter",
+            IsA4Supported = true,
+            CanApply = true,
+            DetectedPaperSize = "Letter"
+        };
+
+        await vm.AnalyzeA4DefaultsAsync();
+        Assert.False(vm.CanApplyA4Fix);
+
+        await vm.ApplyA4DefaultsFixAsync();
+        Assert.Equal(0, a4Provider.ApplyCalls);
+    }
+
+    [Fact]
+    public async Task ApplyA4DefaultsFixAsync_WhenStartingNewApply_InvalidatesStaleBackup()
+    {
+        var (vm, _, _, a4Provider) = CreateViewModel();
+
+        await vm.AnalyzeA4DefaultsAsync();
+        await vm.ApplyA4DefaultsFixAsync();
+        Assert.True(vm.CanRollbackA4Fix);
+
+        // Make subsequent apply fail to verify previous backup is no longer retained
+        a4Provider.ApplyFunc = plan => new A4RemediationApplyResult
+        {
+            Success = false,
+            PrinterName = plan.PrinterName,
+            Message = "Apply failed"
+        };
+
+        // Reset plan to applicable
+        await vm.AnalyzeA4DefaultsAsync();
+        await vm.ApplyA4DefaultsFixAsync();
+
+        Assert.False(vm.CanRollbackA4Fix);
+    }
 }

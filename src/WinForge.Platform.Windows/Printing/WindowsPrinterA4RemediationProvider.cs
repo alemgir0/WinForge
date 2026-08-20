@@ -3,6 +3,7 @@ using System.Printing;
 using System.Runtime.InteropServices;
 using System.Text;
 using WinForge.Core.Printing;
+using WinForge.Core.Remediation;
 using WinForge.Platform.Windows.Native;
 
 namespace WinForge.Platform.Windows.Printing;
@@ -28,6 +29,7 @@ public sealed class WindowsPrinterA4RemediationProvider : IPrinterA4RemediationP
     public Task<A4RemediationApplyResult> ApplyA4RemediationAsync(A4RemediationPlan plan, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(plan);
+        ArgumentException.ThrowIfNullOrWhiteSpace(plan.PrinterName);
 
         return Task.Run(() => ApplyA4RemediationCore(plan, cancellationToken), cancellationToken);
     }
@@ -35,6 +37,7 @@ public sealed class WindowsPrinterA4RemediationProvider : IPrinterA4RemediationP
     public Task<A4RemediationRollbackResult> RollbackA4RemediationAsync(A4RemediationBackup backup, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(backup);
+        ArgumentException.ThrowIfNullOrWhiteSpace(backup.PrinterName);
 
         return Task.Run(() => RollbackA4RemediationCore(backup, cancellationToken), cancellationToken);
     }
@@ -154,7 +157,7 @@ public sealed class WindowsPrinterA4RemediationProvider : IPrinterA4RemediationP
         bool canApply = isA4Supported && !isAlreadyA4;
 
         // 4. Build planned changes itemization
-        var plannedChanges = new List<A4SettingPlanItem>
+        var plannedChanges = new List<RemediationPlanItem>
         {
             new()
             {
@@ -162,8 +165,7 @@ public sealed class WindowsPrinterA4RemediationProvider : IPrinterA4RemediationP
                 SettingName = "Paper Size",
                 CurrentValue = devModePaper,
                 TargetValue = "A4 (210 × 297 mm)",
-                WillChange = !devModeIsA4,
-                ActionLabel = devModeIsA4 ? "Preserve" : "Update",
+                Action = devModeIsA4 ? RemediationAction.Preserve : RemediationAction.Update,
                 Notes = devModeIsA4 ? "Already A4 in DEVMODE." : "Will update per-user default paper size to A4."
             },
             new()
@@ -172,8 +174,7 @@ public sealed class WindowsPrinterA4RemediationProvider : IPrinterA4RemediationP
                 SettingName = "PageMediaSize",
                 CurrentValue = userTicketPaper,
                 TargetValue = "ISOA4 (210 × 297 mm)",
-                WillChange = !userTicketIsA4,
-                ActionLabel = userTicketIsA4 ? "Preserve" : "Update",
+                Action = userTicketIsA4 ? RemediationAction.Preserve : RemediationAction.Update,
                 Notes = userTicketIsA4 ? "Already ISOA4 in UserPrintTicket." : "Will update UserPrintTicket to ISOA4."
             },
             new()
@@ -182,8 +183,7 @@ public sealed class WindowsPrinterA4RemediationProvider : IPrinterA4RemediationP
                 SettingName = "PageMediaSize",
                 CurrentValue = defaultTicketPaper,
                 TargetValue = defaultTicketIsA4 ? defaultTicketPaper : "ISOA4 (Optional / Admin)",
-                WillChange = !defaultTicketIsA4,
-                ActionLabel = defaultTicketIsA4 ? "Preserve" : "Optional",
+                Action = defaultTicketIsA4 ? RemediationAction.Preserve : RemediationAction.Optional,
                 Notes = defaultTicketIsA4
                     ? "Already ISOA4 in DefaultPrintTicket."
                     : "Queue default update is optional and attempted opportunistically when permissions allow."
@@ -194,8 +194,7 @@ public sealed class WindowsPrinterA4RemediationProvider : IPrinterA4RemediationP
                 SettingName = "DefaultSource",
                 CurrentValue = devModeInput ?? "Auto / Driver Default",
                 TargetValue = $"{devModeInput ?? "Auto / Driver Default"} (Preserved)",
-                WillChange = false,
-                ActionLabel = "Preserve",
+                Action = RemediationAction.Preserve,
                 Notes = "Tray configuration will not be altered."
             },
             new()
@@ -204,8 +203,7 @@ public sealed class WindowsPrinterA4RemediationProvider : IPrinterA4RemediationP
                 SettingName = "MediaType",
                 CurrentValue = devModeMedia ?? "Auto / Plain Paper",
                 TargetValue = $"{devModeMedia ?? "Auto / Plain Paper"} (Preserved)",
-                WillChange = false,
-                ActionLabel = "Preserve",
+                Action = RemediationAction.Preserve,
                 Notes = "Media type selection will not be altered."
             },
             new()
@@ -214,8 +212,7 @@ public sealed class WindowsPrinterA4RemediationProvider : IPrinterA4RemediationP
                 SettingName = "Duplex",
                 CurrentValue = devModeDuplex ?? "Unspecified",
                 TargetValue = $"{devModeDuplex ?? "Unspecified"} (Preserved)",
-                WillChange = false,
-                ActionLabel = "Preserve",
+                Action = RemediationAction.Preserve,
                 Notes = "Duplex mode will not be altered."
             }
         };
@@ -271,6 +268,7 @@ public sealed class WindowsPrinterA4RemediationProvider : IPrinterA4RemediationP
             {
                 Success = false,
                 PrinterName = plan.PrinterName,
+                VerificationStatus = RemediationVerificationStatus.Failed,
                 Message = $"Cannot apply remediation: {plan.Summary}",
                 IsVerified = false
             };
@@ -455,6 +453,20 @@ public sealed class WindowsPrinterA4RemediationProvider : IPrinterA4RemediationP
         bool isVerified = verificationPlan.IsAlreadyA4 || (devModeApplied && printTicketApplied);
 
         bool overallSuccess = devModeApplied || printTicketApplied;
+        RemediationVerificationStatus verificationStatus;
+        if (!overallSuccess)
+        {
+            verificationStatus = RemediationVerificationStatus.Failed;
+        }
+        else if (isVerified)
+        {
+            verificationStatus = RemediationVerificationStatus.Succeeded;
+        }
+        else
+        {
+            verificationStatus = RemediationVerificationStatus.Partial;
+        }
+
         string message = overallSuccess
             ? (isVerified
                 ? "A4 printing defaults successfully applied and verified across active printing layers."
@@ -468,6 +480,7 @@ public sealed class WindowsPrinterA4RemediationProvider : IPrinterA4RemediationP
             AppliedLayers = appliedLayers,
             FailedLayers = failedLayers,
             Backup = backup,
+            VerificationStatus = verificationStatus,
             IsVerified = isVerified,
             VerificationDetails = verificationPlan.PlannedChanges,
             Message = message
@@ -573,6 +586,25 @@ public sealed class WindowsPrinterA4RemediationProvider : IPrinterA4RemediationP
         var verificationPlan = PlanA4RemediationCore(printerName, cancellationToken);
         bool isVerified = restoredLayers.Count > 0;
 
+        RemediationVerificationStatus verificationStatus;
+        RemediationRollbackStatus rollbackStatus;
+
+        if (restoredLayers.Count > 0 && failedLayers.Count == 0)
+        {
+            verificationStatus = RemediationVerificationStatus.Succeeded;
+            rollbackStatus = RemediationRollbackStatus.Succeeded;
+        }
+        else if (restoredLayers.Count > 0 && failedLayers.Count > 0)
+        {
+            verificationStatus = RemediationVerificationStatus.Partial;
+            rollbackStatus = RemediationRollbackStatus.Partial;
+        }
+        else
+        {
+            verificationStatus = RemediationVerificationStatus.Failed;
+            rollbackStatus = RemediationRollbackStatus.Failed;
+        }
+
         string message = isVerified
             ? $"Previous printing configuration ({backup.PreviousPaperSummary}) successfully restored."
             : $"Rollback encountered errors: {string.Join("; ", failedLayers)}";
@@ -583,6 +615,8 @@ public sealed class WindowsPrinterA4RemediationProvider : IPrinterA4RemediationP
             PrinterName = printerName,
             RestoredLayers = restoredLayers,
             FailedLayers = failedLayers,
+            VerificationStatus = verificationStatus,
+            RollbackStatus = rollbackStatus,
             IsVerified = isVerified,
             Message = message
         };

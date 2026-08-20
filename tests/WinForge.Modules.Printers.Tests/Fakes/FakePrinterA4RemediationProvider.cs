@@ -1,4 +1,5 @@
 using WinForge.Core.Printing;
+using WinForge.Core.Remediation;
 
 namespace WinForge.Modules.Printers.Tests.Fakes;
 
@@ -32,7 +33,7 @@ public sealed class FakePrinterA4RemediationProvider : IPrinterA4RemediationProv
             DetectedInputSourceCode = 15,
             DetectedMediaType = "Auto (Driver ID 257)",
             DetectedMediaTypeCode = 257,
-            PlannedChanges = new List<A4SettingPlanItem>
+            PlannedChanges = new List<RemediationPlanItem>
             {
                 new()
                 {
@@ -40,8 +41,7 @@ public sealed class FakePrinterA4RemediationProvider : IPrinterA4RemediationProv
                     SettingName = "Paper Size",
                     CurrentValue = "Letter (8.5 × 11 in)",
                     TargetValue = "A4 (210 × 297 mm)",
-                    WillChange = true,
-                    ActionLabel = "Update"
+                    Action = RemediationAction.Update
                 },
                 new()
                 {
@@ -49,8 +49,7 @@ public sealed class FakePrinterA4RemediationProvider : IPrinterA4RemediationProv
                     SettingName = "DefaultSource",
                     CurrentValue = "Automatically Select",
                     TargetValue = "Automatically Select (Preserved)",
-                    WillChange = false,
-                    ActionLabel = "Preserve"
+                    Action = RemediationAction.Preserve
                 },
                 new()
                 {
@@ -58,8 +57,7 @@ public sealed class FakePrinterA4RemediationProvider : IPrinterA4RemediationProv
                     SettingName = "MediaType",
                     CurrentValue = "Auto (Driver ID 257)",
                     TargetValue = "Auto (Driver ID 257) (Preserved)",
-                    WillChange = false,
-                    ActionLabel = "Preserve"
+                    Action = RemediationAction.Preserve
                 },
                 new()
                 {
@@ -67,8 +65,7 @@ public sealed class FakePrinterA4RemediationProvider : IPrinterA4RemediationProv
                     SettingName = "Duplex",
                     CurrentValue = "Two-sided (Vertical)",
                     TargetValue = "Two-sided (Vertical) (Preserved)",
-                    WillChange = false,
-                    ActionLabel = "Preserve"
+                    Action = RemediationAction.Preserve
                 }
             },
             Summary = "Will update Paper Size to A4."
@@ -88,6 +85,7 @@ public sealed class FakePrinterA4RemediationProvider : IPrinterA4RemediationProv
             Success = true,
             PrinterName = plan.PrinterName,
             AppliedLayers = new[] { "User Printing Preferences (DEVMODE)", "User PrintTicket" },
+            VerificationStatus = RemediationVerificationStatus.Succeeded,
             IsVerified = true,
             Backup = new A4RemediationBackup
             {
@@ -112,6 +110,8 @@ public sealed class FakePrinterA4RemediationProvider : IPrinterA4RemediationProv
             Success = true,
             PrinterName = backup.PrinterName,
             RestoredLayers = new[] { "User Printing Preferences (DEVMODE)", "User PrintTicket" },
+            VerificationStatus = RemediationVerificationStatus.Succeeded,
+            RollbackStatus = RemediationRollbackStatus.Succeeded,
             IsVerified = true,
             Message = "Previous settings restored."
         });

@@ -16,12 +16,16 @@ public sealed class PrinterDetailsViewModel : ObservableObject
     private readonly PrinterDetailsService _detailsService;
     private readonly DiagnosticPrintService _diagnosticPrintService;
     private readonly PrinterJobInspectorService _jobInspectorService;
+    private readonly PrinterA4RemediationService _a4RemediationService;
     private readonly Action _onBack;
 
     private bool _isLoading;
     private bool _isValidating;
     private bool _isPrinting;
     private bool _isCapturingJob;
+    private bool _isAnalyzingA4;
+    private bool _isApplyingA4Fix;
+    private bool _isRollingBackA4Fix;
     private string? _errorMessage;
     private string? _jobCaptureStatusMessage;
     private PrinterDetailsSnapshot? _snapshot;
@@ -29,18 +33,24 @@ public sealed class PrinterDetailsViewModel : ObservableObject
     private DiagnosticPrintResult? _printResult;
     private PrinterJobSnapshot? _capturedJob;
     private IReadOnlyList<JobComparisonResult> _jobComparisons = Array.Empty<JobComparisonResult>();
+    private A4RemediationPlan? _a4Plan;
+    private A4RemediationApplyResult? _a4ApplyResult;
+    private A4RemediationRollbackResult? _a4RollbackResult;
+    private A4RemediationBackup? _a4Backup;
     private CancellationTokenSource? _captureCts;
 
     public PrinterDetailsViewModel(
         PrinterDetailsService detailsService,
         DiagnosticPrintService diagnosticPrintService,
         PrinterJobInspectorService jobInspectorService,
+        PrinterA4RemediationService a4RemediationService,
         string printerName,
         Action onBack)
     {
         _detailsService = detailsService ?? throw new ArgumentNullException(nameof(detailsService));
         _diagnosticPrintService = diagnosticPrintService ?? throw new ArgumentNullException(nameof(diagnosticPrintService));
         _jobInspectorService = jobInspectorService ?? throw new ArgumentNullException(nameof(jobInspectorService));
+        _a4RemediationService = a4RemediationService ?? throw new ArgumentNullException(nameof(a4RemediationService));
         PrinterName = printerName ?? throw new ArgumentNullException(nameof(printerName));
         _onBack = onBack ?? throw new ArgumentNullException(nameof(onBack));
 
@@ -50,6 +60,9 @@ public sealed class PrinterDetailsViewModel : ObservableObject
         PrintDiagnosticPageCommand = new AsyncRelayCommand(() => PrintDiagnosticPageAsync());
         StartCaptureJobCommand = new AsyncRelayCommand(() => StartCaptureJobAsync());
         StopCaptureJobCommand = new RelayCommand(() => StopCaptureJob());
+        AnalyzeA4DefaultsCommand = new AsyncRelayCommand(() => AnalyzeA4DefaultsAsync());
+        ApplyA4DefaultsFixCommand = new AsyncRelayCommand(() => ApplyA4DefaultsFixAsync());
+        RollbackA4DefaultsFixCommand = new AsyncRelayCommand(() => RollbackA4DefaultsFixAsync());
     }
 
     public string PrinterName { get; }
@@ -212,12 +225,100 @@ public sealed class PrinterDetailsViewModel : ObservableObject
 
     public bool CanPrint => HasValidated && IsValidationValid && !IsPrinting && !IsValidating && !IsLoading;
 
+    public bool IsAnalyzingA4
+    {
+        get => _isAnalyzingA4;
+        private set
+        {
+            if (SetField(ref _isAnalyzingA4, value))
+            {
+                OnPropertyChanged(nameof(CanApplyA4Fix));
+                OnPropertyChanged(nameof(CanRollbackA4Fix));
+            }
+        }
+    }
+
+    public bool IsApplyingA4Fix
+    {
+        get => _isApplyingA4Fix;
+        private set
+        {
+            if (SetField(ref _isApplyingA4Fix, value))
+            {
+                OnPropertyChanged(nameof(CanApplyA4Fix));
+                OnPropertyChanged(nameof(CanRollbackA4Fix));
+            }
+        }
+    }
+
+    public bool IsRollingBackA4Fix
+    {
+        get => _isRollingBackA4Fix;
+        private set
+        {
+            if (SetField(ref _isRollingBackA4Fix, value))
+            {
+                OnPropertyChanged(nameof(CanApplyA4Fix));
+                OnPropertyChanged(nameof(CanRollbackA4Fix));
+            }
+        }
+    }
+
+    public A4RemediationPlan? A4Plan
+    {
+        get => _a4Plan;
+        private set
+        {
+            if (SetField(ref _a4Plan, value))
+            {
+                OnPropertyChanged(nameof(HasA4Plan));
+                OnPropertyChanged(nameof(CanApplyA4Fix));
+            }
+        }
+    }
+
+    public bool HasA4Plan => _a4Plan != null;
+
+    public A4RemediationApplyResult? A4ApplyResult
+    {
+        get => _a4ApplyResult;
+        private set
+        {
+            if (SetField(ref _a4ApplyResult, value))
+            {
+                OnPropertyChanged(nameof(HasA4ApplyResult));
+            }
+        }
+    }
+
+    public bool HasA4ApplyResult => _a4ApplyResult != null;
+
+    public A4RemediationRollbackResult? A4RollbackResult
+    {
+        get => _a4RollbackResult;
+        private set
+        {
+            if (SetField(ref _a4RollbackResult, value))
+            {
+                OnPropertyChanged(nameof(HasA4RollbackResult));
+            }
+        }
+    }
+
+    public bool HasA4RollbackResult => _a4RollbackResult != null;
+
+    public bool CanApplyA4Fix => A4Plan != null && A4Plan.CanApply && !IsApplyingA4Fix && !IsAnalyzingA4 && !IsRollingBackA4Fix;
+    public bool CanRollbackA4Fix => _a4Backup != null && !IsApplyingA4Fix && !IsAnalyzingA4 && !IsRollingBackA4Fix;
+
     public ICommand BackCommand { get; }
     public AsyncRelayCommand RefreshCommand { get; }
     public AsyncRelayCommand ValidateA4Command { get; }
     public AsyncRelayCommand PrintDiagnosticPageCommand { get; }
     public AsyncRelayCommand StartCaptureJobCommand { get; }
     public ICommand StopCaptureJobCommand { get; }
+    public AsyncRelayCommand AnalyzeA4DefaultsCommand { get; }
+    public AsyncRelayCommand ApplyA4DefaultsFixCommand { get; }
+    public AsyncRelayCommand RollbackA4DefaultsFixCommand { get; }
 
     // Queue properties
     public bool IsDefault => Snapshot?.QueueInfo.IsDefault ?? false;
@@ -611,6 +712,149 @@ public sealed class PrinterDetailsViewModel : ObservableObject
         }
     }
 
+    public async Task AnalyzeA4DefaultsAsync()
+    {
+        if (IsAnalyzingA4 || IsApplyingA4Fix || IsRollingBackA4Fix) return;
+
+        try
+        {
+            IsAnalyzingA4 = true;
+            A4ApplyResult = null;
+            A4RollbackResult = null;
+
+            var plan = await _a4RemediationService.AnalyzeA4DefaultsAsync(PrinterName).ConfigureAwait(false);
+            UpdateUi(() =>
+            {
+                A4Plan = plan;
+            });
+        }
+        catch (Exception ex)
+        {
+            UpdateUi(() =>
+            {
+                A4Plan = new A4RemediationPlan
+                {
+                    PrinterName = PrinterName,
+                    IsA4Supported = false,
+                    IsAlreadyA4 = false,
+                    CanApply = false,
+                    Summary = $"A4 defaults analysis failed: {ex.Message}",
+                    Warnings = [ex.Message]
+                };
+            });
+        }
+        finally
+        {
+            UpdateUi(() =>
+            {
+                IsAnalyzingA4 = false;
+            });
+        }
+    }
+
+    public async Task ApplyA4DefaultsFixAsync()
+    {
+        if (!CanApplyA4Fix || A4Plan == null) return;
+
+        try
+        {
+            IsApplyingA4Fix = true;
+            A4ApplyResult = null;
+            A4RollbackResult = null;
+
+            var result = await _a4RemediationService.ApplyA4DefaultsFixAsync(A4Plan).ConfigureAwait(false);
+            UpdateUi(() =>
+            {
+                A4ApplyResult = result;
+                if (result.Success && result.Backup != null)
+                {
+                    _a4Backup = result.Backup;
+                    OnPropertyChanged(nameof(CanRollbackA4Fix));
+                }
+            });
+
+            // Reload printer details to refresh displayed active settings
+            await LoadDetailsAsync().ConfigureAwait(false);
+
+            // Re-analyze plan to update plan view
+            var newPlan = await _a4RemediationService.AnalyzeA4DefaultsAsync(PrinterName).ConfigureAwait(false);
+            UpdateUi(() =>
+            {
+                A4Plan = newPlan;
+            });
+        }
+        catch (Exception ex)
+        {
+            UpdateUi(() =>
+            {
+                A4ApplyResult = new A4RemediationApplyResult
+                {
+                    Success = false,
+                    PrinterName = PrinterName,
+                    Message = $"Apply error: {ex.Message}"
+                };
+            });
+        }
+        finally
+        {
+            UpdateUi(() =>
+            {
+                IsApplyingA4Fix = false;
+            });
+        }
+    }
+
+    public async Task RollbackA4DefaultsFixAsync()
+    {
+        if (!CanRollbackA4Fix || _a4Backup == null) return;
+
+        try
+        {
+            IsRollingBackA4Fix = true;
+            A4RollbackResult = null;
+
+            var result = await _a4RemediationService.RollbackA4DefaultsFixAsync(_a4Backup).ConfigureAwait(false);
+            UpdateUi(() =>
+            {
+                A4RollbackResult = result;
+                if (result.Success)
+                {
+                    _a4Backup = null;
+                    OnPropertyChanged(nameof(CanRollbackA4Fix));
+                }
+            });
+
+            // Reload printer details to refresh displayed active settings
+            await LoadDetailsAsync().ConfigureAwait(false);
+
+            // Re-analyze plan
+            var newPlan = await _a4RemediationService.AnalyzeA4DefaultsAsync(PrinterName).ConfigureAwait(false);
+            UpdateUi(() =>
+            {
+                A4Plan = newPlan;
+            });
+        }
+        catch (Exception ex)
+        {
+            UpdateUi(() =>
+            {
+                A4RollbackResult = new A4RemediationRollbackResult
+                {
+                    Success = false,
+                    PrinterName = PrinterName,
+                    Message = $"Rollback error: {ex.Message}"
+                };
+            });
+        }
+        finally
+        {
+            UpdateUi(() =>
+            {
+                IsRollingBackA4Fix = false;
+            });
+        }
+    }
+
     public void StopCaptureJob()
     {
         _captureCts?.Cancel();
@@ -632,6 +876,11 @@ public sealed class PrinterDetailsViewModel : ObservableObject
 
     private void NotifyAllProperties()
     {
+        OnPropertyChanged(nameof(CanApplyA4Fix));
+        OnPropertyChanged(nameof(CanRollbackA4Fix));
+        OnPropertyChanged(nameof(HasA4Plan));
+        OnPropertyChanged(nameof(HasA4ApplyResult));
+        OnPropertyChanged(nameof(HasA4RollbackResult));
         OnPropertyChanged(nameof(IsDefault));
         OnPropertyChanged(nameof(StatusText));
         OnPropertyChanged(nameof(StatusSeverity));

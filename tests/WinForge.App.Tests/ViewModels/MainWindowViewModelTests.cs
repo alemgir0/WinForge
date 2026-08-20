@@ -12,13 +12,15 @@ public sealed class MainWindowViewModelTests
         var configProvider = new FakePrinterConfigurationProvider();
         var printProvider = new FakePrinterDiagnosticPrintProvider();
         var jobMonitor = new FakePrinterJobMonitor();
+        var a4Provider = new FakePrinterA4RemediationProvider();
 
         var inventoryService = new PrinterInventoryService(inventoryProvider);
         var detailsService = new PrinterDetailsService(inventoryProvider, configProvider);
         var diagnosticPrintService = new DiagnosticPrintService(printProvider);
         var jobInspectorService = new PrinterJobInspectorService(jobMonitor);
+        var a4Service = new PrinterA4RemediationService(a4Provider);
         var printersVm = new PrintersViewModel(inventoryService);
-        return new MainWindowViewModel(printersVm, detailsService, diagnosticPrintService, jobInspectorService);
+        return new MainWindowViewModel(printersVm, detailsService, diagnosticPrintService, jobInspectorService, a4Service);
     }
 
     [Fact]

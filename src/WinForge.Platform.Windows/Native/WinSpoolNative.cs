@@ -55,6 +55,20 @@ internal struct PRINTER_INFO_2
 }
 
 [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+internal struct PRINTER_INFO_9
+{
+    public IntPtr pDevMode;
+}
+
+[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+internal struct PRINTER_DEFAULTS
+{
+    public IntPtr pDataType;
+    public IntPtr pDevMode;
+    public uint DesiredAccess;
+}
+
+[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
 internal struct JOB_INFO_1
 {
     public uint JobId;
@@ -228,6 +242,11 @@ internal static partial class WinSpoolNative
     public const uint DMMEDIA_GLOSSY = 3;
     public const uint DMMEDIA_USER = 256;
 
+    // Standard printer access rights (winspool.h)
+    public const uint PRINTER_ACCESS_ADMINISTER = 0x00000004;
+    public const uint PRINTER_ACCESS_USE = 0x00000008;
+    public const uint PRINTER_ALL_ACCESS = 0x000F000C;
+
     [LibraryImport("winspool.drv", EntryPoint = "EnumPrintersW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool EnumPrinters(
@@ -264,6 +283,14 @@ internal static partial class WinSpoolNative
         IntPtr pPrinter,
         uint cbBuf,
         out uint pcbNeeded);
+
+    [LibraryImport("winspool.drv", EntryPoint = "SetPrinterW", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool SetPrinter(
+        SafePrinterHandle hPrinter,
+        uint level,
+        IntPtr pPrinter,
+        uint command);
 
     [LibraryImport("winspool.drv", EntryPoint = "DocumentPropertiesW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
     public static partial int DocumentProperties(

@@ -580,6 +580,176 @@
                     </StackPanel>
                 </Border>
 
+                <!-- CARD 0C: A4 Paper Defaults Remediation -->
+                <Border Background="#FFFFFF"
+                        BorderBrush="#B4D6FA"
+                        BorderThickness="1"
+                        CornerRadius="3"
+                        Padding="14,12"
+                        Margin="0,0,0,10">
+                    <StackPanel>
+                        <DockPanel LastChildFill="False" Margin="0,0,0,6">
+                            <TextBlock DockPanel.Dock="Left"
+                                       Text="A4 Paper Defaults Remediation"
+                                       FontSize="13.5"
+                                       FontWeight="SemiBold"
+                                       Foreground="#004E98" />
+                            <Border DockPanel.Dock="Right"
+                                    Background="#EBF3FC"
+                                    CornerRadius="3"
+                                    Padding="6,1.5">
+                                <TextBlock Text="Safe Remediation Lifecycle" FontSize="11" FontWeight="Medium" Foreground="#004E98" />
+                            </Border>
+                        </DockPanel>
+
+                        <TextBlock Text="Safely analyzes and updates printing preferences to A4 defaults across User DEVMODE and PrintTicket layers while preserving tray, media, and duplex preferences. Changes can be verified and rolled back."
+                                   FontSize="11.5"
+                                   Foreground="#555555"
+                                   Margin="0,0,0,10" />
+
+                        <!-- Action Buttons Row -->
+                        <WrapPanel Orientation="Horizontal" Margin="0,0,0,10">
+                            <Button Content="Analyze A4 Defaults"
+                                    Command="{Binding AnalyzeA4DefaultsCommand}"
+                                    Style="{StaticResource SecondaryActionButtonStyle}"
+                                    Margin="0,0,10,6" />
+
+                            <Button Content="Apply A4 Fix"
+                                    Command="{Binding ApplyA4DefaultsFixCommand}"
+                                    IsEnabled="{Binding CanApplyA4Fix}"
+                                    Style="{StaticResource PrimaryActionButtonStyle}"
+                                    Margin="0,0,10,6" />
+
+                            <Button Content="Roll Back Changes"
+                                    Command="{Binding RollbackA4DefaultsFixCommand}"
+                                    IsEnabled="{Binding CanRollbackA4Fix}"
+                                    Style="{StaticResource DangerActionButtonStyle}"
+                                    Margin="0,0,10,6" />
+                        </WrapPanel>
+
+                        <!-- Analyzing Indicator -->
+                        <StackPanel Margin="0,0,0,8" Visibility="{Binding IsAnalyzingA4, Converter={StaticResource BoolToVis}}">
+                            <ProgressBar IsIndeterminate="True" Height="2" Foreground="#005FB8" Background="#E5E5E5" BorderThickness="0" Margin="0,0,0,3" />
+                            <TextBlock Text="Analyzing queue capabilities, User DEVMODE, and PrintTickets..." FontSize="11" Foreground="#666666" FontStyle="Italic" />
+                        </StackPanel>
+
+                        <!-- Applying Indicator -->
+                        <StackPanel Margin="0,0,0,8" Visibility="{Binding IsApplyingA4Fix, Converter={StaticResource BoolToVis}}">
+                            <ProgressBar IsIndeterminate="True" Height="2" Foreground="#005FB8" Background="#E5E5E5" BorderThickness="0" Margin="0,0,0,3" />
+                            <TextBlock Text="Backing up configuration and applying A4 defaults to user printing preferences..." FontSize="11" Foreground="#666666" FontStyle="Italic" />
+                        </StackPanel>
+
+                        <!-- Rolling Back Indicator -->
+                        <StackPanel Margin="0,0,0,8" Visibility="{Binding IsRollingBackA4Fix, Converter={StaticResource BoolToVis}}">
+                            <ProgressBar IsIndeterminate="True" Height="2" Foreground="#D83B01" Background="#E5E5E5" BorderThickness="0" Margin="0,0,0,3" />
+                            <TextBlock Text="Restoring previous configuration from captured backup..." FontSize="11" Foreground="#666666" FontStyle="Italic" />
+                        </StackPanel>
+
+                        <!-- Apply Result Banner -->
+                        <Border Margin="0,0,0,10"
+                                Padding="10,8"
+                                CornerRadius="3"
+                                BorderThickness="1"
+                                Visibility="{Binding HasA4ApplyResult, Converter={StaticResource BoolToVis}}"
+                                Background="{Binding A4ApplyResult.Success, Converter={StaticResource SeverityToBg}}"
+                                BorderBrush="{Binding A4ApplyResult.Success, Converter={StaticResource SeverityToBorder}}">
+                            <StackPanel>
+                                <TextBlock Text="{Binding A4ApplyResult.Message}"
+                                           FontSize="11.5"
+                                           FontWeight="SemiBold"
+                                           Foreground="{Binding A4ApplyResult.Success, Converter={StaticResource SeverityToFg}}" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Rollback Result Banner -->
+                        <Border Margin="0,0,0,10"
+                                Padding="10,8"
+                                CornerRadius="3"
+                                BorderThickness="1"
+                                Visibility="{Binding HasA4RollbackResult, Converter={StaticResource BoolToVis}}"
+                                Background="{Binding A4RollbackResult.Success, Converter={StaticResource SeverityToBg}}"
+                                BorderBrush="{Binding A4RollbackResult.Success, Converter={StaticResource SeverityToBorder}}">
+                            <StackPanel>
+                                <TextBlock Text="{Binding A4RollbackResult.Message}"
+                                           FontSize="11.5"
+                                           FontWeight="SemiBold"
+                                           Foreground="{Binding A4RollbackResult.Success, Converter={StaticResource SeverityToFg}}" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Remediation Plan Details -->
+                        <StackPanel Visibility="{Binding HasA4Plan, Converter={StaticResource BoolToVis}}">
+                            <!-- Plan Summary Banner -->
+                            <Border Background="#F8F9FA" BorderBrush="#E0E0E0" BorderThickness="1" CornerRadius="3" Padding="10,8" Margin="0,0,0,8">
+                                <StackPanel>
+                                    <TextBlock Text="Remediation Plan Assessment:" FontWeight="SemiBold" FontSize="11.5" Foreground="#222222" Margin="0,0,0,3" />
+                                    <TextBlock Text="{Binding A4Plan.Summary}" FontSize="11" Foreground="#444444" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Planned Changes Table Header -->
+                            <Grid Margin="0,0,0,4" Background="#F0F4F9">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="220" />
+                                    <ColumnDefinition Width="130" />
+                                    <ColumnDefinition Width="150" />
+                                    <ColumnDefinition Width="160" />
+                                    <ColumnDefinition Width="90" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Layer" FontWeight="SemiBold" FontSize="11" Foreground="#333333" Margin="6,5" />
+                                <TextBlock Grid.Column="1" Text="Setting" FontWeight="SemiBold" FontSize="11" Foreground="#333333" Margin="6,5" />
+                                <TextBlock Grid.Column="2" Text="Current" FontWeight="SemiBold" FontSize="11" Foreground="#333333" Margin="6,5" />
+                                <TextBlock Grid.Column="3" Text="Target" FontWeight="SemiBold" FontSize="11" Foreground="#333333" Margin="6,5" />
+                                <TextBlock Grid.Column="4" Text="Action" FontWeight="SemiBold" FontSize="11" Foreground="#333333" Margin="6,5" />
+                                <TextBlock Grid.Column="5" Text="Notes" FontWeight="SemiBold" FontSize="11" Foreground="#333333" Margin="6,5" />
+                            </Grid>
+
+                            <!-- Planned Changes Items -->
+                            <ItemsControl ItemsSource="{Binding A4Plan.PlannedChanges}" Margin="0,0,0,8">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border BorderBrush="#EEEEEE" BorderThickness="0,0,0,1" Padding="0,5">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="220" />
+                                                    <ColumnDefinition Width="130" />
+                                                    <ColumnDefinition Width="150" />
+                                                    <ColumnDefinition Width="160" />
+                                                    <ColumnDefinition Width="90" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="{Binding Layer}" FontWeight="Medium" FontSize="11" Foreground="#222222" VerticalAlignment="Center" Margin="6,0" TextWrapping="Wrap" />
+                                                <TextBlock Grid.Column="1" Text="{Binding SettingName}" FontSize="11" Foreground="#444444" VerticalAlignment="Center" Margin="6,0" />
+                                                <TextBlock Grid.Column="2" Text="{Binding CurrentValue}" FontSize="11" Foreground="#333333" VerticalAlignment="Center" Margin="6,0" TextWrapping="Wrap" />
+                                                <TextBlock Grid.Column="3" Text="{Binding TargetValue}" FontWeight="SemiBold" FontSize="11" Foreground="#005FB8" VerticalAlignment="Center" Margin="6,0" TextWrapping="Wrap" />
+                                                <Border Grid.Column="4" CornerRadius="2" Padding="5,1" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="6,0" Background="#F0F0F0">
+                                                    <TextBlock Text="{Binding ActionLabel}" FontSize="10.5" FontWeight="SemiBold">
+                                                        <TextBlock.Style>
+                                                            <Style TargetType="TextBlock">
+                                                                <Setter Property="Foreground" Value="#555555" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding ActionLabel}" Value="Update">
+                                                                        <Setter Property="Foreground" Value="#005FB8" />
+                                                                    </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding ActionLabel}" Value="Optional">
+                                                                        <Setter Property="Foreground" Value="#996500" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
+                                                    </TextBlock>
+                                                </Border>
+                                                <TextBlock Grid.Column="5" Text="{Binding Notes}" FontSize="10.5" Foreground="#777777" VerticalAlignment="Center" Margin="6,0" TextWrapping="Wrap" />
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
                 <!-- Card 1: Queue Overview -->
                 <Border Background="#FFFFFF"
                         BorderBrush="#E5E5E5"

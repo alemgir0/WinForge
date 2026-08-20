@@ -8,7 +8,7 @@ namespace WinForge.App.Tests.ViewModels;
 
 public sealed class PrinterDetailsViewModelTests
 {
-    private static (PrinterDetailsViewModel ViewModel, FakePrinterDiagnosticPrintProvider PrintProvider, FakePrinterJobMonitor JobMonitor) CreateViewModel(
+    private static (PrinterDetailsViewModel ViewModel, FakePrinterDiagnosticPrintProvider PrintProvider, FakePrinterJobMonitor JobMonitor, FakePrinterA4RemediationProvider A4Provider) CreateViewModel(
         string printerName = "Canon MF750C II Series",
         PrinterQueueInfo? queue = null,
         PrinterConfigurationSnapshot? config = null,
@@ -121,19 +121,21 @@ public sealed class PrinterDetailsViewModelTests
         };
         var printProvider = new FakePrinterDiagnosticPrintProvider();
         var jobMonitor = new FakePrinterJobMonitor();
+        var a4Provider = new FakePrinterA4RemediationProvider();
 
         var detailsService = new PrinterDetailsService(inventory, configProvider);
         var diagnosticPrintService = new DiagnosticPrintService(printProvider);
         var jobInspectorService = new PrinterJobInspectorService(jobMonitor);
+        var a4Service = new PrinterA4RemediationService(a4Provider);
 
-        var vm = new PrinterDetailsViewModel(detailsService, diagnosticPrintService, jobInspectorService, printerName, onBack: () => { });
-        return (vm, printProvider, jobMonitor);
+        var vm = new PrinterDetailsViewModel(detailsService, diagnosticPrintService, jobInspectorService, a4Service, printerName, onBack: () => { });
+        return (vm, printProvider, jobMonitor, a4Provider);
     }
 
     [Fact]
     public async Task LoadDetailsAsync_SuccessfullyPopulatesPropertiesAndComparisons()
     {
-        var (vm, _, _) = CreateViewModel();
+        var (vm, _, _, _) = CreateViewModel();
 
         Assert.Equal("Canon MF750C II Series", vm.PrinterName);
         Assert.False(vm.IsLoading);
@@ -214,7 +216,7 @@ public sealed class PrinterDetailsViewModelTests
     [Fact]
     public async Task ValidateA4JobAsync_PopulatesValidationResults_AndEnablesCanPrint()
     {
-        var (vm, printProvider, _) = CreateViewModel();
+        var (vm, printProvider, _, _) = CreateViewModel();
 
         Assert.False(vm.HasValidated);
         Assert.False(vm.CanPrint);
@@ -233,7 +235,7 @@ public sealed class PrinterDetailsViewModelTests
     [Fact]
     public async Task StartCaptureJobAsync_CapturesJobAndPopulatesComparisons()
     {
-        var (vm, _, jobMonitor) = CreateViewModel();
+        var (vm, _, jobMonitor, _) = CreateViewModel();
         jobMonitor.JobToReturn = new PrinterJobSnapshot
         {
             JobId = 101,
@@ -271,7 +273,7 @@ public sealed class PrinterDetailsViewModelTests
     [Fact]
     public async Task ValidateA4JobAsync_WhenValidationThrows_HandlesGracefully()
     {
-        var (vm, printProvider, _) = CreateViewModel();
+        var (vm, printProvider, _, _) = CreateViewModel();
         printProvider.ValidationException = new InvalidOperationException("Print queue unreachable");
 
         await vm.ValidateA4JobAsync();
@@ -296,12 +298,14 @@ public sealed class PrinterDetailsViewModelTests
         };
         var printProvider = new FakePrinterDiagnosticPrintProvider();
         var jobMonitor = new FakePrinterJobMonitor();
+        var a4Provider = new FakePrinterA4RemediationProvider();
 
         var detailsService = new PrinterDetailsService(inventory, configProvider);
         var diagnosticPrintService = new DiagnosticPrintService(printProvider);
         var jobInspectorService = new PrinterJobInspectorService(jobMonitor);
+        var a4Service = new PrinterA4RemediationService(a4Provider);
 
-        var vm = new PrinterDetailsViewModel(detailsService, diagnosticPrintService, jobInspectorService, "BrokenPrinter", onBack: () => { });
+        var vm = new PrinterDetailsViewModel(detailsService, diagnosticPrintService, jobInspectorService, a4Service, "BrokenPrinter", onBack: () => { });
 
         await vm.LoadDetailsAsync();
 
@@ -314,5 +318,57 @@ public sealed class PrinterDetailsViewModelTests
         Assert.Equal("Unknown / Unspecified", vm.DuplexDisplay);
         Assert.Equal("Unknown / Unspecified", vm.ColorDisplay);
         Assert.Equal("Unknown / Not reported by driver", vm.DuplexCapabilityDisplay);
+    }
+
+    [Fact]
+    public async Task AnalyzeA4DefaultsAsync_PopulatesPlanAndUpdatesCanApply()
+    {
+        var (vm, _, _, a4Provider) = CreateViewModel();
+
+        Assert.False(vm.HasA4Plan);
+        Assert.False(vm.CanApplyA4Fix);
+
+        await vm.AnalyzeA4DefaultsAsync();
+
+        Assert.True(vm.HasA4Plan);
+        Assert.True(vm.CanApplyA4Fix);
+        Assert.Equal("Letter (8.5 × 11 in)", vm.A4Plan!.DetectedPaperSize);
+        Assert.Equal(1, a4Provider.PlanCalls);
+    }
+
+    [Fact]
+    public async Task ApplyA4DefaultsFixAsync_WhenSuccessful_SetsApplyResultAndEnablesRollback()
+    {
+        var (vm, _, _, a4Provider) = CreateViewModel();
+
+        await vm.AnalyzeA4DefaultsAsync();
+        Assert.True(vm.CanApplyA4Fix);
+        Assert.False(vm.CanRollbackA4Fix);
+
+        await vm.ApplyA4DefaultsFixAsync();
+
+        Assert.True(vm.HasA4ApplyResult);
+        Assert.True(vm.A4ApplyResult!.Success);
+        Assert.True(vm.A4ApplyResult.IsVerified);
+        Assert.True(vm.CanRollbackA4Fix);
+        Assert.Equal(1, a4Provider.ApplyCalls);
+    }
+
+    [Fact]
+    public async Task RollbackA4DefaultsFixAsync_WhenSuccessful_RestoresPreviousState()
+    {
+        var (vm, _, _, a4Provider) = CreateViewModel();
+
+        await vm.AnalyzeA4DefaultsAsync();
+        await vm.ApplyA4DefaultsFixAsync();
+        Assert.True(vm.CanRollbackA4Fix);
+
+        await vm.RollbackA4DefaultsFixAsync();
+
+        Assert.True(vm.HasA4RollbackResult);
+        Assert.True(vm.A4RollbackResult!.Success);
+        Assert.True(vm.A4RollbackResult.IsVerified);
+        Assert.False(vm.CanRollbackA4Fix);
+        Assert.Equal(1, a4Provider.RollbackCalls);
     }
 }

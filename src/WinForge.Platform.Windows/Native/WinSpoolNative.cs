@@ -264,6 +264,10 @@ internal static partial class WinSpoolNative
         IntPtr pszBuffer,
         ref uint pcchBuffer);
 
+    [LibraryImport("winspool.drv", EntryPoint = "SetDefaultPrinterW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool SetDefaultPrinter([MarshalAs(UnmanagedType.LPWStr)] string? pszPrinter);
+
     [LibraryImport("winspool.drv", EntryPoint = "OpenPrinterW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool OpenPrinter(

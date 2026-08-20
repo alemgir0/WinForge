@@ -33,6 +33,7 @@ public sealed class PrinterItemViewModel : ObservableObject
 
     public string Name { get; }
     public bool IsDefault { get; }
+    public bool CanSetAsDefault => !IsDefault;
     public PrinterQueueStatus Status { get; }
     public string StatusText { get; }
     public PrinterStatusSeverity StatusSeverity { get; }

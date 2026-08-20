@@ -19,14 +19,16 @@ public partial class App : Application
         var diagnosticPrintProvider = new WindowsPrinterDiagnosticPrintProvider();
         var jobMonitor = new WindowsPrinterJobMonitor();
         var a4RemediationProvider = new WindowsPrinterA4RemediationProvider();
+        var defaultPrinterProvider = new WindowsDefaultPrinterRemediationProvider();
 
         var inventoryService = new PrinterInventoryService(inventoryProvider);
         var detailsService = new PrinterDetailsService(inventoryProvider, configurationProvider);
         var diagnosticPrintService = new DiagnosticPrintService(diagnosticPrintProvider);
         var jobInspectorService = new PrinterJobInspectorService(jobMonitor);
         var a4RemediationService = new PrinterA4RemediationService(a4RemediationProvider);
+        var defaultPrinterService = new DefaultPrinterRemediationService(defaultPrinterProvider);
 
-        var printersVm = new PrintersViewModel(inventoryService);
+        var printersVm = new PrintersViewModel(inventoryService, defaultPrinterService);
         var mainVm = new MainWindowViewModel(printersVm, detailsService, diagnosticPrintService, jobInspectorService, a4RemediationService);
 
         var mainWindow = new MainWindow

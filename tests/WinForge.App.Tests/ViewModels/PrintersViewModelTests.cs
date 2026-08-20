@@ -144,4 +144,167 @@ public sealed class PrintersViewModelTests
         vm.OpenDetailsCommand.Execute("HP LaserJet");
         Assert.Equal("HP LaserJet", requestedString);
     }
+
+    [Fact]
+    public async Task SetDefaultAsync_WhenSuccessful_UpdatesNotificationAndRefreshesInventory()
+    {
+        var p1 = new PrinterQueueInfo { Name = "HP OfficeJet", IsDefault = true, Status = PrinterQueueStatus.None, JobCount = 0 };
+        var p2 = new PrinterQueueInfo { Name = "Canon Copier", IsDefault = false, Status = PrinterQueueStatus.None, JobCount = 0 };
+
+        var inventoryProvider = new FakePrinterInventoryProvider([p1, p2]);
+        var inventoryService = new PrinterInventoryService(inventoryProvider);
+
+        var defaultProvider = new FakeDefaultPrinterRemediationProvider();
+        var defaultService = new DefaultPrinterRemediationService(defaultProvider);
+
+        var vm = new PrintersViewModel(inventoryService, defaultService);
+        await vm.RefreshAsync();
+
+        var canonItem = vm.Printers.First(p => p.Name == "Canon Copier");
+        Assert.True(canonItem.CanSetAsDefault);
+
+        await vm.SetDefaultAsync(canonItem);
+
+        Assert.True(vm.HasNotification);
+        Assert.Contains("Canon Copier", vm.NotificationMessage);
+        Assert.True(vm.CanRollbackDefault);
+        Assert.Equal("Old Printer", vm.RollbackPrinterName);
+        Assert.False(vm.HasError);
+    }
+
+    [Fact]
+    public async Task SetDefaultAsync_WhenPlanCannotApply_SetsNotificationWithoutMutating()
+    {
+        var p1 = new PrinterQueueInfo { Name = "HP OfficeJet", IsDefault = true, Status = PrinterQueueStatus.None, JobCount = 0 };
+        var inventoryProvider = new FakePrinterInventoryProvider([p1]);
+        var inventoryService = new PrinterInventoryService(inventoryProvider);
+
+        var defaultProvider = new FakeDefaultPrinterRemediationProvider
+        {
+            PlanFunc = name => new DefaultPrinterRemediationPlan
+            {
+                TargetPrinterName = name,
+                CurrentDefaultPrinterName = name,
+                IsAlreadyDefault = true,
+                CanApply = false,
+                Assessment = $"'{name}' is already the default printer. No changes required."
+            }
+        };
+        var defaultService = new DefaultPrinterRemediationService(defaultProvider);
+
+        var vm = new PrintersViewModel(inventoryService, defaultService);
+        await vm.RefreshAsync();
+
+        await vm.SetDefaultAsync("HP OfficeJet");
+
+        Assert.True(vm.HasNotification);
+        Assert.Contains("already the default printer", vm.NotificationMessage);
+        Assert.False(vm.CanRollbackDefault);
+        Assert.Equal(0, defaultProvider.ApplyCalls);
+    }
+
+    [Fact]
+    public async Task SetDefaultAsync_WhenMutationFails_SetsErrorMessage()
+    {
+        var p1 = new PrinterQueueInfo { Name = "Canon Copier", IsDefault = false, Status = PrinterQueueStatus.None, JobCount = 0 };
+        var inventoryProvider = new FakePrinterInventoryProvider([p1]);
+        var inventoryService = new PrinterInventoryService(inventoryProvider);
+
+        var defaultProvider = new FakeDefaultPrinterRemediationProvider
+        {
+            ApplyFunc = p => new DefaultPrinterApplyResult
+            {
+                Success = false,
+                TargetPrinterName = p.TargetPrinterName,
+                VerificationStatus = WinForge.Core.Remediation.RemediationVerificationStatus.Failed,
+                Message = "Win32 error 5: Access denied."
+            }
+        };
+        var defaultService = new DefaultPrinterRemediationService(defaultProvider);
+
+        var vm = new PrintersViewModel(inventoryService, defaultService);
+        await vm.RefreshAsync();
+
+        await vm.SetDefaultAsync("Canon Copier");
+
+        Assert.True(vm.HasError);
+        Assert.Contains("Access denied", vm.ErrorMessage);
+        Assert.False(vm.CanRollbackDefault);
+    }
+
+    [Fact]
+    public async Task RollbackDefaultAsync_WhenSuccessful_RestoresPreviousDefaultAndClearsBackup()
+    {
+        var p1 = new PrinterQueueInfo { Name = "Canon Copier", IsDefault = false, Status = PrinterQueueStatus.None, JobCount = 0 };
+        var inventoryProvider = new FakePrinterInventoryProvider([p1]);
+        var inventoryService = new PrinterInventoryService(inventoryProvider);
+
+        var defaultProvider = new FakeDefaultPrinterRemediationProvider();
+        var defaultService = new DefaultPrinterRemediationService(defaultProvider);
+
+        var vm = new PrintersViewModel(inventoryService, defaultService);
+        await vm.RefreshAsync();
+
+        // 1. Set default to generate backup
+        await vm.SetDefaultAsync("Canon Copier");
+        Assert.True(vm.CanRollbackDefault);
+
+        // 2. Execute rollback
+        await vm.RollbackDefaultAsync();
+
+        Assert.True(vm.HasNotification);
+        Assert.Contains("restored", vm.NotificationMessage);
+        Assert.False(vm.CanRollbackDefault);
+        Assert.Null(vm.RollbackPrinterName);
+        Assert.Equal(1, defaultProvider.RollbackCalls);
+    }
+
+    [Fact]
+    public async Task SetDefaultAsync_WhenCalledAgain_InvalidatesPreviousStaleBackup()
+    {
+        var p1 = new PrinterQueueInfo { Name = "Printer A", IsDefault = false, Status = PrinterQueueStatus.None, JobCount = 0 };
+        var p2 = new PrinterQueueInfo { Name = "Printer B", IsDefault = false, Status = PrinterQueueStatus.None, JobCount = 0 };
+        var inventoryProvider = new FakePrinterInventoryProvider([p1, p2]);
+        var inventoryService = new PrinterInventoryService(inventoryProvider);
+
+        var defaultProvider = new FakeDefaultPrinterRemediationProvider();
+        var defaultService = new DefaultPrinterRemediationService(defaultProvider);
+
+        var vm = new PrintersViewModel(inventoryService, defaultService);
+        await vm.RefreshAsync();
+
+        // 1. Apply Printer A
+        await vm.SetDefaultAsync("Printer A");
+        Assert.True(vm.CanRollbackDefault);
+
+        // 2. Start new apply for Printer B where apply fails
+        defaultProvider.ApplyFunc = p => new DefaultPrinterApplyResult
+        {
+            Success = false,
+            TargetPrinterName = p.TargetPrinterName,
+            VerificationStatus = WinForge.Core.Remediation.RemediationVerificationStatus.Failed,
+            Message = "Failed"
+        };
+
+        await vm.SetDefaultAsync("Printer B");
+
+        // Stale backup from Printer A must be invalidated
+        Assert.False(vm.CanRollbackDefault);
+        Assert.Null(vm.RollbackPrinterName);
+    }
+
+    [Fact]
+    public void DismissNotification_ClearsNotificationAndRollbackState()
+    {
+        var provider = new FakePrinterInventoryProvider([]);
+        var service = new PrinterInventoryService(provider);
+        var vm = new PrintersViewModel(service);
+
+        vm.DismissNotification();
+
+        Assert.False(vm.HasNotification);
+        Assert.Null(vm.NotificationMessage);
+        Assert.False(vm.CanRollbackDefault);
+        Assert.Null(vm.RollbackPrinterName);
+    }
 }

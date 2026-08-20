@@ -2,24 +2,34 @@ using System.Collections.ObjectModel;
 using System.Windows;
 using System.Windows.Input;
 using WinForge.App.Presentation;
+using WinForge.Core.Printing;
 using WinForge.Modules.Printers;
 
 namespace WinForge.App.ViewModels;
 
 /// <summary>
-/// ViewModel managing read-only printer inventory state and refresh operations.
+/// ViewModel managing read-only printer inventory state, default printer changes, and refresh operations.
 /// </summary>
 public sealed class PrintersViewModel : ObservableObject
 {
     private readonly PrinterInventoryService _inventoryService;
+    private readonly DefaultPrinterRemediationService? _defaultPrinterService;
     private readonly SemaphoreSlim _refreshLock = new(1, 1);
     private bool _isLoading;
+    private bool _isMutatingDefault;
     private string? _errorMessage;
+    private string? _notificationMessage;
+    private bool _canRollbackDefault;
+    private string? _rollbackPrinterName;
+    private DefaultPrinterRemediationBackup? _lastBackup;
     private int _printerCount;
 
-    public PrintersViewModel(PrinterInventoryService inventoryService)
+    public PrintersViewModel(
+        PrinterInventoryService inventoryService,
+        DefaultPrinterRemediationService? defaultPrinterService = null)
     {
         _inventoryService = inventoryService ?? throw new ArgumentNullException(nameof(inventoryService));
+        _defaultPrinterService = defaultPrinterService;
         Printers = new ObservableCollection<PrinterItemViewModel>();
         RefreshCommand = new AsyncRelayCommand(() => RefreshAsync());
         OpenDetailsCommand = new RelayCommand(param =>
@@ -36,6 +46,10 @@ public sealed class PrintersViewModel : ObservableObject
                 RequestOpenDetails?.Invoke(printerName);
             }
         });
+
+        SetDefaultCommand = new RelayCommand(async param => await SetDefaultAsync(param));
+        RollbackDefaultCommand = new RelayCommand(async _ => await RollbackDefaultAsync());
+        DismissNotificationCommand = new RelayCommand(_ => DismissNotification());
     }
 
     public event Action<string>? RequestOpenDetails;
@@ -60,6 +74,12 @@ public sealed class PrintersViewModel : ObservableObject
         }
     }
 
+    public bool IsMutatingDefault
+    {
+        get => _isMutatingDefault;
+        private set => SetField(ref _isMutatingDefault, value);
+    }
+
     public string? ErrorMessage
     {
         get => _errorMessage;
@@ -75,6 +95,32 @@ public sealed class PrintersViewModel : ObservableObject
 
     public bool HasError => !string.IsNullOrEmpty(ErrorMessage);
 
+    public string? NotificationMessage
+    {
+        get => _notificationMessage;
+        private set
+        {
+            if (SetField(ref _notificationMessage, value))
+            {
+                OnPropertyChanged(nameof(HasNotification));
+            }
+        }
+    }
+
+    public bool HasNotification => !string.IsNullOrWhiteSpace(NotificationMessage);
+
+    public bool CanRollbackDefault
+    {
+        get => _canRollbackDefault;
+        private set => SetField(ref _canRollbackDefault, value);
+    }
+
+    public string? RollbackPrinterName
+    {
+        get => _rollbackPrinterName;
+        private set => SetField(ref _rollbackPrinterName, value);
+    }
+
     public bool HasPrinters => Printers.Count > 0;
 
     public bool IsEmpty => !IsLoading && !HasError && Printers.Count == 0;
@@ -82,6 +128,12 @@ public sealed class PrintersViewModel : ObservableObject
     public AsyncRelayCommand RefreshCommand { get; }
 
     public ICommand OpenDetailsCommand { get; }
+
+    public ICommand SetDefaultCommand { get; }
+
+    public ICommand RollbackDefaultCommand { get; }
+
+    public ICommand DismissNotificationCommand { get; }
 
     /// <summary>
     /// Refreshes the printer queue inventory asynchronously without blocking the UI.
@@ -138,6 +190,148 @@ public sealed class PrintersViewModel : ObservableObject
             });
             _refreshLock.Release();
         }
+    }
+
+    public async Task SetDefaultAsync(object? param, CancellationToken cancellationToken = default)
+    {
+        string? printerName = param switch
+        {
+            PrinterItemViewModel item => item.Name,
+            string name => name,
+            _ => null
+        };
+
+        if (string.IsNullOrWhiteSpace(printerName) || _defaultPrinterService == null)
+        {
+            return;
+        }
+
+        // Invalidate previous stale backup
+        _lastBackup = null;
+        UpdateUi(() =>
+        {
+            CanRollbackDefault = false;
+            RollbackPrinterName = null;
+            IsMutatingDefault = true;
+            ErrorMessage = null;
+        });
+
+        try
+        {
+            var plan = await _defaultPrinterService.AnalyzeSetDefaultAsync(printerName, cancellationToken).ConfigureAwait(false);
+            if (!plan.CanApply)
+            {
+                UpdateUi(() =>
+                {
+                    NotificationMessage = plan.Assessment;
+                });
+                return;
+            }
+
+            var result = await _defaultPrinterService.ApplySetDefaultFixAsync(printerName, plan, cancellationToken).ConfigureAwait(false);
+            if (result.Success)
+            {
+                _lastBackup = result.Backup;
+                UpdateUi(() =>
+                {
+                    NotificationMessage = $"Default printer changed to '{printerName}'.";
+                    CanRollbackDefault = result.CanRollback;
+                    RollbackPrinterName = result.PreviousDefaultPrinterName;
+                });
+
+                await RefreshAsync(cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                UpdateUi(() =>
+                {
+                    ErrorMessage = result.Message;
+                });
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Canceled cleanly
+        }
+        catch (Exception ex)
+        {
+            UpdateUi(() =>
+            {
+                ErrorMessage = $"Failed to set default printer: {ex.Message}";
+            });
+        }
+        finally
+        {
+            UpdateUi(() =>
+            {
+                IsMutatingDefault = false;
+            });
+        }
+    }
+
+    public async Task RollbackDefaultAsync(CancellationToken cancellationToken = default)
+    {
+        if (_defaultPrinterService == null || _lastBackup == null)
+        {
+            return;
+        }
+
+        var backupToRestore = _lastBackup;
+        UpdateUi(() =>
+        {
+            IsMutatingDefault = true;
+            ErrorMessage = null;
+        });
+
+        try
+        {
+            var result = await _defaultPrinterService.RollbackSetDefaultFixAsync(backupToRestore.TargetPrinterName, backupToRestore, cancellationToken).ConfigureAwait(false);
+            if (result.Success)
+            {
+                _lastBackup = null;
+                UpdateUi(() =>
+                {
+                    CanRollbackDefault = false;
+                    RollbackPrinterName = null;
+                    NotificationMessage = $"Default printer restored to '{result.RestoredPrinterName}'.";
+                });
+
+                await RefreshAsync(cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                UpdateUi(() =>
+                {
+                    ErrorMessage = result.Message;
+                });
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Canceled cleanly
+        }
+        catch (Exception ex)
+        {
+            UpdateUi(() =>
+            {
+                ErrorMessage = $"Failed to restore default printer: {ex.Message}";
+            });
+        }
+        finally
+        {
+            UpdateUi(() =>
+            {
+                IsMutatingDefault = false;
+            });
+        }
+    }
+
+    public void DismissNotification()
+    {
+        NotificationMessage = null;
+        CanRollbackDefault = false;
+        RollbackPrinterName = null;
+        _lastBackup = null;
     }
 
     private static void UpdateUi(Action action)

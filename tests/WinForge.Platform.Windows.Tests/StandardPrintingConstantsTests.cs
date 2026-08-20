@@ -144,4 +144,77 @@ public sealed class StandardPrintingConstantsTests
             Native.WinSpoolNative.STANDARD_RIGHTS_REQUIRED | Native.WinSpoolNative.PRINTER_ACCESS_ADMINISTER | Native.WinSpoolNative.PRINTER_ACCESS_USE,
             Native.WinSpoolNative.PRINTER_ALL_ACCESS);
     }
+
+    [Fact]
+    public void WinSpoolNative_TcpMonConstants_MatchTcpxcvDefinitions()
+    {
+        Assert.Equal(0x00000001u, Native.WinSpoolNative.SERVER_ACCESS_ADMINISTER);
+        Assert.Equal(0x00000002u, Native.WinSpoolNative.SERVER_ACCESS_ENUMERATE);
+        Assert.Equal(
+            Native.WinSpoolNative.STANDARD_RIGHTS_REQUIRED | Native.WinSpoolNative.SERVER_ACCESS_ADMINISTER | Native.WinSpoolNative.SERVER_ACCESS_ENUMERATE,
+            Native.WinSpoolNative.SERVER_ALL_ACCESS);
+
+        Assert.Equal(1u, Native.WinSpoolNative.PROTOCOL_RAWTCP_TYPE);
+        Assert.Equal(2u, Native.WinSpoolNative.PROTOCOL_LPR_TYPE);
+
+        Assert.Equal(64, Native.WinSpoolNative.MAX_PORTNAME_LEN);
+        Assert.Equal(49, Native.WinSpoolNative.MAX_NETWORKNAME_LEN);
+        Assert.Equal(33, Native.WinSpoolNative.MAX_SNMP_COMMUNITY_STR_LEN);
+        Assert.Equal(33, Native.WinSpoolNative.MAX_QUEUENAME_LEN);
+        Assert.Equal(16, Native.WinSpoolNative.MAX_IPADDR_STR_LEN);
+    }
+
+    [Fact]
+    public void WinSpoolNative_TcpMonStructLayouts_MatchTcpxcvDefinitions()
+    {
+        // PORT_DATA_1 (964 bytes total)
+        Assert.Equal(964, System.Runtime.InteropServices.Marshal.SizeOf<Native.PORT_DATA_1>());
+        Assert.Equal((nint)0, System.Runtime.InteropServices.Marshal.OffsetOf<Native.PORT_DATA_1>(nameof(Native.PORT_DATA_1.sztPortName)));
+        Assert.Equal((nint)128, System.Runtime.InteropServices.Marshal.OffsetOf<Native.PORT_DATA_1>(nameof(Native.PORT_DATA_1.dwVersion)));
+        Assert.Equal((nint)132, System.Runtime.InteropServices.Marshal.OffsetOf<Native.PORT_DATA_1>(nameof(Native.PORT_DATA_1.dwProtocol)));
+        Assert.Equal((nint)136, System.Runtime.InteropServices.Marshal.OffsetOf<Native.PORT_DATA_1>(nameof(Native.PORT_DATA_1.cbSize)));
+        Assert.Equal((nint)140, System.Runtime.InteropServices.Marshal.OffsetOf<Native.PORT_DATA_1>(nameof(Native.PORT_DATA_1.dwReserved)));
+        Assert.Equal((nint)144, System.Runtime.InteropServices.Marshal.OffsetOf<Native.PORT_DATA_1>(nameof(Native.PORT_DATA_1.sztHostAddress)));
+        Assert.Equal((nint)242, System.Runtime.InteropServices.Marshal.OffsetOf<Native.PORT_DATA_1>(nameof(Native.PORT_DATA_1.sztSNMPCommunity)));
+        Assert.Equal((nint)308, System.Runtime.InteropServices.Marshal.OffsetOf<Native.PORT_DATA_1>(nameof(Native.PORT_DATA_1.dwDoubleSpool)));
+        Assert.Equal((nint)312, System.Runtime.InteropServices.Marshal.OffsetOf<Native.PORT_DATA_1>(nameof(Native.PORT_DATA_1.sztQueue)));
+        Assert.Equal((nint)378, System.Runtime.InteropServices.Marshal.OffsetOf<Native.PORT_DATA_1>(nameof(Native.PORT_DATA_1.sztIPAddress)));
+        Assert.Equal((nint)410, System.Runtime.InteropServices.Marshal.OffsetOf<Native.PORT_DATA_1>(nameof(Native.PORT_DATA_1.Reserved)));
+        Assert.Equal((nint)952, System.Runtime.InteropServices.Marshal.OffsetOf<Native.PORT_DATA_1>(nameof(Native.PORT_DATA_1.dwPortNumber)));
+        Assert.Equal((nint)956, System.Runtime.InteropServices.Marshal.OffsetOf<Native.PORT_DATA_1>(nameof(Native.PORT_DATA_1.dwSNMPEnabled)));
+        Assert.Equal((nint)960, System.Runtime.InteropServices.Marshal.OffsetOf<Native.PORT_DATA_1>(nameof(Native.PORT_DATA_1.dwSNMPDevIndex)));
+
+        // CONFIG_INFO_DATA_1 (132 bytes total)
+        Assert.Equal(132, System.Runtime.InteropServices.Marshal.SizeOf<Native.CONFIG_INFO_DATA_1>());
+        Assert.Equal((nint)0, System.Runtime.InteropServices.Marshal.OffsetOf<Native.CONFIG_INFO_DATA_1>(nameof(Native.CONFIG_INFO_DATA_1.Reserved)));
+        Assert.Equal((nint)128, System.Runtime.InteropServices.Marshal.OffsetOf<Native.CONFIG_INFO_DATA_1>(nameof(Native.CONFIG_INFO_DATA_1.dwVersion)));
+
+        // DELETE_PORT_DATA_1 (136 bytes total)
+        Assert.Equal(136, System.Runtime.InteropServices.Marshal.SizeOf<Native.DELETE_PORT_DATA_1>());
+        Assert.Equal((nint)0, System.Runtime.InteropServices.Marshal.OffsetOf<Native.DELETE_PORT_DATA_1>(nameof(Native.DELETE_PORT_DATA_1.sztPortName)));
+        Assert.Equal((nint)128, System.Runtime.InteropServices.Marshal.OffsetOf<Native.DELETE_PORT_DATA_1>(nameof(Native.DELETE_PORT_DATA_1.dwVersion)));
+        Assert.Equal((nint)132, System.Runtime.InteropServices.Marshal.OffsetOf<Native.DELETE_PORT_DATA_1>(nameof(Native.DELETE_PORT_DATA_1.dwReserved)));
+    }
+
+    [Theory]
+    [InlineData("192.0.2.50", "192.0.2.50", "192.0.2.50", true)]   // 1. Both match
+    [InlineData("192.0.2.50", "", "192.0.2.50", true)]             // 2. Host matches, IP empty
+    [InlineData("192.0.2.50", null, "192.0.2.50", true)]           // 2b. Host matches, IP null
+    [InlineData("", "192.0.2.50", "192.0.2.50", true)]             // 3. IP matches, Host empty
+    [InlineData(null, "192.0.2.50", "192.0.2.50", true)]           // 3b. IP matches, Host null
+    [InlineData("192.0.2.50", "10.0.0.5", "192.0.2.50", false)]    // 4. Host matches, IP conflicts
+    [InlineData("10.0.0.5", "192.0.2.50", "192.0.2.50", false)]    // 5. IP matches, Host conflicts
+    [InlineData("", "", "192.0.2.50", false)]                       // 6. Both empty
+    [InlineData(null, null, "192.0.2.50", false)]                   // 6b. Both null
+    [InlineData("printer.corp.local", "192.0.2.50", "192.0.2.50", false)] // Non-IPv4 hostname in HostAddress
+    [InlineData("2001:db8::1", "192.0.2.50", "192.0.2.50", false)] // IPv6 in HostAddress
+    public void IsTargetAddressVerified_EnforcesStrictNonEmptyAndAllMatchingRule(
+        string? hostAddress,
+        string? ipAddress,
+        string requestedIp,
+        bool expectedSuccess)
+    {
+        bool actual = WindowsTcpIpPrinterPortCreationProvider.IsTargetAddressVerified(hostAddress, ipAddress, requestedIp);
+        Assert.Equal(expectedSuccess, actual);
+    }
 }

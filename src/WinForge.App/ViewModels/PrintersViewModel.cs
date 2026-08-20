@@ -16,6 +16,7 @@ public sealed class PrintersViewModel : ObservableObject
     private readonly DefaultPrinterRemediationService? _defaultPrinterService;
     private readonly PrinterRemovalService? _removalService;
     private readonly PrinterQueueCreationService? _creationService;
+    private readonly TcpIpPrinterPortCreationService? _portCreationService;
     private readonly SemaphoreSlim _refreshLock = new(1, 1);
 
     private bool _isLoading;
@@ -42,16 +43,30 @@ public sealed class PrintersViewModel : ObservableObject
     private PrinterQueueCreationPlan? _pendingCreationPlan;
     private string? _addPrinterErrorMessage;
 
+    // Add TCP/IP Port state
+    private bool _isAddPortModalVisible;
+    private bool _isAddPortConfirming;
+    private bool _isAnalyzingAddPort;
+    private bool _isCreatingPort;
+    private string _addPortIPv4Address = string.Empty;
+    private string _addPortTcpPort = "9100";
+    private string _addPortName = string.Empty;
+    private bool _isPortNameManuallyEdited;
+    private TcpIpPrinterPortCreationPlan? _pendingPortCreationPlan;
+    private string? _addPortErrorMessage;
+
     public PrintersViewModel(
         PrinterInventoryService inventoryService,
         DefaultPrinterRemediationService? defaultPrinterService = null,
         PrinterRemovalService? removalService = null,
-        PrinterQueueCreationService? creationService = null)
+        PrinterQueueCreationService? creationService = null,
+        TcpIpPrinterPortCreationService? portCreationService = null)
     {
         _inventoryService = inventoryService ?? throw new ArgumentNullException(nameof(inventoryService));
         _defaultPrinterService = defaultPrinterService;
         _removalService = removalService;
         _creationService = creationService;
+        _portCreationService = portCreationService;
 
         Printers = new ObservableCollection<PrinterItemViewModel>();
         AvailableDrivers = new ObservableCollection<InstalledDriverInfo>();
@@ -87,6 +102,13 @@ public sealed class PrintersViewModel : ObservableObject
         BackToAddPrinterInputsCommand = new RelayCommand(_ => BackToAddPrinterInputs());
         ConfirmCreatePrinterCommand = new RelayCommand(async _ => await ConfirmCreatePrinterAsync());
         CancelAddPrinterCommand = new RelayCommand(_ => CancelAddPrinter());
+
+        // Add TCP/IP Port commands
+        OpenAddPortCommand = new RelayCommand(async _ => await OpenAddPortAsync());
+        AnalyzeAddPortCommand = new RelayCommand(async _ => await AnalyzeAddPortAsync());
+        BackToAddPortInputsCommand = new RelayCommand(_ => BackToAddPortInputs());
+        ConfirmCreatePortCommand = new RelayCommand(async _ => await ConfirmCreatePortAsync());
+        CancelAddPortCommand = new RelayCommand(_ => CancelAddPort());
     }
 
     public event Action<string>? RequestOpenDetails;
@@ -288,6 +310,117 @@ public sealed class PrintersViewModel : ObservableObject
         !IsAnalyzingAddPrinter &&
         !IsCreatingPrinter;
 
+    // Add TCP/IP Port properties
+    public bool IsAddPortModalVisible
+    {
+        get => _isAddPortModalVisible;
+        private set => SetField(ref _isAddPortModalVisible, value);
+    }
+
+    public bool IsAddPortConfirming
+    {
+        get => _isAddPortConfirming;
+        private set => SetField(ref _isAddPortConfirming, value);
+    }
+
+    public bool IsAnalyzingAddPort
+    {
+        get => _isAnalyzingAddPort;
+        private set => SetField(ref _isAnalyzingAddPort, value);
+    }
+
+    public bool IsCreatingPort
+    {
+        get => _isCreatingPort;
+        private set => SetField(ref _isCreatingPort, value);
+    }
+
+    public string AddPortIPv4Address
+    {
+        get => _addPortIPv4Address;
+        set
+        {
+            if (SetField(ref _addPortIPv4Address, value))
+            {
+                if (!_isPortNameManuallyEdited)
+                {
+                    UpdateSuggestedPortName();
+                }
+                OnPropertyChanged(nameof(CanAnalyzeAddPort));
+            }
+        }
+    }
+
+    public string AddPortTcpPort
+    {
+        get => _addPortTcpPort;
+        set
+        {
+            if (SetField(ref _addPortTcpPort, value))
+            {
+                if (!_isPortNameManuallyEdited)
+                {
+                    UpdateSuggestedPortName();
+                }
+                OnPropertyChanged(nameof(CanAnalyzeAddPort));
+            }
+        }
+    }
+
+    public string AddPortName
+    {
+        get => _addPortName;
+        set
+        {
+            if (SetField(ref _addPortName, value))
+            {
+                OnPropertyChanged(nameof(CanAnalyzeAddPort));
+            }
+        }
+    }
+
+    public void OnPortNameUserEdited(string newName)
+    {
+        _isPortNameManuallyEdited = true;
+        AddPortName = newName;
+    }
+
+    public TcpIpPrinterPortCreationPlan? PendingPortCreationPlan
+    {
+        get => _pendingPortCreationPlan;
+        private set
+        {
+            if (SetField(ref _pendingPortCreationPlan, value))
+            {
+                OnPropertyChanged(nameof(HasPendingPortCreationPlan));
+            }
+        }
+    }
+
+    public bool HasPendingPortCreationPlan => PendingPortCreationPlan != null;
+
+    public string? AddPortErrorMessage
+    {
+        get => _addPortErrorMessage;
+        private set
+        {
+            if (SetField(ref _addPortErrorMessage, value))
+            {
+                OnPropertyChanged(nameof(HasAddPortError));
+            }
+        }
+    }
+
+    public bool HasAddPortError => !string.IsNullOrWhiteSpace(AddPortErrorMessage);
+
+    public bool CanAnalyzeAddPort =>
+        !string.IsNullOrWhiteSpace(AddPortIPv4Address) &&
+        !string.IsNullOrWhiteSpace(AddPortName) &&
+        int.TryParse(AddPortTcpPort, out int p) &&
+        p >= 1 && p <= 65535 &&
+        !IsAnalyzingAddPort &&
+        !IsCreatingPort;
+
     public bool HasPrinters => Printers.Count > 0;
 
     public bool IsEmpty => !IsLoading && !HasError && Printers.Count == 0;
@@ -308,6 +441,13 @@ public sealed class PrintersViewModel : ObservableObject
     public ICommand BackToAddPrinterInputsCommand { get; }
     public ICommand ConfirmCreatePrinterCommand { get; }
     public ICommand CancelAddPrinterCommand { get; }
+
+    // Add TCP/IP Port commands
+    public ICommand OpenAddPortCommand { get; }
+    public ICommand AnalyzeAddPortCommand { get; }
+    public ICommand BackToAddPortInputsCommand { get; }
+    public ICommand ConfirmCreatePortCommand { get; }
+    public ICommand CancelAddPortCommand { get; }
 
     /// <summary>
     /// Refreshes the printer queue inventory asynchronously without blocking the UI.
@@ -857,6 +997,190 @@ public sealed class PrintersViewModel : ObservableObject
         AddPrinterQueueName = string.Empty;
         SelectedDriver = null;
         SelectedPort = null;
+    }
+
+    // Add TCP/IP Port methods
+    private void UpdateSuggestedPortName()
+    {
+        string ip = (_addPortIPv4Address ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(ip))
+        {
+            AddPortName = string.Empty;
+            return;
+        }
+
+        if (int.TryParse(_addPortTcpPort, out int port) && port != 9100 && port >= 1 && port <= 65535)
+        {
+            AddPortName = $"IP_{ip}_{port}";
+        }
+        else
+        {
+            AddPortName = $"IP_{ip}";
+        }
+    }
+
+    public async Task OpenAddPortAsync(CancellationToken cancellationToken = default)
+    {
+        UpdateUi(() =>
+        {
+            _isPortNameManuallyEdited = false;
+            AddPortIPv4Address = string.Empty;
+            AddPortTcpPort = "9100";
+            AddPortName = string.Empty;
+            PendingPortCreationPlan = null;
+            AddPortErrorMessage = null;
+            IsAddPortConfirming = false;
+            IsAddPortModalVisible = true;
+        });
+
+        await Task.CompletedTask;
+    }
+
+    public async Task AnalyzeAddPortAsync(CancellationToken cancellationToken = default)
+    {
+        if (_portCreationService == null)
+        {
+            return;
+        }
+
+        string portName = (AddPortName ?? string.Empty).Trim();
+        string ipAddress = (AddPortIPv4Address ?? string.Empty).Trim();
+        if (!int.TryParse(AddPortTcpPort, out int tcpPort))
+        {
+            tcpPort = 9100;
+        }
+
+        UpdateUi(() =>
+        {
+            IsAnalyzingAddPort = true;
+            AddPortErrorMessage = null;
+        });
+
+        try
+        {
+            var request = new TcpIpPrinterPortCreationRequest
+            {
+                PortName = portName,
+                IPv4Address = ipAddress,
+                TcpPort = tcpPort
+            };
+
+            var plan = await _portCreationService.AnalyzeTcpIpPrinterPortCreationAsync(request, cancellationToken).ConfigureAwait(false);
+            if (!plan.CanApply)
+            {
+                UpdateUi(() =>
+                {
+                    AddPortErrorMessage = plan.Assessment;
+                    PendingPortCreationPlan = null;
+                    IsAddPortConfirming = false;
+                });
+                return;
+            }
+
+            UpdateUi(() =>
+            {
+                PendingPortCreationPlan = plan;
+                IsAddPortConfirming = true;
+                AddPortErrorMessage = null;
+            });
+        }
+        catch (OperationCanceledException)
+        {
+            // Canceled cleanly
+        }
+        catch (Exception ex)
+        {
+            UpdateUi(() =>
+            {
+                AddPortErrorMessage = $"Failed to analyze port creation: {ex.Message}";
+                PendingPortCreationPlan = null;
+                IsAddPortConfirming = false;
+            });
+        }
+        finally
+        {
+            UpdateUi(() =>
+            {
+                IsAnalyzingAddPort = false;
+            });
+        }
+    }
+
+    public void BackToAddPortInputs()
+    {
+        IsAddPortConfirming = false;
+        AddPortErrorMessage = null;
+    }
+
+    public async Task ConfirmCreatePortAsync(CancellationToken cancellationToken = default)
+    {
+        if (_portCreationService == null || PendingPortCreationPlan == null)
+        {
+            return;
+        }
+
+        var plan = PendingPortCreationPlan;
+
+        UpdateUi(() =>
+        {
+            IsCreatingPort = true;
+            AddPortErrorMessage = null;
+        });
+
+        try
+        {
+            var result = await _portCreationService.ApplyTcpIpPrinterPortCreationAsync(plan.PortName, plan, cancellationToken).ConfigureAwait(false);
+            if (result.Success)
+            {
+                UpdateUi(() =>
+                {
+                    NotificationMessage = $"Standard TCP/IP printer port '{plan.PortName}' was successfully created.";
+                    CanRollbackDefault = false;
+                    RollbackPrinterName = null;
+                    _lastBackup = null;
+                    IsAddPortModalVisible = false;
+                    IsAddPortConfirming = false;
+                    PendingPortCreationPlan = null;
+                });
+            }
+            else
+            {
+                UpdateUi(() =>
+                {
+                    AddPortErrorMessage = result.Message;
+                });
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Canceled cleanly
+        }
+        catch (Exception ex)
+        {
+            UpdateUi(() =>
+            {
+                AddPortErrorMessage = $"Failed to create printer port: {ex.Message}";
+            });
+        }
+        finally
+        {
+            UpdateUi(() =>
+            {
+                IsCreatingPort = false;
+            });
+        }
+    }
+
+    public void CancelAddPort()
+    {
+        IsAddPortModalVisible = false;
+        IsAddPortConfirming = false;
+        PendingPortCreationPlan = null;
+        AddPortErrorMessage = null;
+        AddPortIPv4Address = string.Empty;
+        AddPortTcpPort = "9100";
+        AddPortName = string.Empty;
+        _isPortNameManuallyEdited = false;
     }
 
     public void DismissNotification()

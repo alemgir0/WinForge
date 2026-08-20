@@ -22,6 +22,7 @@ public partial class App : Application
         var defaultPrinterProvider = new WindowsDefaultPrinterRemediationProvider();
         var removalProvider = new WindowsPrinterRemovalProvider();
         var creationProvider = new WindowsPrinterQueueCreationProvider();
+        var portCreationProvider = new WindowsTcpIpPrinterPortCreationProvider();
 
         var inventoryService = new PrinterInventoryService(inventoryProvider);
         var detailsService = new PrinterDetailsService(inventoryProvider, configurationProvider);
@@ -31,8 +32,9 @@ public partial class App : Application
         var defaultPrinterService = new DefaultPrinterRemediationService(defaultPrinterProvider);
         var removalService = new PrinterRemovalService(removalProvider);
         var creationService = new PrinterQueueCreationService(creationProvider);
+        var portCreationService = new TcpIpPrinterPortCreationService(portCreationProvider);
 
-        var printersVm = new PrintersViewModel(inventoryService, defaultPrinterService, removalService, creationService);
+        var printersVm = new PrintersViewModel(inventoryService, defaultPrinterService, removalService, creationService, portCreationService);
         var mainVm = new MainWindowViewModel(printersVm, detailsService, diagnosticPrintService, jobInspectorService, a4RemediationService);
 
         var mainWindow = new MainWindow

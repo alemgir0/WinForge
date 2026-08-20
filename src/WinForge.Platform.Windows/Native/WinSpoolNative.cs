@@ -100,6 +100,64 @@ internal struct PRINTER_INFO_9
 }
 
 [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+internal struct MONITOR_INFO_1
+{
+    public IntPtr pName;
+}
+
+[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+internal struct PORT_DATA_1
+{
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)]
+    public string sztPortName;
+
+    public uint dwVersion;
+    public uint dwProtocol;
+    public uint cbSize;
+    public uint dwReserved;
+
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 49)]
+    public string sztHostAddress;
+
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 33)]
+    public string sztSNMPCommunity;
+
+    public uint dwDoubleSpool;
+
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 33)]
+    public string sztQueue;
+
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 16)]
+    public string sztIPAddress;
+
+    [MarshalAs(UnmanagedType.ByValArray, SizeConst = 540)]
+    public byte[] Reserved;
+
+    public uint dwPortNumber;
+    public uint dwSNMPEnabled;
+    public uint dwSNMPDevIndex;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct CONFIG_INFO_DATA_1
+{
+    [MarshalAs(UnmanagedType.ByValArray, SizeConst = 128)]
+    public byte[] Reserved;
+
+    public uint dwVersion;
+}
+
+[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+internal struct DELETE_PORT_DATA_1
+{
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)]
+    public string sztPortName;
+
+    public uint dwVersion;
+    public uint dwReserved;
+}
+
+[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
 internal struct PRINTER_DEFAULTS
 {
     public IntPtr pDataType;
@@ -289,6 +347,20 @@ internal static partial class WinSpoolNative
     public const uint PRINTER_ACCESS_USE = 0x00000008;
     public const uint PRINTER_ALL_ACCESS = STANDARD_RIGHTS_REQUIRED | PRINTER_ACCESS_ADMINISTER | PRINTER_ACCESS_USE; // 0x000F000C
 
+    // Print Server Access Rights (winspool.h)
+    public const uint SERVER_ACCESS_ADMINISTER = 0x00000001;
+    public const uint SERVER_ACCESS_ENUMERATE = 0x00000002;
+    public const uint SERVER_ALL_ACCESS = STANDARD_RIGHTS_REQUIRED | SERVER_ACCESS_ADMINISTER | SERVER_ACCESS_ENUMERATE;
+
+    // TCPMON constants (tcpxcv.h)
+    public const uint PROTOCOL_RAWTCP_TYPE = 1;
+    public const uint PROTOCOL_LPR_TYPE = 2;
+    public const int MAX_PORTNAME_LEN = 64;
+    public const int MAX_NETWORKNAME_LEN = 49;
+    public const int MAX_SNMP_COMMUNITY_STR_LEN = 33;
+    public const int MAX_QUEUENAME_LEN = 33;
+    public const int MAX_IPADDR_STR_LEN = 16;
+
     [LibraryImport("winspool.drv", EntryPoint = "EnumPrintersW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool EnumPrinters(
@@ -459,4 +531,26 @@ internal static partial class WinSpoolNative
         uint cbBuf,
         out uint pcbNeeded,
         out uint pcReturned);
+
+    [LibraryImport("winspool.drv", EntryPoint = "EnumMonitorsW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool EnumMonitors(
+        [MarshalAs(UnmanagedType.LPWStr)] string? pName,
+        uint level,
+        IntPtr pMonitors,
+        uint cbBuf,
+        out uint pcbNeeded,
+        out uint pcReturned);
+
+    [LibraryImport("winspool.drv", EntryPoint = "XcvDataW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool XcvData(
+        SafePrinterHandle hXcv,
+        string pszDataName,
+        IntPtr pInputData,
+        uint cbInputData,
+        IntPtr pOutputData,
+        uint cbOutputData,
+        out uint pcbOutputNeeded,
+        out uint pdwStatus);
 }

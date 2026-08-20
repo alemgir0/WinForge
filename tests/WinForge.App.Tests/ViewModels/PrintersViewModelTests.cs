@@ -695,4 +695,216 @@ public sealed class PrintersViewModelTests
         Assert.True(vm.HasAddPrinterError);
         Assert.Contains("Access is denied", vm.AddPrinterErrorMessage);
     }
+
+    [Fact]
+    public async Task OpenAddPortAsync_ShowsModalWithDefaults()
+    {
+        var inventoryService = new PrinterInventoryService(new FakePrinterInventoryProvider([]));
+        var portProvider = new FakeTcpIpPrinterPortCreationProvider();
+        var portService = new TcpIpPrinterPortCreationService(portProvider);
+
+        var vm = new PrintersViewModel(inventoryService, portCreationService: portService);
+
+        await vm.OpenAddPortAsync();
+
+        Assert.True(vm.IsAddPortModalVisible);
+        Assert.False(vm.IsAddPortConfirming);
+        Assert.Equal(string.Empty, vm.AddPortIPv4Address);
+        Assert.Equal("9100", vm.AddPortTcpPort);
+        Assert.Equal(string.Empty, vm.AddPortName);
+        Assert.Null(vm.AddPortErrorMessage);
+        Assert.False(vm.CanAnalyzeAddPort);
+    }
+
+    [Fact]
+    public void AddPortIPv4Address_WhenChanged_UpdatesSuggestedPortName()
+    {
+        var inventoryService = new PrinterInventoryService(new FakePrinterInventoryProvider([]));
+        var vm = new PrintersViewModel(inventoryService);
+
+        vm.AddPortIPv4Address = "192.168.2.50";
+
+        Assert.Equal("IP_192.168.2.50", vm.AddPortName);
+        Assert.True(vm.CanAnalyzeAddPort);
+    }
+
+    [Fact]
+    public void AddPortTcpPort_WhenChangedToCustom_UpdatesSuggestedPortNameWithPortSuffix()
+    {
+        var inventoryService = new PrinterInventoryService(new FakePrinterInventoryProvider([]));
+        var vm = new PrintersViewModel(inventoryService);
+
+        vm.AddPortIPv4Address = "192.168.2.50";
+        Assert.Equal("IP_192.168.2.50", vm.AddPortName);
+
+        vm.AddPortTcpPort = "9101";
+        Assert.Equal("IP_192.168.2.50_9101", vm.AddPortName);
+
+        vm.AddPortTcpPort = "9100";
+        Assert.Equal("IP_192.168.2.50", vm.AddPortName);
+    }
+
+    [Fact]
+    public void OnPortNameUserEdited_PreventsAutoOverwriteOnIpChange()
+    {
+        var inventoryService = new PrinterInventoryService(new FakePrinterInventoryProvider([]));
+        var vm = new PrintersViewModel(inventoryService);
+
+        vm.AddPortIPv4Address = "192.168.2.50";
+        Assert.Equal("IP_192.168.2.50", vm.AddPortName);
+
+        vm.OnPortNameUserEdited("MyCustomPort");
+        Assert.Equal("MyCustomPort", vm.AddPortName);
+
+        vm.AddPortIPv4Address = "10.0.0.1";
+        Assert.Equal("MyCustomPort", vm.AddPortName);
+    }
+
+    [Fact]
+    public async Task AnalyzeAddPortAsync_WhenInputsValid_TransitionsToConfirmationStep()
+    {
+        var inventoryService = new PrinterInventoryService(new FakePrinterInventoryProvider([]));
+        var portProvider = new FakeTcpIpPrinterPortCreationProvider();
+        var portService = new TcpIpPrinterPortCreationService(portProvider);
+
+        var vm = new PrintersViewModel(inventoryService, portCreationService: portService);
+        await vm.OpenAddPortAsync();
+
+        vm.AddPortIPv4Address = "192.168.2.50";
+        Assert.True(vm.CanAnalyzeAddPort);
+
+        await vm.AnalyzeAddPortAsync();
+
+        Assert.True(vm.IsAddPortConfirming);
+        Assert.NotNull(vm.PendingPortCreationPlan);
+        Assert.Equal("IP_192.168.2.50", vm.PendingPortCreationPlan.PortName);
+        Assert.Equal("192.168.2.50", vm.PendingPortCreationPlan.IPv4Address);
+        Assert.Equal(9100, vm.PendingPortCreationPlan.TcpPort);
+        Assert.Null(vm.AddPortErrorMessage);
+    }
+
+    [Fact]
+    public async Task AnalyzeAddPortAsync_WhenPlanCannotApply_DisplaysErrorMessageInsideModal()
+    {
+        var inventoryService = new PrinterInventoryService(new FakePrinterInventoryProvider([]));
+        var portProvider = new FakeTcpIpPrinterPortCreationProvider
+        {
+            PlanFunc = req => new TcpIpPrinterPortCreationPlan
+            {
+                PortName = req.PortName,
+                IPv4Address = req.IPv4Address,
+                TcpPort = req.TcpPort,
+                CanApply = false,
+                Assessment = "Duplicate port name."
+            }
+        };
+        var portService = new TcpIpPrinterPortCreationService(portProvider);
+
+        var vm = new PrintersViewModel(inventoryService, portCreationService: portService);
+        await vm.OpenAddPortAsync();
+
+        vm.AddPortIPv4Address = "192.168.2.50";
+        await vm.AnalyzeAddPortAsync();
+
+        Assert.False(vm.IsAddPortConfirming);
+        Assert.Null(vm.PendingPortCreationPlan);
+        Assert.True(vm.HasAddPortError);
+        Assert.Contains("Duplicate port name", vm.AddPortErrorMessage);
+    }
+
+    [Fact]
+    public async Task BackToAddPortInputs_ReturnsToStep1()
+    {
+        var inventoryService = new PrinterInventoryService(new FakePrinterInventoryProvider([]));
+        var portProvider = new FakeTcpIpPrinterPortCreationProvider();
+        var portService = new TcpIpPrinterPortCreationService(portProvider);
+
+        var vm = new PrintersViewModel(inventoryService, portCreationService: portService);
+        await vm.OpenAddPortAsync();
+
+        vm.AddPortIPv4Address = "192.168.2.50";
+        await vm.AnalyzeAddPortAsync();
+        Assert.True(vm.IsAddPortConfirming);
+
+        vm.BackToAddPortInputs();
+        Assert.False(vm.IsAddPortConfirming);
+    }
+
+    [Fact]
+    public async Task CancelAddPort_ClosesModalAndResetsInputs()
+    {
+        var inventoryService = new PrinterInventoryService(new FakePrinterInventoryProvider([]));
+        var portProvider = new FakeTcpIpPrinterPortCreationProvider();
+        var portService = new TcpIpPrinterPortCreationService(portProvider);
+
+        var vm = new PrintersViewModel(inventoryService, portCreationService: portService);
+        await vm.OpenAddPortAsync();
+
+        vm.AddPortIPv4Address = "192.168.2.50";
+        await vm.AnalyzeAddPortAsync();
+        Assert.True(vm.IsAddPortModalVisible);
+
+        vm.CancelAddPort();
+
+        Assert.False(vm.IsAddPortModalVisible);
+        Assert.False(vm.IsAddPortConfirming);
+        Assert.Null(vm.PendingPortCreationPlan);
+        Assert.Empty(vm.AddPortIPv4Address);
+        Assert.Empty(vm.AddPortName);
+    }
+
+    [Fact]
+    public async Task ConfirmCreatePortAsync_WhenSuccessful_ShowsNotificationAndClosesModalWithoutCreatingQueue()
+    {
+        var inventoryService = new PrinterInventoryService(new FakePrinterInventoryProvider([]));
+        var portProvider = new FakeTcpIpPrinterPortCreationProvider();
+        var portService = new TcpIpPrinterPortCreationService(portProvider);
+
+        var vm = new PrintersViewModel(inventoryService, portCreationService: portService);
+        await vm.RefreshAsync();
+        Assert.Equal(0, vm.PrinterCount);
+
+        await vm.OpenAddPortAsync();
+        vm.AddPortIPv4Address = "192.168.2.50";
+        await vm.AnalyzeAddPortAsync();
+
+        await vm.ConfirmCreatePortAsync();
+
+        Assert.False(vm.IsAddPortModalVisible);
+        Assert.True(vm.HasNotification);
+        Assert.Contains("successfully created", vm.NotificationMessage);
+        Assert.Equal(1, portProvider.ApplyCalls);
+
+        // Crucial verification: Port creation MUST NOT create any printer queue
+        Assert.Equal(0, vm.PrinterCount);
+        Assert.Empty(vm.Printers);
+    }
+
+    [Fact]
+    public async Task ConfirmCreatePortAsync_WhenApplyFails_DisplaysErrorMessageInsideModal()
+    {
+        var inventoryService = new PrinterInventoryService(new FakePrinterInventoryProvider([]));
+        var portProvider = new FakeTcpIpPrinterPortCreationProvider
+        {
+            ApplyFunc = plan => new TcpIpPrinterPortCreationApplyResult
+            {
+                Success = false,
+                PortName = plan.PortName,
+                VerificationStatus = WinForge.Core.Remediation.RemediationVerificationStatus.Failed,
+                Message = "Access is denied (Win32 error 5)."
+            }
+        };
+        var portService = new TcpIpPrinterPortCreationService(portProvider);
+
+        var vm = new PrintersViewModel(inventoryService, portCreationService: portService);
+        await vm.OpenAddPortAsync();
+        vm.AddPortIPv4Address = "192.168.2.50";
+        await vm.AnalyzeAddPortAsync();
+
+        await vm.ConfirmCreatePortAsync();
+
+        Assert.True(vm.IsAddPortModalVisible);
+        Assert.True(vm.HasAddPortError);
+        Assert.Contains("Access is denied", vm.AddPortErrorMessage);
+    }
 }

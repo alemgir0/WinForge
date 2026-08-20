@@ -8,14 +8,16 @@ using WinForge.Modules.Printers;
 namespace WinForge.App.ViewModels;
 
 /// <summary>
-/// ViewModel managing read-only printer inventory state, default printer changes, and refresh operations.
+/// ViewModel managing read-only printer inventory state, default printer changes, printer queue creation, and removal operations.
 /// </summary>
 public sealed class PrintersViewModel : ObservableObject
 {
     private readonly PrinterInventoryService _inventoryService;
     private readonly DefaultPrinterRemediationService? _defaultPrinterService;
     private readonly PrinterRemovalService? _removalService;
+    private readonly PrinterQueueCreationService? _creationService;
     private readonly SemaphoreSlim _refreshLock = new(1, 1);
+
     private bool _isLoading;
     private bool _isMutatingDefault;
     private bool _isRemoving;
@@ -28,15 +30,33 @@ public sealed class PrintersViewModel : ObservableObject
     private DefaultPrinterRemediationBackup? _lastBackup;
     private int _printerCount;
 
+    // Add Printer state
+    private bool _isAddPrinterModalVisible;
+    private bool _isAddPrinterConfirming;
+    private bool _isLoadingAddPrinterSources;
+    private bool _isAnalyzingAddPrinter;
+    private bool _isCreatingPrinter;
+    private string _addPrinterQueueName = string.Empty;
+    private InstalledDriverInfo? _selectedDriver;
+    private ExistingPortInfo? _selectedPort;
+    private PrinterQueueCreationPlan? _pendingCreationPlan;
+    private string? _addPrinterErrorMessage;
+
     public PrintersViewModel(
         PrinterInventoryService inventoryService,
         DefaultPrinterRemediationService? defaultPrinterService = null,
-        PrinterRemovalService? removalService = null)
+        PrinterRemovalService? removalService = null,
+        PrinterQueueCreationService? creationService = null)
     {
         _inventoryService = inventoryService ?? throw new ArgumentNullException(nameof(inventoryService));
         _defaultPrinterService = defaultPrinterService;
         _removalService = removalService;
+        _creationService = creationService;
+
         Printers = new ObservableCollection<PrinterItemViewModel>();
+        AvailableDrivers = new ObservableCollection<InstalledDriverInfo>();
+        AvailablePorts = new ObservableCollection<ExistingPortInfo>();
+
         RefreshCommand = new AsyncRelayCommand(() => RefreshAsync());
         OpenDetailsCommand = new RelayCommand(param =>
         {
@@ -59,11 +79,21 @@ public sealed class PrintersViewModel : ObservableObject
         RequestRemovePrinterCommand = new RelayCommand(async param => await RequestRemovePrinterAsync(param));
         ConfirmRemovePrinterCommand = new RelayCommand(async _ => await ConfirmRemovePrinterAsync());
         CancelRemovePrinterCommand = new RelayCommand(_ => CancelRemovePrinter());
+
+        // Add Printer commands
+        OpenAddPrinterCommand = new RelayCommand(async _ => await OpenAddPrinterAsync());
+        RefreshAddPrinterSourcesCommand = new RelayCommand(async _ => await RefreshAddPrinterSourcesAsync());
+        AnalyzeAddPrinterCommand = new RelayCommand(async _ => await AnalyzeAddPrinterAsync());
+        BackToAddPrinterInputsCommand = new RelayCommand(_ => BackToAddPrinterInputs());
+        ConfirmCreatePrinterCommand = new RelayCommand(async _ => await ConfirmCreatePrinterAsync());
+        CancelAddPrinterCommand = new RelayCommand(_ => CancelAddPrinter());
     }
 
     public event Action<string>? RequestOpenDetails;
 
     public ObservableCollection<PrinterItemViewModel> Printers { get; }
+    public ObservableCollection<InstalledDriverInfo> AvailableDrivers { get; }
+    public ObservableCollection<ExistingPortInfo> AvailablePorts { get; }
 
     public int PrinterCount
     {
@@ -156,25 +186,128 @@ public sealed class PrintersViewModel : ObservableObject
 
     public bool HasPendingRemovalPlan => PendingRemovalPlan != null;
 
+    // Add Printer properties
+    public bool IsAddPrinterModalVisible
+    {
+        get => _isAddPrinterModalVisible;
+        private set => SetField(ref _isAddPrinterModalVisible, value);
+    }
+
+    public bool IsAddPrinterConfirming
+    {
+        get => _isAddPrinterConfirming;
+        private set => SetField(ref _isAddPrinterConfirming, value);
+    }
+
+    public bool IsLoadingAddPrinterSources
+    {
+        get => _isLoadingAddPrinterSources;
+        private set => SetField(ref _isLoadingAddPrinterSources, value);
+    }
+
+    public bool IsAnalyzingAddPrinter
+    {
+        get => _isAnalyzingAddPrinter;
+        private set => SetField(ref _isAnalyzingAddPrinter, value);
+    }
+
+    public bool IsCreatingPrinter
+    {
+        get => _isCreatingPrinter;
+        private set => SetField(ref _isCreatingPrinter, value);
+    }
+
+    public string AddPrinterQueueName
+    {
+        get => _addPrinterQueueName;
+        set
+        {
+            if (SetField(ref _addPrinterQueueName, value))
+            {
+                OnPropertyChanged(nameof(CanAnalyzeAddPrinter));
+            }
+        }
+    }
+
+    public InstalledDriverInfo? SelectedDriver
+    {
+        get => _selectedDriver;
+        set
+        {
+            if (SetField(ref _selectedDriver, value))
+            {
+                OnPropertyChanged(nameof(CanAnalyzeAddPrinter));
+            }
+        }
+    }
+
+    public ExistingPortInfo? SelectedPort
+    {
+        get => _selectedPort;
+        set
+        {
+            if (SetField(ref _selectedPort, value))
+            {
+                OnPropertyChanged(nameof(CanAnalyzeAddPrinter));
+            }
+        }
+    }
+
+    public PrinterQueueCreationPlan? PendingCreationPlan
+    {
+        get => _pendingCreationPlan;
+        private set
+        {
+            if (SetField(ref _pendingCreationPlan, value))
+            {
+                OnPropertyChanged(nameof(HasPendingCreationPlan));
+            }
+        }
+    }
+
+    public bool HasPendingCreationPlan => PendingCreationPlan != null;
+
+    public string? AddPrinterErrorMessage
+    {
+        get => _addPrinterErrorMessage;
+        private set
+        {
+            if (SetField(ref _addPrinterErrorMessage, value))
+            {
+                OnPropertyChanged(nameof(HasAddPrinterError));
+            }
+        }
+    }
+
+    public bool HasAddPrinterError => !string.IsNullOrWhiteSpace(AddPrinterErrorMessage);
+
+    public bool CanAnalyzeAddPrinter =>
+        !string.IsNullOrWhiteSpace(AddPrinterQueueName) &&
+        SelectedDriver != null &&
+        SelectedPort != null &&
+        !IsAnalyzingAddPrinter &&
+        !IsCreatingPrinter;
+
     public bool HasPrinters => Printers.Count > 0;
 
     public bool IsEmpty => !IsLoading && !HasError && Printers.Count == 0;
 
     public AsyncRelayCommand RefreshCommand { get; }
-
     public ICommand OpenDetailsCommand { get; }
-
     public ICommand SetDefaultCommand { get; }
-
     public ICommand RollbackDefaultCommand { get; }
-
     public ICommand DismissNotificationCommand { get; }
-
     public ICommand RequestRemovePrinterCommand { get; }
-
     public ICommand ConfirmRemovePrinterCommand { get; }
-
     public ICommand CancelRemovePrinterCommand { get; }
+
+    // Add Printer commands
+    public ICommand OpenAddPrinterCommand { get; }
+    public ICommand RefreshAddPrinterSourcesCommand { get; }
+    public ICommand AnalyzeAddPrinterCommand { get; }
+    public ICommand BackToAddPrinterInputsCommand { get; }
+    public ICommand ConfirmCreatePrinterCommand { get; }
+    public ICommand CancelAddPrinterCommand { get; }
 
     /// <summary>
     /// Refreshes the printer queue inventory asynchronously without blocking the UI.
@@ -196,7 +329,6 @@ public sealed class PrintersViewModel : ObservableObject
             });
 
             var rawPrinters = await _inventoryService.GetPrintersAsync(cancellationToken).ConfigureAwait(false);
-
             var viewModels = rawPrinters.Select(p => new PrinterItemViewModel(p)).ToList();
 
             UpdateUi(() =>
@@ -495,6 +627,236 @@ public sealed class PrintersViewModel : ObservableObject
     {
         PendingRemovalPlan = null;
         IsRemovalConfirmationVisible = false;
+    }
+
+    // Add Printer methods
+    public async Task OpenAddPrinterAsync(CancellationToken cancellationToken = default)
+    {
+        UpdateUi(() =>
+        {
+            AddPrinterQueueName = string.Empty;
+            SelectedDriver = null;
+            SelectedPort = null;
+            PendingCreationPlan = null;
+            AddPrinterErrorMessage = null;
+            IsAddPrinterConfirming = false;
+            IsAddPrinterModalVisible = true;
+        });
+
+        await RefreshAddPrinterSourcesAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task RefreshAddPrinterSourcesAsync(CancellationToken cancellationToken = default)
+    {
+        if (_creationService == null)
+        {
+            return;
+        }
+
+        UpdateUi(() =>
+        {
+            IsLoadingAddPrinterSources = true;
+            AddPrinterErrorMessage = null;
+        });
+
+        try
+        {
+            var driversTask = _creationService.GetInstalledDriversAsync(cancellationToken);
+            var portsTask = _creationService.GetExistingPortsAsync(cancellationToken);
+
+            await Task.WhenAll(driversTask, portsTask).ConfigureAwait(false);
+
+            var drivers = await driversTask.ConfigureAwait(false);
+            var ports = await portsTask.ConfigureAwait(false);
+
+            UpdateUi(() =>
+            {
+                AvailableDrivers.Clear();
+                foreach (var driver in drivers)
+                {
+                    AvailableDrivers.Add(driver);
+                }
+
+                AvailablePorts.Clear();
+                foreach (var port in ports)
+                {
+                    AvailablePorts.Add(port);
+                }
+
+                if (SelectedDriver != null)
+                {
+                    SelectedDriver = AvailableDrivers.FirstOrDefault(d => string.Equals(d.Name, SelectedDriver.Name, StringComparison.OrdinalIgnoreCase));
+                }
+
+                if (SelectedPort != null)
+                {
+                    SelectedPort = AvailablePorts.FirstOrDefault(p => string.Equals(p.Name, SelectedPort.Name, StringComparison.OrdinalIgnoreCase));
+                }
+            });
+        }
+        catch (OperationCanceledException)
+        {
+            // Canceled cleanly
+        }
+        catch (Exception ex)
+        {
+            UpdateUi(() =>
+            {
+                AddPrinterErrorMessage = $"Failed to load drivers and ports: {ex.Message}";
+            });
+        }
+        finally
+        {
+            UpdateUi(() =>
+            {
+                IsLoadingAddPrinterSources = false;
+            });
+        }
+    }
+
+    public async Task AnalyzeAddPrinterAsync(CancellationToken cancellationToken = default)
+    {
+        if (_creationService == null)
+        {
+            return;
+        }
+
+        string queueName = (AddPrinterQueueName ?? string.Empty).Trim();
+        string driverName = SelectedDriver?.Name ?? string.Empty;
+        string portName = SelectedPort?.Name ?? string.Empty;
+
+        UpdateUi(() =>
+        {
+            IsAnalyzingAddPrinter = true;
+            AddPrinterErrorMessage = null;
+        });
+
+        try
+        {
+            var request = new PrinterQueueCreationRequest
+            {
+                QueueName = queueName,
+                DriverName = driverName,
+                PortName = portName
+            };
+
+            var plan = await _creationService.AnalyzePrinterQueueCreationAsync(request, cancellationToken).ConfigureAwait(false);
+            if (!plan.CanApply)
+            {
+                UpdateUi(() =>
+                {
+                    AddPrinterErrorMessage = plan.Assessment;
+                    PendingCreationPlan = null;
+                    IsAddPrinterConfirming = false;
+                });
+                return;
+            }
+
+            UpdateUi(() =>
+            {
+                PendingCreationPlan = plan;
+                IsAddPrinterConfirming = true;
+                AddPrinterErrorMessage = null;
+            });
+        }
+        catch (OperationCanceledException)
+        {
+            // Canceled cleanly
+        }
+        catch (Exception ex)
+        {
+            UpdateUi(() =>
+            {
+                AddPrinterErrorMessage = $"Failed to analyze queue creation: {ex.Message}";
+                PendingCreationPlan = null;
+                IsAddPrinterConfirming = false;
+            });
+        }
+        finally
+        {
+            UpdateUi(() =>
+            {
+                IsAnalyzingAddPrinter = false;
+            });
+        }
+    }
+
+    public void BackToAddPrinterInputs()
+    {
+        IsAddPrinterConfirming = false;
+        AddPrinterErrorMessage = null;
+    }
+
+    public async Task ConfirmCreatePrinterAsync(CancellationToken cancellationToken = default)
+    {
+        if (_creationService == null || PendingCreationPlan == null)
+        {
+            return;
+        }
+
+        var plan = PendingCreationPlan;
+
+        UpdateUi(() =>
+        {
+            IsCreatingPrinter = true;
+            AddPrinterErrorMessage = null;
+        });
+
+        try
+        {
+            var result = await _creationService.ApplyPrinterQueueCreationAsync(plan.QueueName, plan, cancellationToken).ConfigureAwait(false);
+            if (result.Success)
+            {
+                UpdateUi(() =>
+                {
+                    NotificationMessage = $"Printer queue '{plan.QueueName}' was successfully created.";
+                    CanRollbackDefault = false;
+                    RollbackPrinterName = null;
+                    _lastBackup = null;
+                    IsAddPrinterModalVisible = false;
+                    IsAddPrinterConfirming = false;
+                    PendingCreationPlan = null;
+                });
+
+                await RefreshAsync(cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                UpdateUi(() =>
+                {
+                    AddPrinterErrorMessage = result.Message;
+                });
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Canceled cleanly
+        }
+        catch (Exception ex)
+        {
+            UpdateUi(() =>
+            {
+                AddPrinterErrorMessage = $"Failed to create printer queue: {ex.Message}";
+            });
+        }
+        finally
+        {
+            UpdateUi(() =>
+            {
+                IsCreatingPrinter = false;
+            });
+        }
+    }
+
+    public void CancelAddPrinter()
+    {
+        IsAddPrinterModalVisible = false;
+        IsAddPrinterConfirming = false;
+        PendingCreationPlan = null;
+        AddPrinterErrorMessage = null;
+        AddPrinterQueueName = string.Empty;
+        SelectedDriver = null;
+        SelectedPort = null;
     }
 
     public void DismissNotification()

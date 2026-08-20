@@ -52,6 +52,45 @@
             </Setter>
         </Style>
 
+        <!-- Add Printer Header Button Style -->
+        <Style x:Key="AddPrinterHeaderButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="#F0F4F9" />
+            <Setter Property="Foreground" Value="#005FB8" />
+            <Setter Property="BorderBrush" Value="#CCE0F5" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="12,5" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="border"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="3"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="border" Property="Background" Value="#E0EEFA" />
+                                <Setter TargetName="border" Property="BorderBrush" Value="#99C7F0" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="border" Property="Background" Value="#CCE0F5" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="border" Property="Background" Value="#F5F5F5" />
+                                <Setter Property="Foreground" Value="#999999" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <!-- Retry Button Style -->
         <Style x:Key="RetryButtonStyle" TargetType="Button">
             <Setter Property="Background" Value="#A80000" />
@@ -297,11 +336,17 @@
                            Margin="0,3,0,0" />
             </StackPanel>
 
-            <Button DockPanel.Dock="Right"
-                    Content="Refresh"
-                    Command="{Binding RefreshCommand}"
-                    Style="{StaticResource RefreshButtonStyle}"
-                    VerticalAlignment="Center" />
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button Content="+ Add Printer"
+                        Command="{Binding OpenAddPrinterCommand}"
+                        Style="{StaticResource AddPrinterHeaderButtonStyle}"
+                        Margin="0,0,8,0"
+                        VerticalAlignment="Center" />
+                <Button Content="Refresh"
+                        Command="{Binding RefreshCommand}"
+                        Style="{StaticResource RefreshButtonStyle}"
+                        VerticalAlignment="Center" />
+            </StackPanel>
         </DockPanel>
 
         <!-- Loading Progress Bar & Status -->
@@ -696,6 +741,255 @@
                                 Command="{Binding CancelRemovePrinterCommand}"
                                 Style="{StaticResource CancelButtonStyle}" />
                     </DockPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- Add Printer Modal Overlay -->
+        <Grid Visibility="{Binding IsAddPrinterModalVisible, Converter={StaticResource BoolToVis}}"
+              Background="#60000000"
+              Grid.RowSpan="4"
+              Margin="-24,-20,-24,-18">
+            <Border HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Background="#FFFFFF"
+                    BorderBrush="#D0D0D0"
+                    BorderThickness="1"
+                    CornerRadius="6"
+                    Padding="22,18"
+                    Width="520"
+                    MaxWidth="560">
+                <StackPanel>
+                    <!-- Step 1: Configuration Form (Visibility = !IsAddPrinterConfirming) -->
+                    <StackPanel Visibility="{Binding IsAddPrinterConfirming, Converter={StaticResource InverseBoolToVis}}">
+                        <!-- Modal Header -->
+                        <DockPanel LastChildFill="True" Margin="0,0,0,14">
+                            <Button DockPanel.Dock="Right"
+                                    Content="✕"
+                                    Command="{Binding CancelAddPrinterCommand}"
+                                    Background="Transparent"
+                                    BorderThickness="0"
+                                    Foreground="#777777"
+                                    FontSize="13"
+                                    FontWeight="Bold"
+                                    Padding="4,2"
+                                    Cursor="Hand"
+                                    VerticalAlignment="Top" />
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="Add Printer Queue"
+                                           FontSize="15"
+                                           FontWeight="SemiBold"
+                                           Foreground="#1A1A1A" />
+                                <TextBlock Text="Create a Windows printer queue using an existing driver and port."
+                                           FontSize="11.5"
+                                           Foreground="#555555"
+                                           Margin="0,2,0,0" />
+                            </StackPanel>
+                        </DockPanel>
+
+                        <!-- Loading Sources Indicator -->
+                        <StackPanel Visibility="{Binding IsLoadingAddPrinterSources, Converter={StaticResource BoolToVis}}" Margin="0,0,0,10">
+                            <ProgressBar IsIndeterminate="True" Height="2" Foreground="#005FB8" Background="#E5E5E5" BorderThickness="0" Margin="0,0,0,4" />
+                            <TextBlock Text="Discovering installed drivers and ports..." FontSize="11" Foreground="#666666" FontStyle="Italic" />
+                        </StackPanel>
+
+                        <!-- Input Error Banner inside modal -->
+                        <Border Background="#FDE7E9"
+                                BorderBrush="#E8A0A0"
+                                BorderThickness="1"
+                                CornerRadius="3"
+                                Padding="10,6"
+                                Margin="0,0,0,12"
+                                Visibility="{Binding HasAddPrinterError, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="{Binding AddPrinterErrorMessage}"
+                                       FontSize="11.5"
+                                       Foreground="#A80000"
+                                       TextWrapping="Wrap" />
+                        </Border>
+
+                        <!-- Queue Name Input -->
+                        <TextBlock Text="Printer Queue Name" FontWeight="SemiBold" FontSize="11.5" Foreground="#333333" Margin="0,0,0,4" />
+                        <TextBox Text="{Binding AddPrinterQueueName, UpdateSourceTrigger=PropertyChanged}"
+                                 Padding="6,5"
+                                 FontSize="12"
+                                 BorderBrush="#CCCCCC"
+                                 BorderThickness="1"
+                                 Margin="0,0,0,12" />
+
+                        <!-- Driver Selector -->
+                        <DockPanel LastChildFill="True" Margin="0,0,0,4">
+                            <Button DockPanel.Dock="Right"
+                                    Content="Refresh"
+                                    Command="{Binding RefreshAddPrinterSourcesCommand}"
+                                    Style="{StaticResource DetailsButtonStyle}"
+                                    Padding="6,1"
+                                    FontSize="10.5"
+                                    VerticalAlignment="Center" />
+                            <TextBlock Text="Installed Driver" FontWeight="SemiBold" FontSize="11.5" Foreground="#333333" VerticalAlignment="Center" />
+                        </DockPanel>
+                        <ComboBox ItemsSource="{Binding AvailableDrivers}"
+                                  SelectedItem="{Binding SelectedDriver}"
+                                  DisplayMemberPath="Name"
+                                  Padding="6,5"
+                                  FontSize="12"
+                                  Margin="0,0,0,12" />
+
+                        <!-- Port Selector -->
+                        <TextBlock Text="Existing Port" FontWeight="SemiBold" FontSize="11.5" Foreground="#333333" Margin="0,0,0,4" />
+                        <ComboBox ItemsSource="{Binding AvailablePorts}"
+                                  SelectedItem="{Binding SelectedPort}"
+                                  DisplayMemberPath="Name"
+                                  Padding="6,5"
+                                  FontSize="12"
+                                  Margin="0,0,0,16" />
+
+                        <!-- Action Buttons (Step 1) -->
+                        <DockPanel LastChildFill="False">
+                            <Button DockPanel.Dock="Right"
+                                    Content="Analyze / Continue"
+                                    Command="{Binding AnalyzeAddPrinterCommand}"
+                                    IsEnabled="{Binding CanAnalyzeAddPrinter}"
+                                    Style="{StaticResource RefreshButtonStyle}"
+                                    Margin="8,0,0,0" />
+                            <Button DockPanel.Dock="Right"
+                                    Content="Cancel"
+                                    Command="{Binding CancelAddPrinterCommand}"
+                                    Style="{StaticResource CancelButtonStyle}" />
+                        </DockPanel>
+                    </StackPanel>
+
+                    <!-- Step 2: Confirmation / Plan Review (Visibility = IsAddPrinterConfirming) -->
+                    <StackPanel Visibility="{Binding IsAddPrinterConfirming, Converter={StaticResource BoolToVis}}">
+                        <!-- Modal Header -->
+                        <DockPanel LastChildFill="True" Margin="0,0,0,10">
+                            <Button DockPanel.Dock="Right"
+                                    Content="✕"
+                                    Command="{Binding CancelAddPrinterCommand}"
+                                    Background="Transparent"
+                                    BorderThickness="0"
+                                    Foreground="#777777"
+                                    FontSize="13"
+                                    FontWeight="Bold"
+                                    Padding="4,2"
+                                    Cursor="Hand"
+                                    VerticalAlignment="Top" />
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="Confirm Printer Queue Creation"
+                                           FontSize="15"
+                                           FontWeight="SemiBold"
+                                           Foreground="#005FB8" />
+                                <TextBlock Text="Review the configuration before creating the printer queue."
+                                           FontSize="11.5"
+                                           Foreground="#555555"
+                                           Margin="0,2,0,0" />
+                            </StackPanel>
+                        </DockPanel>
+
+                        <!-- Creation Error Banner (if Apply failed) -->
+                        <Border Background="#FDE7E9"
+                                BorderBrush="#E8A0A0"
+                                BorderThickness="1"
+                                CornerRadius="3"
+                                Padding="10,6"
+                                Margin="0,0,0,12"
+                                Visibility="{Binding HasAddPrinterError, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="{Binding AddPrinterErrorMessage}"
+                                       FontSize="11.5"
+                                       Foreground="#A80000"
+                                       TextWrapping="Wrap" />
+                        </Border>
+
+                        <!-- Queue Metadata Details Card -->
+                        <Border Background="#F9F9FB"
+                                BorderBrush="#E5E5E9"
+                                BorderThickness="1"
+                                CornerRadius="4"
+                                Padding="12,10"
+                                Margin="0,0,0,12">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+
+                                <TextBlock Grid.Row="0" Grid.Column="0" Text="Queue Name:" FontWeight="SemiBold" FontSize="11" Foreground="#555555" Margin="0,2,12,2" />
+                                <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding PendingCreationPlan.QueueName}" FontWeight="SemiBold" FontSize="11" Foreground="#111111" Margin="0,2,0,2" />
+
+                                <TextBlock Grid.Row="1" Grid.Column="0" Text="Driver:" FontWeight="SemiBold" FontSize="11" Foreground="#555555" Margin="0,2,12,2" />
+                                <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding PendingCreationPlan.DriverName}" FontSize="11" Foreground="#222222" Margin="0,2,0,2" />
+
+                                <TextBlock Grid.Row="2" Grid.Column="0" Text="Port:" FontWeight="SemiBold" FontSize="11" Foreground="#555555" Margin="0,2,12,2" />
+                                <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding PendingCreationPlan.PortName}" FontSize="11" Foreground="#222222" Margin="0,2,0,2" />
+
+                                <TextBlock Grid.Row="3" Grid.Column="0" Text="Print Processor:" FontWeight="SemiBold" FontSize="11" Foreground="#555555" Margin="0,2,12,2" />
+                                <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding PendingCreationPlan.PrintProcessor}" FontSize="11" Foreground="#222222" Margin="0,2,0,2" />
+
+                                <TextBlock Grid.Row="4" Grid.Column="0" Text="Data Type:" FontWeight="SemiBold" FontSize="11" Foreground="#555555" Margin="0,2,12,2" />
+                                <TextBlock Grid.Row="4" Grid.Column="1" Text="{Binding PendingCreationPlan.DataType}" FontSize="11" Foreground="#222222" Margin="0,2,0,2" />
+                            </Grid>
+                        </Border>
+
+                        <!-- Scope Disclosures / Warnings -->
+                        <Border Background="#F4F8FC"
+                                BorderBrush="#CCE0F5"
+                                BorderThickness="1"
+                                CornerRadius="4"
+                                Padding="12,8"
+                                Margin="0,0,0,14">
+                            <StackPanel>
+                                <TextBlock Text="• What will be created: Windows printer queue"
+                                           FontSize="11"
+                                           Foreground="#003D7A"
+                                           Margin="0,0,0,2" />
+                                <TextBlock Text="• What will NOT be created/modified: Driver and Port"
+                                           FontSize="11"
+                                           Foreground="#003D7A"
+                                           Margin="0,0,0,2" />
+                                <TextBlock Text="• Rollback: Not available (use Remove Printer Queue if needed)"
+                                           FontSize="11"
+                                           Foreground="#003D7A"
+                                           Margin="0,0,0,2" />
+                                <TextBlock Text="• Permission: Administrative permissions may be required"
+                                           FontSize="11"
+                                           FontWeight="Medium"
+                                           Foreground="#555555" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Creating Progress Indicator -->
+                        <StackPanel Visibility="{Binding IsCreatingPrinter, Converter={StaticResource BoolToVis}}" Margin="0,0,0,10">
+                            <ProgressBar IsIndeterminate="True" Height="2" Foreground="#005FB8" Background="#E5E5E5" BorderThickness="0" Margin="0,0,0,4" />
+                            <TextBlock Text="Creating and verifying printer queue in Windows Print Spooler..." FontSize="11" Foreground="#666666" FontStyle="Italic" />
+                        </StackPanel>
+
+                        <!-- Actions (Step 2) -->
+                        <DockPanel LastChildFill="False">
+                            <Button DockPanel.Dock="Right"
+                                    Content="Create Printer Queue"
+                                    Command="{Binding ConfirmCreatePrinterCommand}"
+                                    IsEnabled="{Binding IsCreatingPrinter, Converter={StaticResource InverseBoolToVis}}"
+                                    Style="{StaticResource RefreshButtonStyle}"
+                                    Margin="8,0,0,0" />
+                            <Button DockPanel.Dock="Right"
+                                    Content="Back"
+                                    Command="{Binding BackToAddPrinterInputsCommand}"
+                                    IsEnabled="{Binding IsCreatingPrinter, Converter={StaticResource InverseBoolToVis}}"
+                                    Style="{StaticResource CancelButtonStyle}"
+                                    Margin="8,0,0,0" />
+                            <Button DockPanel.Dock="Right"
+                                    Content="Cancel"
+                                    Command="{Binding CancelAddPrinterCommand}"
+                                    IsEnabled="{Binding IsCreatingPrinter, Converter={StaticResource InverseBoolToVis}}"
+                                    Style="{StaticResource CancelButtonStyle}" />
+                        </DockPanel>
+                    </StackPanel>
                 </StackPanel>
             </Border>
         </Grid>

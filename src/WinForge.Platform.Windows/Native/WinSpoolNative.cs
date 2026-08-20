@@ -55,6 +55,45 @@ internal struct PRINTER_INFO_2
 }
 
 [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+internal struct DRIVER_INFO_2
+{
+    public uint cVersion;
+    public IntPtr pName;
+    public IntPtr pEnvironment;
+    public IntPtr pDriverPath;
+    public IntPtr pDataFile;
+    public IntPtr pConfigFile;
+}
+
+[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+internal struct PORT_INFO_1
+{
+    public IntPtr pPortName;
+}
+
+[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+internal struct PORT_INFO_2
+{
+    public IntPtr pPortName;
+    public IntPtr pMonitorName;
+    public IntPtr pDescription;
+    public uint fPortType;
+    public uint Reserved;
+}
+
+[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+internal struct PRINTPROCESSOR_INFO_1
+{
+    public IntPtr pName;
+}
+
+[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+internal struct DATATYPES_INFO_1
+{
+    public IntPtr pName;
+}
+
+[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
 internal struct PRINTER_INFO_9
 {
     public IntPtr pDevMode;
@@ -371,4 +410,53 @@ internal static partial class WinSpoolNative
         IntPtr pJob,
         uint cbBuf,
         out uint pcbNeeded);
+
+    [LibraryImport("winspool.drv", EntryPoint = "EnumPrinterDriversW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool EnumPrinterDrivers(
+        [MarshalAs(UnmanagedType.LPWStr)] string? pName,
+        [MarshalAs(UnmanagedType.LPWStr)] string? pEnvironment,
+        uint level,
+        IntPtr pDriverInfo,
+        uint cbBuf,
+        out uint pcbNeeded,
+        out uint pcReturned);
+
+    [LibraryImport("winspool.drv", EntryPoint = "EnumPortsW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool EnumPorts(
+        [MarshalAs(UnmanagedType.LPWStr)] string? pName,
+        uint level,
+        IntPtr pPorts,
+        uint cbBuf,
+        out uint pcbNeeded,
+        out uint pcReturned);
+
+    [LibraryImport("winspool.drv", EntryPoint = "AddPrinterW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    public static partial SafePrinterHandle AddPrinter(
+        [MarshalAs(UnmanagedType.LPWStr)] string? pName,
+        uint level,
+        IntPtr pPrinter);
+
+    [LibraryImport("winspool.drv", EntryPoint = "EnumPrintProcessorsW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool EnumPrintProcessors(
+        [MarshalAs(UnmanagedType.LPWStr)] string? pName,
+        [MarshalAs(UnmanagedType.LPWStr)] string? pEnvironment,
+        uint level,
+        IntPtr pPrintProcessorInfo,
+        uint cbBuf,
+        out uint pcbNeeded,
+        out uint pcReturned);
+
+    [LibraryImport("winspool.drv", EntryPoint = "EnumPrintProcessorDatatypesW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool EnumPrintProcessorDatatypes(
+        [MarshalAs(UnmanagedType.LPWStr)] string? pName,
+        [MarshalAs(UnmanagedType.LPWStr)] string? pPrintProcessorName,
+        uint level,
+        IntPtr pDatatypes,
+        uint cbBuf,
+        out uint pcbNeeded,
+        out uint pcReturned);
 }

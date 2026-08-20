@@ -482,4 +482,217 @@ public sealed class PrintersViewModelTests
         Assert.Contains("Access is denied", vm.ErrorMessage);
         Assert.Equal(1, vm.PrinterCount);
     }
+
+    [Fact]
+    public async Task OpenAddPrinterAsync_LoadsDriversAndPortsAndShowsModal()
+    {
+        var inventoryService = new PrinterInventoryService(new FakePrinterInventoryProvider([]));
+        var creationProvider = new FakePrinterQueueCreationProvider();
+        var creationService = new PrinterQueueCreationService(creationProvider);
+
+        var vm = new PrintersViewModel(inventoryService, creationService: creationService);
+
+        await vm.OpenAddPrinterAsync();
+
+        Assert.True(vm.IsAddPrinterModalVisible);
+        Assert.False(vm.IsAddPrinterConfirming);
+        Assert.Equal(2, vm.AvailableDrivers.Count);
+        Assert.Equal(2, vm.AvailablePorts.Count);
+        Assert.Equal(1, creationProvider.DriversCalls);
+        Assert.Equal(1, creationProvider.PortsCalls);
+        Assert.Null(vm.AddPrinterErrorMessage);
+    }
+
+    [Fact]
+    public async Task AnalyzeAddPrinterAsync_WhenInputsValid_TransitionsToConfirmationStep()
+    {
+        var inventoryService = new PrinterInventoryService(new FakePrinterInventoryProvider([]));
+        var creationProvider = new FakePrinterQueueCreationProvider();
+        var creationService = new PrinterQueueCreationService(creationProvider);
+
+        var vm = new PrintersViewModel(inventoryService, creationService: creationService);
+        await vm.OpenAddPrinterAsync();
+
+        vm.AddPrinterQueueName = "Accounting PDF";
+        vm.SelectedDriver = vm.AvailableDrivers[0];
+        vm.SelectedPort = vm.AvailablePorts[0];
+
+        Assert.True(vm.CanAnalyzeAddPrinter);
+
+        await vm.AnalyzeAddPrinterAsync();
+
+        Assert.True(vm.IsAddPrinterConfirming);
+        Assert.NotNull(vm.PendingCreationPlan);
+        Assert.Equal("Accounting PDF", vm.PendingCreationPlan.QueueName);
+        Assert.Null(vm.AddPrinterErrorMessage);
+    }
+
+    [Fact]
+    public async Task AnalyzeAddPrinterAsync_WhenPlanCannotApply_DisplaysErrorMessageInsideModal()
+    {
+        var inventoryService = new PrinterInventoryService(new FakePrinterInventoryProvider([]));
+        var creationProvider = new FakePrinterQueueCreationProvider
+        {
+            PlanFunc = req => new PrinterQueueCreationPlan
+            {
+                QueueName = req.QueueName,
+                DriverName = req.DriverName,
+                PortName = req.PortName,
+                DriverExists = false,
+                PortExists = true,
+                QueueAlreadyExists = false,
+                CanApply = false,
+                Assessment = "Driver is missing."
+            }
+        };
+        var creationService = new PrinterQueueCreationService(creationProvider);
+
+        var vm = new PrintersViewModel(inventoryService, creationService: creationService);
+        await vm.OpenAddPrinterAsync();
+
+        vm.AddPrinterQueueName = "Office Printer";
+        vm.SelectedDriver = vm.AvailableDrivers[0];
+        vm.SelectedPort = vm.AvailablePorts[0];
+
+        await vm.AnalyzeAddPrinterAsync();
+
+        Assert.False(vm.IsAddPrinterConfirming);
+        Assert.Null(vm.PendingCreationPlan);
+        Assert.True(vm.HasAddPrinterError);
+        Assert.Contains("Driver is missing", vm.AddPrinterErrorMessage);
+    }
+
+    [Fact]
+    public async Task BackToAddPrinterInputs_ReturnsToStep1()
+    {
+        var inventoryService = new PrinterInventoryService(new FakePrinterInventoryProvider([]));
+        var creationProvider = new FakePrinterQueueCreationProvider();
+        var creationService = new PrinterQueueCreationService(creationProvider);
+
+        var vm = new PrintersViewModel(inventoryService, creationService: creationService);
+        await vm.OpenAddPrinterAsync();
+
+        vm.AddPrinterQueueName = "Accounting PDF";
+        vm.SelectedDriver = vm.AvailableDrivers[0];
+        vm.SelectedPort = vm.AvailablePorts[0];
+
+        await vm.AnalyzeAddPrinterAsync();
+        Assert.True(vm.IsAddPrinterConfirming);
+
+        vm.BackToAddPrinterInputs();
+        Assert.False(vm.IsAddPrinterConfirming);
+    }
+
+    [Fact]
+    public async Task CancelAddPrinter_ClosesModalAndResetsInputs()
+    {
+        var inventoryService = new PrinterInventoryService(new FakePrinterInventoryProvider([]));
+        var creationProvider = new FakePrinterQueueCreationProvider();
+        var creationService = new PrinterQueueCreationService(creationProvider);
+
+        var vm = new PrintersViewModel(inventoryService, creationService: creationService);
+        await vm.OpenAddPrinterAsync();
+
+        vm.AddPrinterQueueName = "Accounting PDF";
+        vm.SelectedDriver = vm.AvailableDrivers[0];
+        vm.SelectedPort = vm.AvailablePorts[0];
+
+        await vm.AnalyzeAddPrinterAsync();
+        Assert.True(vm.IsAddPrinterModalVisible);
+
+        vm.CancelAddPrinter();
+
+        Assert.False(vm.IsAddPrinterModalVisible);
+        Assert.False(vm.IsAddPrinterConfirming);
+        Assert.Null(vm.PendingCreationPlan);
+        Assert.Empty(vm.AddPrinterQueueName);
+    }
+
+    [Fact]
+    public async Task ConfirmCreatePrinterAsync_WhenSuccessful_CreatesQueueRefreshesInventoryAndShowsNotification()
+    {
+        var currentPrinters = new List<PrinterQueueInfo>();
+        var inventoryProvider = new FakePrinterInventoryProvider(_ => Task.FromResult<IReadOnlyList<PrinterQueueInfo>>(currentPrinters.ToList()));
+        var inventoryService = new PrinterInventoryService(inventoryProvider);
+
+        var creationProvider = new FakePrinterQueueCreationProvider
+        {
+            ApplyFunc = plan =>
+            {
+                currentPrinters.Add(new PrinterQueueInfo
+                {
+                    Name = plan.QueueName,
+                    DriverName = plan.DriverName,
+                    PortName = plan.PortName,
+                    IsDefault = false,
+                    JobCount = 0
+                });
+
+                return new PrinterQueueCreationApplyResult
+                {
+                    Success = true,
+                    QueueName = plan.QueueName,
+                    Receipt = new PrinterQueueCreationReceipt
+                    {
+                        QueueName = plan.QueueName,
+                        DriverName = plan.DriverName,
+                        PortName = plan.PortName,
+                        PrintProcessor = plan.PrintProcessor,
+                        DataType = plan.DataType
+                    },
+                    VerificationStatus = WinForge.Core.Remediation.RemediationVerificationStatus.Succeeded,
+                    Message = $"Successfully created printer queue '{plan.QueueName}'."
+                };
+            }
+        };
+        var creationService = new PrinterQueueCreationService(creationProvider);
+
+        var vm = new PrintersViewModel(inventoryService, creationService: creationService);
+        await vm.RefreshAsync();
+        Assert.Equal(0, vm.PrinterCount);
+
+        await vm.OpenAddPrinterAsync();
+        vm.AddPrinterQueueName = "Accounting PDF";
+        vm.SelectedDriver = vm.AvailableDrivers[0];
+        vm.SelectedPort = vm.AvailablePorts[0];
+        await vm.AnalyzeAddPrinterAsync();
+
+        await vm.ConfirmCreatePrinterAsync();
+
+        Assert.False(vm.IsAddPrinterModalVisible);
+        Assert.True(vm.HasNotification);
+        Assert.Contains("successfully created", vm.NotificationMessage);
+        Assert.Equal(1, vm.PrinterCount);
+        Assert.Equal("Accounting PDF", vm.Printers[0].Name);
+    }
+
+    [Fact]
+    public async Task ConfirmCreatePrinterAsync_WhenApplyFails_DisplaysErrorMessageInsideModal()
+    {
+        var inventoryService = new PrinterInventoryService(new FakePrinterInventoryProvider([]));
+        var creationProvider = new FakePrinterQueueCreationProvider
+        {
+            ApplyFunc = plan => new PrinterQueueCreationApplyResult
+            {
+                Success = false,
+                QueueName = plan.QueueName,
+                VerificationStatus = WinForge.Core.Remediation.RemediationVerificationStatus.Failed,
+                Message = "AddPrinter failed: Win32 error 5 (Access is denied)."
+            }
+        };
+        var creationService = new PrinterQueueCreationService(creationProvider);
+
+        var vm = new PrintersViewModel(inventoryService, creationService: creationService);
+        await vm.OpenAddPrinterAsync();
+        vm.AddPrinterQueueName = "Accounting PDF";
+        vm.SelectedDriver = vm.AvailableDrivers[0];
+        vm.SelectedPort = vm.AvailablePorts[0];
+        await vm.AnalyzeAddPrinterAsync();
+
+        await vm.ConfirmCreatePrinterAsync();
+
+        Assert.True(vm.IsAddPrinterModalVisible);
+        Assert.True(vm.HasAddPrinterError);
+        Assert.Contains("Access is denied", vm.AddPrinterErrorMessage);
+    }
 }

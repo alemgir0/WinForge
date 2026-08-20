@@ -20,6 +20,7 @@ public partial class App : Application
         var jobMonitor = new WindowsPrinterJobMonitor();
         var a4RemediationProvider = new WindowsPrinterA4RemediationProvider();
         var defaultPrinterProvider = new WindowsDefaultPrinterRemediationProvider();
+        var removalProvider = new WindowsPrinterRemovalProvider();
 
         var inventoryService = new PrinterInventoryService(inventoryProvider);
         var detailsService = new PrinterDetailsService(inventoryProvider, configurationProvider);
@@ -27,8 +28,9 @@ public partial class App : Application
         var jobInspectorService = new PrinterJobInspectorService(jobMonitor);
         var a4RemediationService = new PrinterA4RemediationService(a4RemediationProvider);
         var defaultPrinterService = new DefaultPrinterRemediationService(defaultPrinterProvider);
+        var removalService = new PrinterRemovalService(removalProvider);
 
-        var printersVm = new PrintersViewModel(inventoryService, defaultPrinterService);
+        var printersVm = new PrintersViewModel(inventoryService, defaultPrinterService, removalService);
         var mainVm = new MainWindowViewModel(printersVm, detailsService, diagnosticPrintService, jobInspectorService, a4RemediationService);
 
         var mainWindow = new MainWindow

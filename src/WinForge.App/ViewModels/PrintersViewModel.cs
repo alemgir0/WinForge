@@ -14,9 +14,13 @@ public sealed class PrintersViewModel : ObservableObject
 {
     private readonly PrinterInventoryService _inventoryService;
     private readonly DefaultPrinterRemediationService? _defaultPrinterService;
+    private readonly PrinterRemovalService? _removalService;
     private readonly SemaphoreSlim _refreshLock = new(1, 1);
     private bool _isLoading;
     private bool _isMutatingDefault;
+    private bool _isRemoving;
+    private bool _isRemovalConfirmationVisible;
+    private PrinterRemovalPlan? _pendingRemovalPlan;
     private string? _errorMessage;
     private string? _notificationMessage;
     private bool _canRollbackDefault;
@@ -26,10 +30,12 @@ public sealed class PrintersViewModel : ObservableObject
 
     public PrintersViewModel(
         PrinterInventoryService inventoryService,
-        DefaultPrinterRemediationService? defaultPrinterService = null)
+        DefaultPrinterRemediationService? defaultPrinterService = null,
+        PrinterRemovalService? removalService = null)
     {
         _inventoryService = inventoryService ?? throw new ArgumentNullException(nameof(inventoryService));
         _defaultPrinterService = defaultPrinterService;
+        _removalService = removalService;
         Printers = new ObservableCollection<PrinterItemViewModel>();
         RefreshCommand = new AsyncRelayCommand(() => RefreshAsync());
         OpenDetailsCommand = new RelayCommand(param =>
@@ -50,6 +56,9 @@ public sealed class PrintersViewModel : ObservableObject
         SetDefaultCommand = new RelayCommand(async param => await SetDefaultAsync(param));
         RollbackDefaultCommand = new RelayCommand(async _ => await RollbackDefaultAsync());
         DismissNotificationCommand = new RelayCommand(_ => DismissNotification());
+        RequestRemovePrinterCommand = new RelayCommand(async param => await RequestRemovePrinterAsync(param));
+        ConfirmRemovePrinterCommand = new RelayCommand(async _ => await ConfirmRemovePrinterAsync());
+        CancelRemovePrinterCommand = new RelayCommand(_ => CancelRemovePrinter());
     }
 
     public event Action<string>? RequestOpenDetails;
@@ -121,6 +130,32 @@ public sealed class PrintersViewModel : ObservableObject
         private set => SetField(ref _rollbackPrinterName, value);
     }
 
+    public bool IsRemoving
+    {
+        get => _isRemoving;
+        private set => SetField(ref _isRemoving, value);
+    }
+
+    public bool IsRemovalConfirmationVisible
+    {
+        get => _isRemovalConfirmationVisible;
+        private set => SetField(ref _isRemovalConfirmationVisible, value);
+    }
+
+    public PrinterRemovalPlan? PendingRemovalPlan
+    {
+        get => _pendingRemovalPlan;
+        private set
+        {
+            if (SetField(ref _pendingRemovalPlan, value))
+            {
+                OnPropertyChanged(nameof(HasPendingRemovalPlan));
+            }
+        }
+    }
+
+    public bool HasPendingRemovalPlan => PendingRemovalPlan != null;
+
     public bool HasPrinters => Printers.Count > 0;
 
     public bool IsEmpty => !IsLoading && !HasError && Printers.Count == 0;
@@ -134,6 +169,12 @@ public sealed class PrintersViewModel : ObservableObject
     public ICommand RollbackDefaultCommand { get; }
 
     public ICommand DismissNotificationCommand { get; }
+
+    public ICommand RequestRemovePrinterCommand { get; }
+
+    public ICommand ConfirmRemovePrinterCommand { get; }
+
+    public ICommand CancelRemovePrinterCommand { get; }
 
     /// <summary>
     /// Refreshes the printer queue inventory asynchronously without blocking the UI.
@@ -324,6 +365,136 @@ public sealed class PrintersViewModel : ObservableObject
                 IsMutatingDefault = false;
             });
         }
+    }
+
+    public async Task RequestRemovePrinterAsync(object? param, CancellationToken cancellationToken = default)
+    {
+        string? printerName = param switch
+        {
+            PrinterItemViewModel item => item.Name,
+            string name => name,
+            _ => null
+        };
+
+        if (string.IsNullOrWhiteSpace(printerName) || _removalService == null)
+        {
+            return;
+        }
+
+        UpdateUi(() =>
+        {
+            IsRemoving = true;
+            ErrorMessage = null;
+        });
+
+        try
+        {
+            var plan = await _removalService.AnalyzePrinterRemovalAsync(printerName, cancellationToken).ConfigureAwait(false);
+            if (!plan.CanApply)
+            {
+                UpdateUi(() =>
+                {
+                    ErrorMessage = plan.Assessment;
+                    PendingRemovalPlan = null;
+                    IsRemovalConfirmationVisible = false;
+                });
+                return;
+            }
+
+            UpdateUi(() =>
+            {
+                PendingRemovalPlan = plan;
+                IsRemovalConfirmationVisible = true;
+            });
+        }
+        catch (OperationCanceledException)
+        {
+            // Canceled cleanly
+        }
+        catch (Exception ex)
+        {
+            UpdateUi(() =>
+            {
+                ErrorMessage = $"Failed to analyze printer removal: {ex.Message}";
+                PendingRemovalPlan = null;
+                IsRemovalConfirmationVisible = false;
+            });
+        }
+        finally
+        {
+            UpdateUi(() =>
+            {
+                IsRemoving = false;
+            });
+        }
+    }
+
+    public async Task ConfirmRemovePrinterAsync(CancellationToken cancellationToken = default)
+    {
+        if (_removalService == null || PendingRemovalPlan == null)
+        {
+            return;
+        }
+
+        var plan = PendingRemovalPlan;
+
+        UpdateUi(() =>
+        {
+            IsRemovalConfirmationVisible = false;
+            IsRemoving = true;
+            ErrorMessage = null;
+        });
+
+        try
+        {
+            var result = await _removalService.ApplyPrinterRemovalAsync(plan.PrinterName, plan, cancellationToken).ConfigureAwait(false);
+            if (result.Success)
+            {
+                UpdateUi(() =>
+                {
+                    PendingRemovalPlan = null;
+                    NotificationMessage = $"Printer queue '{plan.PrinterName}' was successfully removed.";
+                    CanRollbackDefault = false;
+                    RollbackPrinterName = null;
+                    _lastBackup = null;
+                });
+
+                await RefreshAsync(cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                UpdateUi(() =>
+                {
+                    PendingRemovalPlan = null;
+                    ErrorMessage = result.Message;
+                });
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Canceled cleanly
+        }
+        catch (Exception ex)
+        {
+            UpdateUi(() =>
+            {
+                PendingRemovalPlan = null;
+                ErrorMessage = $"Failed to remove printer queue: {ex.Message}";
+            });
+        }
+        finally
+        {
+            UpdateUi(() =>
+            {
+                IsRemoving = false;
+            });
+        }
+    }
+
+    public void CancelRemovePrinter()
+    {
+        PendingRemovalPlan = null;
+        IsRemovalConfirmationVisible = false;
     }
 
     public void DismissNotification()

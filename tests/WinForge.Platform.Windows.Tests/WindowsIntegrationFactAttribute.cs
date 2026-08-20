@@ -1,5 +1,7 @@
 using Xunit;
 
+[assembly: CollectionBehavior(DisableTestParallelization = true)]
+
 namespace WinForge.Platform.Windows.Tests;
 
 /// <summary>

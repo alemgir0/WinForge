@@ -307,4 +307,179 @@ public sealed class PrintersViewModelTests
         Assert.False(vm.CanRollbackDefault);
         Assert.Null(vm.RollbackPrinterName);
     }
+
+    [Fact]
+    public async Task RequestRemovePrinterAsync_WhenValidQueue_ShowsConfirmationModal()
+    {
+        var p1 = new PrinterQueueInfo { Name = "Canon MF750C", DriverName = "Canon XPS", PortName = "WSD-1", IsDefault = false, JobCount = 0 };
+        var inventoryService = new PrinterInventoryService(new FakePrinterInventoryProvider([p1]));
+        var removalProvider = new FakePrinterRemovalProvider();
+        var removalService = new PrinterRemovalService(removalProvider);
+
+        var vm = new PrintersViewModel(inventoryService, removalService: removalService);
+        await vm.RefreshAsync();
+
+        await vm.RequestRemovePrinterAsync("Canon MF750C");
+
+        Assert.True(vm.IsRemovalConfirmationVisible);
+        Assert.True(vm.HasPendingRemovalPlan);
+        Assert.NotNull(vm.PendingRemovalPlan);
+        Assert.Equal("Canon MF750C", vm.PendingRemovalPlan.PrinterName);
+        Assert.False(vm.IsRemoving);
+        Assert.Null(vm.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task RequestRemovePrinterAsync_WhenDefaultPrinter_ShowsErrorMessageAndDoesNotShowModal()
+    {
+        var p1 = new PrinterQueueInfo { Name = "Canon MF750C", DriverName = "Canon XPS", PortName = "WSD-1", IsDefault = true, JobCount = 0 };
+        var inventoryService = new PrinterInventoryService(new FakePrinterInventoryProvider([p1]));
+        var removalProvider = new FakePrinterRemovalProvider
+        {
+            PlanFunc = name => new PrinterRemovalPlan
+            {
+                PrinterName = name,
+                IsDefault = true,
+                CanApply = false,
+                Assessment = "This printer is currently the default printer. Set another printer as default before removing it."
+            }
+        };
+        var removalService = new PrinterRemovalService(removalProvider);
+
+        var vm = new PrintersViewModel(inventoryService, removalService: removalService);
+        await vm.RefreshAsync();
+
+        await vm.RequestRemovePrinterAsync("Canon MF750C");
+
+        Assert.False(vm.IsRemovalConfirmationVisible);
+        Assert.False(vm.HasPendingRemovalPlan);
+        Assert.Null(vm.PendingRemovalPlan);
+        Assert.True(vm.HasError);
+        Assert.Contains("default printer", vm.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task RequestRemovePrinterAsync_WhenPendingJobs_ShowsErrorMessageAndDoesNotShowModal()
+    {
+        var p1 = new PrinterQueueInfo { Name = "Canon MF750C", DriverName = "Canon XPS", PortName = "WSD-1", IsDefault = false, JobCount = 3 };
+        var inventoryService = new PrinterInventoryService(new FakePrinterInventoryProvider([p1]));
+        var removalProvider = new FakePrinterRemovalProvider
+        {
+            PlanFunc = name => new PrinterRemovalPlan
+            {
+                PrinterName = name,
+                ActiveJobCount = 3,
+                CanApply = false,
+                Assessment = "Queue has 3 active or pending print jobs."
+            }
+        };
+        var removalService = new PrinterRemovalService(removalProvider);
+
+        var vm = new PrintersViewModel(inventoryService, removalService: removalService);
+        await vm.RefreshAsync();
+
+        await vm.RequestRemovePrinterAsync("Canon MF750C");
+
+        Assert.False(vm.IsRemovalConfirmationVisible);
+        Assert.False(vm.HasPendingRemovalPlan);
+        Assert.Null(vm.PendingRemovalPlan);
+        Assert.True(vm.HasError);
+        Assert.Contains("active or pending print jobs", vm.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task CancelRemovePrinter_HidesConfirmationModalAndClearsPlan()
+    {
+        var p1 = new PrinterQueueInfo { Name = "Canon MF750C", DriverName = "Canon XPS", PortName = "WSD-1", IsDefault = false, JobCount = 0 };
+        var inventoryService = new PrinterInventoryService(new FakePrinterInventoryProvider([p1]));
+        var removalProvider = new FakePrinterRemovalProvider();
+        var removalService = new PrinterRemovalService(removalProvider);
+
+        var vm = new PrintersViewModel(inventoryService, removalService: removalService);
+        await vm.RefreshAsync();
+        await vm.RequestRemovePrinterAsync("Canon MF750C");
+
+        Assert.True(vm.IsRemovalConfirmationVisible);
+
+        vm.CancelRemovePrinter();
+
+        Assert.False(vm.IsRemovalConfirmationVisible);
+        Assert.False(vm.HasPendingRemovalPlan);
+        Assert.Null(vm.PendingRemovalPlan);
+    }
+
+    [Fact]
+    public async Task ConfirmRemovePrinterAsync_WhenSuccessful_RemovesQueueAndRefreshesInventory()
+    {
+        var p1 = new PrinterQueueInfo { Name = "Canon MF750C", DriverName = "Canon XPS", PortName = "WSD-1", IsDefault = false, JobCount = 0 };
+        var p2 = new PrinterQueueInfo { Name = "HP OfficeJet", DriverName = "HP Driver", PortName = "IP_1", IsDefault = true, JobCount = 0 };
+
+        var currentPrinters = new List<PrinterQueueInfo> { p1, p2 };
+        var inventoryProvider = new FakePrinterInventoryProvider(_ => Task.FromResult<IReadOnlyList<PrinterQueueInfo>>(currentPrinters.ToList()));
+        var inventoryService = new PrinterInventoryService(inventoryProvider);
+
+        var removalProvider = new FakePrinterRemovalProvider
+        {
+            ApplyFunc = plan =>
+            {
+                // Simulate queue removal from system inventory
+                currentPrinters.Remove(p1);
+                return new PrinterRemovalApplyResult
+                {
+                    Success = true,
+                    PrinterName = plan.PrinterName,
+                    VerificationStatus = WinForge.Core.Remediation.RemediationVerificationStatus.Succeeded,
+                    Message = $"Successfully removed printer queue '{plan.PrinterName}'."
+                };
+            }
+        };
+        var removalService = new PrinterRemovalService(removalProvider);
+
+        var vm = new PrintersViewModel(inventoryService, removalService: removalService);
+        await vm.RefreshAsync();
+        Assert.Equal(2, vm.PrinterCount);
+
+        await vm.RequestRemovePrinterAsync("Canon MF750C");
+        Assert.True(vm.IsRemovalConfirmationVisible);
+
+        await vm.ConfirmRemovePrinterAsync();
+
+        Assert.False(vm.IsRemovalConfirmationVisible);
+        Assert.Null(vm.PendingRemovalPlan);
+        Assert.True(vm.HasNotification);
+        Assert.Contains("successfully removed", vm.NotificationMessage);
+        Assert.Equal(1, vm.PrinterCount);
+        Assert.Equal("HP OfficeJet", vm.Printers[0].Name);
+    }
+
+    [Fact]
+    public async Task ConfirmRemovePrinterAsync_WhenApplyFails_DisplaysErrorMessageAndLeavesInventory()
+    {
+        var p1 = new PrinterQueueInfo { Name = "Canon MF750C", DriverName = "Canon XPS", PortName = "WSD-1", IsDefault = false, JobCount = 0 };
+        var inventoryService = new PrinterInventoryService(new FakePrinterInventoryProvider([p1]));
+
+        var removalProvider = new FakePrinterRemovalProvider
+        {
+            ApplyFunc = plan => new PrinterRemovalApplyResult
+            {
+                Success = false,
+                PrinterName = plan.PrinterName,
+                VerificationStatus = WinForge.Core.Remediation.RemediationVerificationStatus.Failed,
+                Message = "DeletePrinter failed: Win32 error 5 (Access is denied)."
+            }
+        };
+        var removalService = new PrinterRemovalService(removalProvider);
+
+        var vm = new PrintersViewModel(inventoryService, removalService: removalService);
+        await vm.RefreshAsync();
+        await vm.RequestRemovePrinterAsync("Canon MF750C");
+
+        await vm.ConfirmRemovePrinterAsync();
+
+        Assert.False(vm.IsRemovalConfirmationVisible);
+        Assert.Null(vm.PendingRemovalPlan);
+        Assert.True(vm.HasError);
+        Assert.Contains("Access is denied", vm.ErrorMessage);
+        Assert.Equal(1, vm.PrinterCount);
+    }
 }

@@ -242,10 +242,13 @@ internal static partial class WinSpoolNative
     public const uint DMMEDIA_GLOSSY = 3;
     public const uint DMMEDIA_USER = 256;
 
+    // Standard Windows access rights (winnt.h)
+    public const uint STANDARD_RIGHTS_REQUIRED = 0x000F0000;
+
     // Standard printer access rights (winspool.h)
     public const uint PRINTER_ACCESS_ADMINISTER = 0x00000004;
     public const uint PRINTER_ACCESS_USE = 0x00000008;
-    public const uint PRINTER_ALL_ACCESS = 0x000F000C;
+    public const uint PRINTER_ALL_ACCESS = STANDARD_RIGHTS_REQUIRED | PRINTER_ACCESS_ADMINISTER | PRINTER_ACCESS_USE; // 0x000F000C
 
     [LibraryImport("winspool.drv", EntryPoint = "EnumPrintersW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -275,9 +278,20 @@ internal static partial class WinSpoolNative
         out SafePrinterHandle phPrinter,
         IntPtr pDefault);
 
+    [LibraryImport("winspool.drv", EntryPoint = "OpenPrinterW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool OpenPrinter(
+        string pPrinterName,
+        out SafePrinterHandle phPrinter,
+        in PRINTER_DEFAULTS pDefault);
+
     [LibraryImport("winspool.drv", EntryPoint = "ClosePrinter", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool ClosePrinter(IntPtr hPrinter);
+
+    [LibraryImport("winspool.drv", EntryPoint = "DeletePrinter", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool DeletePrinter(SafePrinterHandle hPrinter);
 
     [LibraryImport("winspool.drv", EntryPoint = "GetPrinterW", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

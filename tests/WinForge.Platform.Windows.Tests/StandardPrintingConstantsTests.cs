@@ -132,4 +132,16 @@ public sealed class StandardPrintingConstantsTests
         string actual = StandardPrintingConstants.FormatBin(rawId, driverName);
         Assert.Equal(expected, actual);
     }
+
+    [Fact]
+    public void WinSpoolNative_PrinterAccessConstants_MatchWin32Definitions()
+    {
+        Assert.Equal(0x000F0000u, Native.WinSpoolNative.STANDARD_RIGHTS_REQUIRED);
+        Assert.Equal(0x00000004u, Native.WinSpoolNative.PRINTER_ACCESS_ADMINISTER);
+        Assert.Equal(0x00000008u, Native.WinSpoolNative.PRINTER_ACCESS_USE);
+        Assert.Equal(0x000F000Cu, Native.WinSpoolNative.PRINTER_ALL_ACCESS);
+        Assert.Equal(
+            Native.WinSpoolNative.STANDARD_RIGHTS_REQUIRED | Native.WinSpoolNative.PRINTER_ACCESS_ADMINISTER | Native.WinSpoolNative.PRINTER_ACCESS_USE,
+            Native.WinSpoolNative.PRINTER_ALL_ACCESS);
+    }
 }

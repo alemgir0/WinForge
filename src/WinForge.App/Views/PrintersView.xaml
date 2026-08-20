@@ -151,6 +151,115 @@
                 </Setter.Value>
             </Setter>
         </Style>
+
+        <!-- Remove Button Style (Secondary, subtle border) -->
+        <Style x:Key="RemoveButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="#FCF6F6" />
+            <Setter Property="Foreground" Value="#A80000" />
+            <Setter Property="BorderBrush" Value="#E8C8C8" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="8,2" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="border"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="3"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="border" Property="Background" Value="#F8E5E5" />
+                                <Setter TargetName="border" Property="BorderBrush" Value="#D89999" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="border" Property="Background" Value="#ECCECE" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="border" Property="Background" Value="#F5F5F5" />
+                                <Setter Property="Foreground" Value="#999999" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Destructive Action Button Style -->
+        <Style x:Key="DestructiveButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="#A80000" />
+            <Setter Property="Foreground" Value="#FFFFFF" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="14,6" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="border"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="3"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="border" Property="Background" Value="#8A0000" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="border" Property="Background" Value="#660000" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="border" Property="Background" Value="#CCCCCC" />
+                                <Setter Property="Foreground" Value="#777777" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Cancel Button Style -->
+        <Style x:Key="CancelButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="#F5F5F5" />
+            <Setter Property="Foreground" Value="#333333" />
+            <Setter Property="BorderBrush" Value="#D0D0D0" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="14,5" />
+            <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="border"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="3"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="border" Property="Background" Value="#EAEAEA" />
+                                <Setter TargetName="border" Property="BorderBrush" Value="#B8B8B8" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="border" Property="Background" Value="#DEDEDE" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </UserControl.Resources>
 
     <Grid Margin="24,20,24,18">
@@ -363,6 +472,13 @@
                                                     Style="{StaticResource DetailsButtonStyle}"
                                                     Margin="8,0,0,0"
                                                     VerticalAlignment="Center" />
+
+                                            <Button Content="Remove"
+                                                    Command="{Binding DataContext.RequestRemovePrinterCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    CommandParameter="{Binding}"
+                                                    Style="{StaticResource RemoveButtonStyle}"
+                                                    Margin="8,0,0,0"
+                                                    VerticalAlignment="Center" />
                                         </StackPanel>
 
                                         <!-- Printer Name + Default Badge -->
@@ -467,6 +583,121 @@
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
             </ScrollViewer>
+        </Grid>
+
+        <!-- Removal Confirmation Modal Overlay -->
+        <Grid Visibility="{Binding IsRemovalConfirmationVisible, Converter={StaticResource BoolToVis}}"
+              Background="#60000000"
+              Grid.RowSpan="4"
+              Margin="-24,-20,-24,-18">
+            <Border HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Background="#FFFFFF"
+                    BorderBrush="#D0D0D0"
+                    BorderThickness="1"
+                    CornerRadius="6"
+                    Padding="22,18"
+                    MaxWidth="520">
+                <StackPanel>
+                    <!-- Modal Header -->
+                    <DockPanel LastChildFill="True" Margin="0,0,0,10">
+                        <Button DockPanel.Dock="Right"
+                                Content="✕"
+                                Command="{Binding CancelRemovePrinterCommand}"
+                                Background="Transparent"
+                                BorderThickness="0"
+                                Foreground="#777777"
+                                FontSize="13"
+                                FontWeight="Bold"
+                                Padding="4,2"
+                                Cursor="Hand"
+                                VerticalAlignment="Top" />
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="Remove Printer Queue"
+                                       FontSize="15"
+                                       FontWeight="SemiBold"
+                                       Foreground="#A80000" />
+                            <TextBlock Text="Are you sure you want to remove this printer queue?"
+                                       FontSize="11.5"
+                                       Foreground="#555555"
+                                       Margin="0,2,0,0" />
+                        </StackPanel>
+                    </DockPanel>
+
+                    <!-- Queue Metadata Details Card -->
+                    <Border Background="#F9F9FB"
+                            BorderBrush="#E5E5E9"
+                            BorderThickness="1"
+                            CornerRadius="4"
+                            Padding="12,10"
+                            Margin="0,0,0,12">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <TextBlock Grid.Row="0" Grid.Column="0" Text="Printer:" FontWeight="SemiBold" FontSize="11" Foreground="#555555" Margin="0,2,12,2" />
+                            <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding PendingRemovalPlan.PrinterName}" FontWeight="SemiBold" FontSize="11" Foreground="#111111" Margin="0,2,0,2" />
+
+                            <TextBlock Grid.Row="1" Grid.Column="0" Text="Driver:" FontWeight="SemiBold" FontSize="11" Foreground="#555555" Margin="0,2,12,2" />
+                            <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding PendingRemovalPlan.DriverName}" FontSize="11" Foreground="#222222" Margin="0,2,0,2" />
+
+                            <TextBlock Grid.Row="2" Grid.Column="0" Text="Port:" FontWeight="SemiBold" FontSize="11" Foreground="#555555" Margin="0,2,12,2" />
+                            <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding PendingRemovalPlan.PortName}" FontSize="11" Foreground="#222222" Margin="0,2,0,2" />
+
+                            <TextBlock Grid.Row="3" Grid.Column="0" Text="Default:" FontWeight="SemiBold" FontSize="11" Foreground="#555555" Margin="0,2,12,2" />
+                            <TextBlock Grid.Row="3" Grid.Column="1" Text="No" FontSize="11" Foreground="#222222" Margin="0,2,0,2" />
+
+                            <TextBlock Grid.Row="4" Grid.Column="0" Text="Pending Jobs:" FontWeight="SemiBold" FontSize="11" Foreground="#555555" Margin="0,2,12,2" />
+                            <TextBlock Grid.Row="4" Grid.Column="1" Text="{Binding PendingRemovalPlan.ActiveJobCount}" FontSize="11" Foreground="#222222" Margin="0,2,0,2" />
+                        </Grid>
+                    </Border>
+
+                    <!-- Scope Disclosures / Warnings -->
+                    <Border Background="#FFF8F8"
+                            BorderBrush="#F2C2C2"
+                            BorderThickness="1"
+                            CornerRadius="4"
+                            Padding="12,8"
+                            Margin="0,0,0,14">
+                        <StackPanel>
+                            <TextBlock Text="• What will be removed: Windows printer queue"
+                                       FontSize="11"
+                                       Foreground="#661111"
+                                       Margin="0,0,0,2" />
+                            <TextBlock Text="• What will NOT be removed: Driver and Port"
+                                       FontSize="11"
+                                       Foreground="#661111"
+                                       Margin="0,0,0,2" />
+                            <TextBlock Text="• Rollback: Not available (destructive operation)"
+                                       FontSize="11"
+                                       FontWeight="SemiBold"
+                                       Foreground="#880000" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Actions -->
+                    <DockPanel LastChildFill="False">
+                        <Button DockPanel.Dock="Right"
+                                Content="Remove Printer Queue"
+                                Command="{Binding ConfirmRemovePrinterCommand}"
+                                Style="{StaticResource DestructiveButtonStyle}"
+                                Margin="8,0,0,0" />
+                        <Button DockPanel.Dock="Right"
+                                Content="Cancel"
+                                Command="{Binding CancelRemovePrinterCommand}"
+                                Style="{StaticResource CancelButtonStyle}" />
+                    </DockPanel>
+                </StackPanel>
+            </Border>
         </Grid>
     </Grid>
 </UserControl>

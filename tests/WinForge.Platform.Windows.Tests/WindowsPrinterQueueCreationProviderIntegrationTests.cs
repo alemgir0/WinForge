@@ -94,11 +94,10 @@ public sealed class WindowsPrinterQueueCreationProviderIntegrationTests
         Assert.Contains("no existing printer queue uses this driver as a proven template", plan.Assessment);
     }
 
-    [WindowsIntegrationFact]
+    [WindowsMutatingIntegrationFact]
     public async Task ApplyPrinterQueueCreationAsync_WhenOptedInAndPdfDriverExistsWithTemplate_SafelyCreatesAndGuaranteesCleanup()
     {
         var provider = new WindowsPrinterQueueCreationProvider();
-        var removalProvider = new WindowsPrinterRemovalProvider();
         var inventoryProvider = new WindowsPrinterInventoryProvider();
 
         var drivers = await provider.GetInstalledDriversAsync();
@@ -140,14 +139,7 @@ public sealed class WindowsPrinterQueueCreationProviderIntegrationTests
         {
             var applyResult = await provider.ApplyPrinterQueueCreationAsync(plan);
 
-            if (!applyResult.Success)
-            {
-                // In non-elevated environments, AddPrinter may fail with Access Denied (Win32 error 5)
-                Assert.Contains("Access is denied", applyResult.Message);
-                return;
-            }
-
-            Assert.True(applyResult.Success);
+            Assert.True(applyResult.Success, applyResult.Message);
             Assert.Equal(Core.Remediation.RemediationVerificationStatus.Succeeded, applyResult.VerificationStatus);
             Assert.Equal(Core.Remediation.RemediationRollbackStatus.Unavailable, applyResult.RollbackStatus);
             Assert.False(applyResult.CanRollback);
@@ -155,20 +147,8 @@ public sealed class WindowsPrinterQueueCreationProviderIntegrationTests
         }
         finally
         {
-            // Guaranteed explicit test teardown using Safe Remove Printer Queue
-            try
-            {
-                var cleanupPlan = await removalProvider.PlanPrinterRemovalAsync(tempQueueName);
-                if (cleanupPlan.CanApply)
-                {
-                    var removalResult = await removalProvider.ApplyPrinterRemovalAsync(cleanupPlan);
-                    Assert.True(removalResult.Success);
-                }
-            }
-            catch
-            {
-                // Best-effort cleanup
-            }
+            // Guaranteed verified explicit test teardown using Safe Remove Printer Queue
+            await WindowsTestCleanupHelper.EnsurePrinterQueueDeletedAsync(tempQueueName);
         }
     }
 }

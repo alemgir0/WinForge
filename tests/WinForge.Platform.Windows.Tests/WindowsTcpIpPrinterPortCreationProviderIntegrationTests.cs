@@ -170,7 +170,7 @@ public sealed class WindowsTcpIpPrinterPortCreationProviderIntegrationTests
         Assert.Contains(plan.Warnings, w => w.Contains("already exists"));
     }
 
-    [WindowsIntegrationFact]
+    [WindowsMutatingIntegrationFact]
     public async Task ApplyTcpIpPrinterPortCreationAsync_WhenOptedIn_CreatesAndVerifiesPortAndPerformsCleanup()
     {
         var provider = new WindowsTcpIpPrinterPortCreationProvider();
@@ -192,14 +192,7 @@ public sealed class WindowsTcpIpPrinterPortCreationProviderIntegrationTests
         {
             var applyResult = await provider.ApplyTcpIpPrinterPortCreationAsync(plan);
 
-            if (!applyResult.Success)
-            {
-                // In non-elevated environments, OpenPrinter on XcvMonitor or XcvData AddPort may fail with Access Denied (Win32 error 5)
-                Assert.Contains("Access is denied", applyResult.Message);
-                return;
-            }
-
-            Assert.True(applyResult.Success);
+            Assert.True(applyResult.Success, applyResult.Message);
             Assert.Equal(RemediationVerificationStatus.Succeeded, applyResult.VerificationStatus);
             Assert.Equal(RemediationRollbackStatus.Unavailable, applyResult.RollbackStatus);
             Assert.False(applyResult.CanRollback);
@@ -212,8 +205,8 @@ public sealed class WindowsTcpIpPrinterPortCreationProviderIntegrationTests
         }
         finally
         {
-            // Guaranteed explicit opt-in test teardown
-            WindowsTcpIpPrinterPortCreationProvider.DeletePortInternal(tempPortName, out _);
+            // Guaranteed explicit opt-in test teardown with verified absence
+            await WindowsTestCleanupHelper.EnsurePortDeletedAsync(tempPortName);
         }
     }
 }

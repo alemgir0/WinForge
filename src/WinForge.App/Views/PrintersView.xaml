@@ -13,6 +13,8 @@
     <UserControl.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis" />
         <presentation:InverseBooleanToVisibilityConverter x:Key="InverseBoolToVis" />
+        <presentation:StringNotEmptyToVisibilityConverter x:Key="StringNotEmptyToVis" />
+        <presentation:BooleanToYesNoConverter x:Key="BoolToYesNo" />
         <presentation:SeverityToBackgroundBrushConverter x:Key="SeverityToBg" />
         <presentation:SeverityToForegroundBrushConverter x:Key="SeverityToFg" />
         <presentation:SeverityToBorderBrushConverter x:Key="SeverityToBorder" />
@@ -714,7 +716,7 @@
                             <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding PendingRemovalPlan.PortName}" FontSize="11" Foreground="#222222" Margin="0,2,0,2" />
 
                             <TextBlock Grid.Row="3" Grid.Column="0" Text="Default:" FontWeight="SemiBold" FontSize="11" Foreground="#555555" Margin="0,2,12,2" />
-                            <TextBlock Grid.Row="3" Grid.Column="1" Text="No" FontSize="11" Foreground="#222222" Margin="0,2,0,2" />
+                            <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding PendingRemovalPlan.IsDefault, Converter={StaticResource BoolToYesNo}, FallbackValue='No'}" FontSize="11" Foreground="#222222" Margin="0,2,0,2" />
 
                             <TextBlock Grid.Row="4" Grid.Column="0" Text="Pending Jobs:" FontWeight="SemiBold" FontSize="11" Foreground="#555555" Margin="0,2,12,2" />
                             <TextBlock Grid.Row="4" Grid.Column="1" Text="{Binding PendingRemovalPlan.ActiveJobCount}" FontSize="11" Foreground="#222222" Margin="0,2,0,2" />
@@ -1635,7 +1637,14 @@
                                   DisplayMemberPath="Name"
                                   Padding="6,5"
                                   FontSize="12"
-                                  Margin="0,0,0,16" />
+                                  Margin="0,0,0,8" />
+
+                        <!-- Empty State Message when no ports exist -->
+                        <TextBlock Text="No Standard TCP/IP ports found."
+                                   FontSize="11"
+                                   Foreground="#888888"
+                                   Margin="0,0,0,12"
+                                   Visibility="{Binding HasNoStandardTcpIpPorts, Converter={StaticResource BoolToVis}}" />
 
                         <!-- Scope & Safety Disclosures -->
                         <Border Background="#FFF8F8"
@@ -1768,7 +1777,7 @@
                                 <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding PendingPortRemovalPlan.EffectiveConfiguration.PortNumber, TargetNullValue='Unknown'}" FontSize="11" Foreground="#222222" Margin="0,2,0,2" />
 
                                 <TextBlock Grid.Row="4" Grid.Column="0" Text="In Use by Queues:" FontWeight="SemiBold" FontSize="11" Foreground="#555555" Margin="0,2,12,2" />
-                                <TextBlock Grid.Row="4" Grid.Column="1" Text="{Binding PendingPortRemovalPlan.IsInUse, Converter={StaticResource BoolToVis}, ConverterParameter='Yes', FallbackValue='None'}" FontSize="11" Foreground="#222222" Margin="0,2,0,2" />
+                                <TextBlock Grid.Row="4" Grid.Column="1" Text="{Binding PendingPortRemovalQueueUsageDisplay}" FontSize="11" Foreground="#222222" TextWrapping="Wrap" Margin="0,2,0,2" />
 
                                 <TextBlock Grid.Row="5" Grid.Column="0" Text="Status:" FontWeight="SemiBold" FontSize="11" Foreground="#555555" Margin="0,2,12,2" />
                                 <TextBlock Grid.Row="5" Grid.Column="1" Text="{Binding PendingPortRemovalPlan.Assessment}" FontSize="11" Foreground="#222222" TextWrapping="Wrap" Margin="0,2,0,2" />

@@ -193,7 +193,7 @@ public sealed class WindowsNetworkPrinterCreationProviderIntegrationTests
         }
     }
 
-    [WindowsIntegrationFact]
+    [WindowsMutatingIntegrationFact]
     public async Task ApplyNetworkPrinterCreationAsync_WhenOptedIn_CreatesAndVerifiesPortAndQueueWithGuaranteedCleanup()
     {
         var provider = new WindowsNetworkPrinterCreationProvider();
@@ -202,6 +202,11 @@ public sealed class WindowsNetworkPrinterCreationProviderIntegrationTests
         var initialDefault = initialPrinters.FirstOrDefault(p => p.IsDefault)?.Name;
 
         var drivers = await provider.GetInstalledDriversAsync();
+        if (drivers.Count == 0)
+        {
+            // Drivers not accessible
+            return;
+        }
 
         var pdfDriver = drivers.FirstOrDefault(d => d.Name.Contains("PDF", StringComparison.OrdinalIgnoreCase));
         if (pdfDriver == null)
@@ -236,14 +241,7 @@ public sealed class WindowsNetworkPrinterCreationProviderIntegrationTests
         {
             var applyResult = await provider.ApplyNetworkPrinterCreationAsync(plan);
 
-            if (!applyResult.Success)
-            {
-                // In non-elevated environments, XcvData AddPort or AddPrinterW may fail with Access Denied (Win32 error 5)
-                Assert.Contains("Access is denied", applyResult.Message);
-                return;
-            }
-
-            Assert.True(applyResult.Success);
+            Assert.True(applyResult.Success, applyResult.Message);
             Assert.Equal(RemediationVerificationStatus.Succeeded, applyResult.VerificationStatus);
             Assert.NotNull(applyResult.Receipt);
             Assert.True(applyResult.Receipt.PortCreated);
@@ -256,36 +254,13 @@ public sealed class WindowsNetworkPrinterCreationProviderIntegrationTests
         finally
         {
             // Guaranteed explicit opt-in test teardown in safe order:
-            // 1. Queue first
-            if (WindowsPrinterQueueCreationProvider.CheckPrinterExists(tempQueueName))
-            {
-                try
-                {
-                    var removalProvider = new WindowsPrinterRemovalProvider();
-                    var cleanupPlan = await removalProvider.PlanPrinterRemovalAsync(tempQueueName);
-                    if (cleanupPlan.CanApply)
-                    {
-                        var removalResult = await removalProvider.ApplyPrinterRemovalAsync(cleanupPlan);
-                        Assert.True(removalResult.Success);
-                    }
-                }
-                catch
-                {
-                    // Best-effort queue cleanup
-                }
-            }
+            // 1. Queue first: Clean up queue and verify absence
+            await WindowsTestCleanupHelper.EnsurePrinterQueueDeletedAsync(tempQueueName);
 
-            // 2. Port second
-            if (WindowsTcpIpPrinterPortCreationProvider.CheckPortExists(tempPortName))
-            {
-                WindowsTcpIpPrinterPortCreationProvider.DeletePortInternal(tempPortName, out _);
-            }
+            // 2. Port second: Clean up port and verify absence (only if queue removal succeeded)
+            await WindowsTestCleanupHelper.EnsurePortDeletedAsync(tempPortName);
 
-            // 3. Verify clean deletion of both resources
-            Assert.False(WindowsPrinterQueueCreationProvider.CheckPrinterExists(tempQueueName));
-            Assert.False(WindowsTcpIpPrinterPortCreationProvider.CheckPortExists(tempPortName));
-
-            // 4. Verify default printer was untouched
+            // 3. Verify default printer was untouched
             var finalPrinters = await inventoryProvider.GetPrintersAsync();
             var finalDefault = finalPrinters.FirstOrDefault(p => p.IsDefault)?.Name;
             Assert.Equal(initialDefault, finalDefault);

@@ -630,7 +630,13 @@ public sealed class PrintersViewModel : ObservableObject
     public bool IsLoadingRemovePortSources
     {
         get => _isLoadingRemovePortSources;
-        private set => SetField(ref _isLoadingRemovePortSources, value);
+        private set
+        {
+            if (SetField(ref _isLoadingRemovePortSources, value))
+            {
+                OnPropertyChanged(nameof(HasNoStandardTcpIpPorts));
+            }
+        }
     }
 
     public bool IsAnalyzingRemovePort
@@ -665,11 +671,35 @@ public sealed class PrintersViewModel : ObservableObject
             if (SetField(ref _pendingPortRemovalPlan, value))
             {
                 OnPropertyChanged(nameof(HasPendingPortRemovalPlan));
+                OnPropertyChanged(nameof(PendingPortRemovalQueueUsageDisplay));
             }
         }
     }
 
     public bool HasPendingPortRemovalPlan => PendingPortRemovalPlan != null;
+
+    public string PendingPortRemovalQueueUsageDisplay
+    {
+        get
+        {
+            if (PendingPortRemovalPlan == null)
+            {
+                return "None";
+            }
+
+            if (!PendingPortRemovalPlan.IsInUse || PendingPortRemovalPlan.UsingQueues.Count == 0)
+            {
+                return "None";
+            }
+
+            int count = PendingPortRemovalPlan.UsingQueues.Count;
+            return count == 1
+                ? $"Yes (1 queue: {PendingPortRemovalPlan.UsingQueues[0]})"
+                : $"Yes ({count} queues: {string.Join(", ", PendingPortRemovalPlan.UsingQueues)})";
+        }
+    }
+
+    public bool HasNoStandardTcpIpPorts => !IsLoadingRemovePortSources && AvailableStandardTcpIpPorts.Count == 0;
 
     public string? RemovePortErrorMessage
     {
@@ -989,7 +1019,7 @@ public sealed class PrintersViewModel : ObservableObject
 
     public async Task ConfirmRemovePrinterAsync(CancellationToken cancellationToken = default)
     {
-        if (_removalService == null || PendingRemovalPlan == null)
+        if (_removalService == null || PendingRemovalPlan == null || !PendingRemovalPlan.CanApply)
         {
             return;
         }
@@ -1211,11 +1241,12 @@ public sealed class PrintersViewModel : ObservableObject
     {
         IsAddPrinterConfirming = false;
         AddPrinterErrorMessage = null;
+        PendingCreationPlan = null;
     }
 
     public async Task ConfirmCreatePrinterAsync(CancellationToken cancellationToken = default)
     {
-        if (_creationService == null || PendingCreationPlan == null)
+        if (_creationService == null || PendingCreationPlan == null || !PendingCreationPlan.CanApply)
         {
             return;
         }
@@ -1396,11 +1427,12 @@ public sealed class PrintersViewModel : ObservableObject
     {
         IsAddPortConfirming = false;
         AddPortErrorMessage = null;
+        PendingPortCreationPlan = null;
     }
 
     public async Task ConfirmCreatePortAsync(CancellationToken cancellationToken = default)
     {
-        if (_portCreationService == null || PendingPortCreationPlan == null)
+        if (_portCreationService == null || PendingPortCreationPlan == null || !PendingPortCreationPlan.CanApply)
         {
             return;
         }
@@ -1637,11 +1669,12 @@ public sealed class PrintersViewModel : ObservableObject
     {
         IsAddNetworkPrinterConfirming = false;
         AddNetworkPrinterErrorMessage = null;
+        PendingNetworkPrinterCreationPlan = null;
     }
 
     public async Task ConfirmCreateNetworkPrinterAsync(CancellationToken cancellationToken = default)
     {
-        if (_networkPrinterCreationService == null || PendingNetworkPrinterCreationPlan == null)
+        if (_networkPrinterCreationService == null || PendingNetworkPrinterCreationPlan == null || !PendingNetworkPrinterCreationPlan.CanApply)
         {
             return;
         }
@@ -1765,6 +1798,8 @@ public sealed class PrintersViewModel : ObservableObject
                 {
                     SelectedRemovePort = AvailableStandardTcpIpPorts.FirstOrDefault();
                 }
+
+                OnPropertyChanged(nameof(HasNoStandardTcpIpPorts));
             });
         }
         catch (OperationCanceledException)
@@ -1844,6 +1879,7 @@ public sealed class PrintersViewModel : ObservableObject
     {
         IsRemovePortConfirming = false;
         RemovePortErrorMessage = null;
+        PendingPortRemovalPlan = null;
     }
 
     public async Task ConfirmRemovePortAsync(CancellationToken cancellationToken = default)

@@ -202,7 +202,7 @@ public sealed class WindowsTcpIpPrinterPortRemovalProviderIntegrationTests
         Assert.All(ports, p => Assert.True(WindowsTcpIpPrinterPortRemovalProvider.IsStandardTcpIpPort(p.MonitorName, installedMonitors)));
     }
 
-    [WindowsIntegrationFact]
+    [WindowsMutatingIntegrationFact]
     public async Task ApplyTcpIpPrinterPortRemovalAsync_WhenOptedIn_RemovesPortAndVerifiesAbsentWithCleanup()
     {
         string uniquePortName = $"WF_Test_Rem_{Guid.NewGuid():N}"[..28];
@@ -217,12 +217,7 @@ public sealed class WindowsTcpIpPrinterPortRemovalProviderIntegrationTests
 
         // Create disposable test port
         var (createSuccess, createError, openError, _) = WindowsTcpIpPrinterPortCreationProvider.CreatePortCore(uniquePortName, testIp, testTcpPort);
-        if (!createSuccess)
-        {
-            // In non-elevated test environments, OpenPrinter on XcvMonitor or XcvData AddPort fails with Access Denied (Win32 error 5)
-            Assert.True(openError == 5 || (createError != null && (createError.Contains("5") || createError.Contains("Access", StringComparison.OrdinalIgnoreCase))), createError);
-            return;
-        }
+        Assert.True(createSuccess, createError ?? $"Failed to create test port '{uniquePortName}' (Win32 error: {openError}).");
 
         try
         {
@@ -269,11 +264,8 @@ public sealed class WindowsTcpIpPrinterPortRemovalProviderIntegrationTests
         }
         finally
         {
-            // Defensive teardown cleanup in case test failed midway
-            if (WindowsTcpIpPrinterPortCreationProvider.CheckPortExists(uniquePortName))
-            {
-                WindowsTcpIpPrinterPortCreationProvider.DeletePortInternal(uniquePortName, out _);
-            }
+            // Defensive teardown cleanup in case test failed before product removal executed
+            await WindowsTestCleanupHelper.EnsurePortDeletedAsync(uniquePortName);
         }
     }
 }

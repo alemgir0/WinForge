@@ -14,6 +14,7 @@
     <UserControl.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis" />
         <presentation:InverseBooleanToVisibilityConverter x:Key="InverseBoolToVis" />
+        <presentation:StringNotEmptyToVisibilityConverter x:Key="StringNotEmptyToVis" />
         <presentation:SeverityToBackgroundBrushConverter x:Key="SeverityToBg" />
         <presentation:SeverityToForegroundBrushConverter x:Key="SeverityToFg" />
         <presentation:SeverityToBorderBrushConverter x:Key="SeverityToBorder" />
@@ -379,7 +380,7 @@
 
                             <!-- Warning / Disclaimer if DEVMODE was unavailable -->
                             <Border Background="#FFF4CE" BorderBrush="#F0D8A8" BorderThickness="1" CornerRadius="3" Padding="10,6" Margin="0,0,0,10"
-                                    Visibility="{Binding CapturedJob.CaptureWarning, Converter={StaticResource BoolToVis}}">
+                                    Visibility="{Binding CapturedJob.CaptureWarning, Converter={StaticResource StringNotEmptyToVis}}">
                                 <TextBlock Text="{Binding CapturedJob.CaptureWarning}" FontSize="11" Foreground="#8A3B00" TextWrapping="Wrap" />
                             </Border>
 
@@ -860,7 +861,7 @@
                                             <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="6,0">
                                                 <TextBlock Text="{Binding FeatureName}" FontWeight="SemiBold" FontSize="11.5" Foreground="#222222" />
                                                 <TextBlock Text="{Binding Notes}" FontSize="10" Foreground="#888888" TextWrapping="Wrap"
-                                                           Visibility="{Binding Notes, Converter={StaticResource BoolToVis}}" Margin="0,2,0,0" />
+                                                           Visibility="{Binding Notes, Converter={StaticResource StringNotEmptyToVis}}" Margin="0,2,0,0" />
                                             </StackPanel>
                                             <TextBlock Grid.Column="1" Text="{Binding DevModeValue}" FontSize="11.5" Foreground="#333333" VerticalAlignment="Center" Margin="6,0" TextWrapping="Wrap" />
                                             <TextBlock Grid.Column="2" Text="{Binding DefaultPrintTicketValue}" FontSize="11.5" Foreground="#333333" VerticalAlignment="Center" Margin="6,0" TextWrapping="Wrap" />
@@ -1122,7 +1123,7 @@
                                                        FontSize="11"
                                                        Foreground="#666666"
                                                        Margin="4,0,0,0"
-                                                       Visibility="{Binding DimensionsDisplay, Converter={StaticResource BoolToVis}}" />
+                                                       Visibility="{Binding DimensionsDisplay, Converter={StaticResource StringNotEmptyToVis}}" />
                                         </StackPanel>
                                     </Border>
                                 </DataTemplate>

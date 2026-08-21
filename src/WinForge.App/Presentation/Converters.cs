@@ -23,6 +23,37 @@ public sealed class InverseBooleanToVisibilityConverter : IValueConverter
 }
 
 /// <summary>
+/// Converts a string to <see cref="Visibility.Visible"/> when non-null and not whitespace,
+/// and <see cref="Visibility.Collapsed"/> when null, empty, whitespace, or non-string.
+/// </summary>
+public sealed class StringNotEmptyToVisibilityConverter : IValueConverter
+{
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
+    {
+        return value is string text && !string.IsNullOrWhiteSpace(text)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    }
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        throw new NotSupportedException();
+}
+
+/// <summary>
+/// Converts a boolean value to "Yes" when true and "No" when false or non-boolean.
+/// </summary>
+public sealed class BooleanToYesNoConverter : IValueConverter
+{
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
+    {
+        return value is true ? "Yes" : "No";
+    }
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        throw new NotSupportedException();
+}
+
+/// <summary>
 /// Converts <see cref="PrinterStatusSeverity"/> to an appropriate subtle background Brush.
 /// </summary>
 public sealed class SeverityToBackgroundBrushConverter : IValueConverter

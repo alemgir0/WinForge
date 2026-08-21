@@ -35,6 +35,22 @@ public sealed record PrinterQueueCreationRequest
 }
 
 /// <summary>
+/// Specifies how the data type for a printer queue is resolved.
+/// </summary>
+public enum PrinterQueueDataTypeResolution
+{
+    /// <summary>
+    /// The data type was explicitly resolved from a template queue or DRIVER_INFO_8 default data type.
+    /// </summary>
+    Explicit = 0,
+
+    /// <summary>
+    /// The driver does not specify a default data type; Windows Print Spooler chooses a supported default during queue creation.
+    /// </summary>
+    WindowsDefault = 1
+}
+
+/// <summary>
 /// A read-only pre-execution remediation plan outlining the creation of a new Windows printer queue.
 /// </summary>
 public sealed record PrinterQueueCreationPlan
@@ -42,8 +58,9 @@ public sealed record PrinterQueueCreationPlan
     public required string QueueName { get; init; }
     public required string DriverName { get; init; }
     public required string PortName { get; init; }
-    public string PrintProcessor { get; init; } = "winprint";
-    public string DataType { get; init; } = "RAW";
+    public string PrintProcessor { get; init; } = string.Empty;
+    public string DataType { get; init; } = string.Empty;
+    public PrinterQueueDataTypeResolution DataTypeResolution { get; init; } = PrinterQueueDataTypeResolution.Explicit;
     public bool DriverExists { get; init; }
     public bool PortExists { get; init; }
     public bool QueueAlreadyExists { get; init; }
@@ -63,8 +80,8 @@ public sealed record PrinterQueueCreationReceipt
     public required string QueueName { get; init; }
     public required string DriverName { get; init; }
     public required string PortName { get; init; }
-    public string PrintProcessor { get; init; } = "winprint";
-    public string DataType { get; init; } = "RAW";
+    public string PrintProcessor { get; init; } = string.Empty;
+    public string DataType { get; init; } = string.Empty;
     public DateTimeOffset Timestamp { get; init; } = DateTimeOffset.UtcNow;
 }
 

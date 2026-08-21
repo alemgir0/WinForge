@@ -1,4 +1,5 @@
 using System.Security.Principal;
+using WinForge.Platform.Windows.Printing;
 using Xunit;
 
 [assembly: CollectionBehavior(DisableTestParallelization = true)]
@@ -90,6 +91,54 @@ public sealed class WindowsIntegrationTheoryAttribute : TheoryAttribute
         else if (Environment.GetEnvironmentVariable(IntegrationEnvVar) != "1")
         {
             Skip = $"Windows integration tests are disabled by default. Set {IntegrationEnvVar}=1 to run.";
+        }
+    }
+}
+
+/// <summary>
+/// Custom xUnit fact attribute for mutating integration tests that require an installed driver
+/// with no existing queue templates.
+/// </summary>
+public sealed class WindowsMutatingZeroQueueDriverIntegrationFactAttribute : FactAttribute
+{
+    public const string IntegrationEnvVar = "WINFORGE_RUN_WINDOWS_INTEGRATION_TESTS";
+
+    public WindowsMutatingZeroQueueDriverIntegrationFactAttribute()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            Skip = "Windows integration test requires Windows operating system.";
+        }
+        else if (Environment.GetEnvironmentVariable(IntegrationEnvVar) != "1")
+        {
+            Skip = $"Windows integration tests are disabled by default. Set {IntegrationEnvVar}=1 to run.";
+        }
+        else if (!WindowsMutatingIntegrationFactAttribute.IsProcessElevated())
+        {
+            Skip = "Mutating Windows integration tests require administrator privileges. Run from an elevated session.";
+        }
+        else if (!HasInstalledZeroQueueDriverWithMetadata())
+        {
+            Skip = "No installed printer driver without existing queues and with valid DRIVER_INFO_8 metadata is available on this Windows environment.";
+        }
+    }
+
+    private static bool HasInstalledZeroQueueDriverWithMetadata()
+    {
+        try
+        {
+            var drivers = WindowsPrinterQueueCreationProvider.EnumerateInstalledDriversCore();
+            var existingQueues = WindowsPrinterQueueCreationProvider.EnumerateExistingQueuesCore();
+            var zeroQueueDrivers = drivers.Where(d => !existingQueues.Any(q => string.Equals(q.DriverName, d.Name, StringComparison.OrdinalIgnoreCase)));
+            return zeroQueueDrivers.Any(d =>
+            {
+                var resolution = WindowsPrinterQueueCreationProvider.ResolvePrintProcessorAndDataType(d.Name);
+                return resolution.Resolved;
+            });
+        }
+        catch
+        {
+            return false;
         }
     }
 }

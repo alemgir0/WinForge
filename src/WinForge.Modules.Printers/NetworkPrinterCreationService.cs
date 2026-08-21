@@ -169,7 +169,7 @@ public sealed class NetworkPrinterCreationService
 
         if (!plan.PrintConfigurationResolved || string.IsNullOrWhiteSpace(plan.PrintProcessor) || string.IsNullOrWhiteSpace(plan.DataType))
         {
-            throw new InvalidOperationException($"Cannot create network printer '{plan.QueueName}': print processor and data type configuration could not be safely resolved from existing queues.");
+            throw new InvalidOperationException($"Cannot create network printer '{plan.QueueName}': print processor and data type configuration could not be safely resolved.");
         }
 
         if (!plan.StandardTcpIpMonitorAvailable)

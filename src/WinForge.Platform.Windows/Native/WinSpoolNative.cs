@@ -66,6 +66,36 @@ internal struct DRIVER_INFO_2
 }
 
 [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+internal struct DRIVER_INFO_8
+{
+    public uint cVersion;
+    public IntPtr pName;
+    public IntPtr pEnvironment;
+    public IntPtr pDriverPath;
+    public IntPtr pDataFile;
+    public IntPtr pConfigFile;
+    public IntPtr pHelpFile;
+    public IntPtr pDependentFiles;
+    public IntPtr pMonitorName;
+    public IntPtr pDefaultDataType;
+    public IntPtr pszzPreviousNames;
+    public long ftDriverDate;
+    public ulong dwlDriverVersion;
+    public IntPtr pszMfgName;
+    public IntPtr pszOEMUrl;
+    public IntPtr pszHardwareID;
+    public IntPtr pszProvider;
+    public IntPtr pszPrintProcessor;
+    public IntPtr pszVendorSetup;
+    public IntPtr pszzColorProfiles;
+    public IntPtr pszInfPath;
+    public uint dwPrinterDriverAttributes;
+    public IntPtr pszzCoreDriverDependencies;
+    public long ftMinInboxDriverVerDate;
+    public ulong dwlMinInboxDriverVerVersion;
+}
+
+[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
 internal struct PORT_INFO_1
 {
     public IntPtr pPortName;

@@ -110,8 +110,12 @@ public sealed class WindowsNetworkPrinterCreationProvider : INetworkPrinterCreat
         bool driverExists = !string.IsNullOrWhiteSpace(driverName) &&
             installedDrivers.Any(d => string.Equals(d.Name, driverName, StringComparison.OrdinalIgnoreCase));
 
-        var (resolvedProcessor, resolvedDataType, processorResolved, resolutionNotes) =
+        var (resolvedProcessor, resolvedDataType, dataTypeResolution, processorResolved, resolutionNotes) =
             WindowsPrinterQueueCreationProvider.ResolvePrintProcessorAndDataType(driverName);
+
+        string queuePlanNotes = dataTypeResolution == PrinterQueueDataTypeResolution.WindowsDefault
+            ? $"Create printer queue '{queueName}' using driver '{driverName}', port '{portName}', print processor '{resolvedProcessor}', with data type resolved by Windows Print Spooler defaults."
+            : $"Create printer queue '{queueName}' using driver '{driverName}', port '{portName}', print processor '{resolvedProcessor}', data type '{resolvedDataType}'.";
 
         if (queueAlreadyExists)
         {
@@ -137,7 +141,7 @@ public sealed class WindowsNetworkPrinterCreationProvider : INetworkPrinterCreat
                 CurrentValue = "Absent",
                 TargetValue = $"{queueName} using {driverName} on {portName}",
                 Action = RemediationAction.Update,
-                Notes = $"Create printer queue '{queueName}' using driver '{driverName}', port '{portName}', print processor '{resolvedProcessor}', data type '{resolvedDataType}'."
+                Notes = queuePlanNotes
             });
         }
 
@@ -146,16 +150,23 @@ public sealed class WindowsNetworkPrinterCreationProvider : INetworkPrinterCreat
             warnings.Add($"The specified driver '{driverName}' is not installed locally. Driver installation is out of scope.");
         }
 
+        if (portAlreadyExists)
+        {
+            warnings.Add($"The port '{portName}' already exists. It will be reused rather than created.");
+        }
+
+        if (!monitorAvailable)
+        {
+            warnings.Add("The Windows Standard TCP/IP Port Monitor is not available on this machine.");
+        }
+
         if (!processorResolved)
         {
             warnings.Add(resolutionNotes);
         }
 
-        // 3. Disclosures & Invariants
-        warnings.Add("What will be created: 1. Windows Standard TCP/IP printer port, 2. Windows printer queue using the selected installed driver.");
-        warnings.Add("What will NOT be created/modified: No driver installation, no default-printer change, no A4 remediation, no test print, no sharing.");
-        warnings.Add("Automatic rollback is unavailable. If the TCP/IP port is created successfully but printer queue creation fails, the port will remain installed. WinForge will not automatically delete it.");
-        warnings.Add("Administrative permissions may be required.");
+        warnings.Add("Only the TCP/IP port and printer queue will be created. No driver will be installed or modified.");
+        warnings.Add("Automatic composite rollback is unavailable. The queue and port may be removed explicitly using WinForge Printer Management if needed.");
 
         bool canApply = !string.IsNullOrWhiteSpace(queueName) &&
                         !string.IsNullOrWhiteSpace(portName) &&
@@ -182,6 +193,7 @@ public sealed class WindowsNetworkPrinterCreationProvider : INetworkPrinterCreat
             SnmpEnabled = false,
             PrintProcessor = resolvedProcessor,
             DataType = resolvedDataType,
+            DataTypeResolution = dataTypeResolution,
             DriverExists = driverExists,
             PrintConfigurationResolved = processorResolved,
             QueueAlreadyExists = queueAlreadyExists,
@@ -292,12 +304,13 @@ public sealed class WindowsNetworkPrinterCreationProvider : INetworkPrinterCreat
             };
         }
 
-        var (revalProcessor, revalDataType, revalResolved, revalNotes) =
+        var (revalProcessor, revalDataType, revalResolution, revalResolved, revalNotes) =
             WindowsPrinterQueueCreationProvider.ResolvePrintProcessorAndDataType(plan.DriverName);
 
         if (!revalResolved ||
             !string.Equals(revalProcessor, plan.PrintProcessor, StringComparison.OrdinalIgnoreCase) ||
-            !string.Equals(revalDataType, plan.DataType, StringComparison.OrdinalIgnoreCase))
+            revalResolution != plan.DataTypeResolution ||
+            (plan.DataTypeResolution == PrinterQueueDataTypeResolution.Explicit && !string.Equals(revalDataType, plan.DataType, StringComparison.OrdinalIgnoreCase)))
         {
             return new NetworkPrinterCreationApplyResult
             {
@@ -322,17 +335,20 @@ public sealed class WindowsNetworkPrinterCreationProvider : INetworkPrinterCreat
             };
         }
 
-        var currentDatatypes = WindowsPrinterQueueCreationProvider.EnumeratePrintProcessorDatatypesCore(plan.PrintProcessor);
-        if (!currentDatatypes.Any(dt => string.Equals(dt, plan.DataType, StringComparison.OrdinalIgnoreCase)))
+        if (plan.DataTypeResolution == PrinterQueueDataTypeResolution.Explicit)
         {
-            return new NetworkPrinterCreationApplyResult
+            var currentDatatypes = WindowsPrinterQueueCreationProvider.EnumeratePrintProcessorDatatypesCore(plan.PrintProcessor);
+            if (!currentDatatypes.Any(dt => string.Equals(dt, plan.DataType, StringComparison.OrdinalIgnoreCase)))
             {
-                Success = false,
-                QueueName = plan.QueueName,
-                PortName = plan.PortName,
-                VerificationStatus = RemediationVerificationStatus.Failed,
-                Message = $"Pre-mutation check failed: Data type '{plan.DataType}' is not supported by processor '{plan.PrintProcessor}'. No changes were made."
-            };
+                return new NetworkPrinterCreationApplyResult
+                {
+                    Success = false,
+                    QueueName = plan.QueueName,
+                    PortName = plan.PortName,
+                    VerificationStatus = RemediationVerificationStatus.Failed,
+                    Message = $"Pre-mutation check failed: Data type '{plan.DataType}' is not supported by processor '{plan.PrintProcessor}'. No changes were made."
+                };
+            }
         }
 
         // =========================================================================
@@ -538,12 +554,13 @@ public sealed class WindowsNetworkPrinterCreationProvider : INetworkPrinterCreat
             };
         }
 
-        var (betweenProcessor, betweenDataType, betweenResolved, betweenNotes) =
+        var (betweenProcessor, betweenDataType, betweenResolution, betweenResolved, betweenNotes) =
             WindowsPrinterQueueCreationProvider.ResolvePrintProcessorAndDataType(plan.DriverName);
 
         if (!betweenResolved ||
             !string.Equals(betweenProcessor, plan.PrintProcessor, StringComparison.OrdinalIgnoreCase) ||
-            !string.Equals(betweenDataType, plan.DataType, StringComparison.OrdinalIgnoreCase))
+            betweenResolution != plan.DataTypeResolution ||
+            (plan.DataTypeResolution == PrinterQueueDataTypeResolution.Explicit && !string.Equals(betweenDataType, plan.DataType, StringComparison.OrdinalIgnoreCase)))
         {
             return new NetworkPrinterCreationApplyResult
             {
@@ -581,7 +598,8 @@ public sealed class WindowsNetworkPrinterCreationProvider : INetworkPrinterCreat
             plan.DriverName,
             plan.PortName,
             plan.PrintProcessor,
-            plan.DataType);
+            plan.DataType,
+            plan.DataTypeResolution);
 
         if (!queueCreated)
         {
@@ -616,13 +634,14 @@ public sealed class WindowsNetworkPrinterCreationProvider : INetworkPrinterCreat
             };
         }
 
-        var (queueVerified, verifiedDriver, verifiedPort) = await WindowsPrinterQueueCreationProvider.VerifyPrinterQueueCoreAsync(
+        var queueVerifyResult = await WindowsPrinterQueueCreationProvider.VerifyPrinterQueueCoreAsync(
             plan.QueueName,
             plan.DriverName,
             plan.PortName,
+            plan.PrintProcessor,
             cancellationToken).ConfigureAwait(false);
 
-        if (!queueVerified)
+        if (!queueVerifyResult.IsVerified)
         {
             return new NetworkPrinterCreationApplyResult
             {
@@ -640,15 +659,15 @@ public sealed class WindowsNetworkPrinterCreationProvider : INetworkPrinterCreat
                     TcpPort = plan.TcpPort,
                     Protocol = "RAW",
                     SnmpEnabled = false,
-                    PrintProcessor = plan.PrintProcessor,
-                    DataType = plan.DataType,
+                    PrintProcessor = queueVerifyResult.PrintProcessor ?? plan.PrintProcessor,
+                    DataType = queueVerifyResult.DataType ?? plan.DataType,
                     PortCreated = true,
                     PortVerified = true,
                     QueueCreated = true,
                     QueueVerified = false,
                     Timestamp = DateTimeOffset.UtcNow
                 },
-                Message = $"Standard TCP/IP port was created and verified, and printer queue '{plan.QueueName}' was reported created by Windows, but queue verification timed out in the Print Spooler. The TCP/IP port remains installed, and the queue may also exist and should be inspected/refreshed in Windows."
+                Message = queueVerifyResult.FailureReason ?? $"Standard TCP/IP port was created and verified, and printer queue '{plan.QueueName}' was reported created by Windows, but queue verification timed out in the Print Spooler. The TCP/IP port remains installed, and the queue may also exist and should be inspected/refreshed in Windows."
             };
         }
 
@@ -664,10 +683,10 @@ public sealed class WindowsNetworkPrinterCreationProvider : INetworkPrinterCreat
             Receipt = new PrinterQueueCreationReceipt
             {
                 QueueName = plan.QueueName,
-                DriverName = plan.DriverName,
-                PortName = plan.PortName,
-                PrintProcessor = plan.PrintProcessor,
-                DataType = plan.DataType,
+                DriverName = queueVerifyResult.DriverName ?? plan.DriverName,
+                PortName = queueVerifyResult.PortName ?? plan.PortName,
+                PrintProcessor = queueVerifyResult.PrintProcessor!,
+                DataType = queueVerifyResult.DataType!,
                 Timestamp = DateTimeOffset.UtcNow
             }
         };
@@ -681,8 +700,8 @@ public sealed class WindowsNetworkPrinterCreationProvider : INetworkPrinterCreat
             TcpPort = plan.TcpPort,
             Protocol = "RAW",
             SnmpEnabled = false,
-            PrintProcessor = plan.PrintProcessor,
-            DataType = plan.DataType,
+            PrintProcessor = queueVerifyResult.PrintProcessor!,
+            DataType = queueVerifyResult.DataType!,
             PortCreated = true,
             PortVerified = true,
             QueueCreated = true,
@@ -707,7 +726,7 @@ public sealed class WindowsNetworkPrinterCreationProvider : INetworkPrinterCreat
             CurrentValue = "Present",
             TargetValue = "Present",
             Action = RemediationAction.Preserve,
-            Notes = $"Verified printer queue '{plan.QueueName}' created with driver '{verifiedDriver}' on port '{verifiedPort}'."
+            Notes = $"Verified printer queue '{plan.QueueName}' created with driver '{queueVerifyResult.DriverName}' on port '{queueVerifyResult.PortName}' (print processor: '{queueVerifyResult.PrintProcessor}', data type: '{queueVerifyResult.DataType}')."
         };
 
         return new NetworkPrinterCreationApplyResult

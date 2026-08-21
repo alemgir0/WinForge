@@ -75,7 +75,7 @@ public sealed class PrinterQueueCreationService
 
         if (!plan.PrintConfigurationResolved || string.IsNullOrWhiteSpace(plan.PrintProcessor) || string.IsNullOrWhiteSpace(plan.DataType))
         {
-            throw new InvalidOperationException($"Cannot create printer queue '{plan.QueueName}': print processor and data type configuration could not be safely resolved from existing queues.");
+            throw new InvalidOperationException($"Cannot create printer queue '{plan.QueueName}': print processor and data type configuration could not be safely resolved.");
         }
 
         if (plan.QueueAlreadyExists)

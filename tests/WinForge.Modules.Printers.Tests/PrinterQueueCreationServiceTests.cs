@@ -151,7 +151,7 @@ public sealed class PrinterQueueCreationServiceTests
     }
 
     [Fact]
-    public async Task Analyze_WhenDriverHasNoExistingQueueTemplate_ReturnsNonApplicablePlan()
+    public async Task Analyze_WhenDriverUsesDriverInfo8Resolution_ReturnsApplicablePlanWithConcreteConfiguration()
     {
         var fakeProvider = new FakePrinterQueueCreationProvider
         {
@@ -160,28 +160,98 @@ public sealed class PrinterQueueCreationServiceTests
                 QueueName = req.QueueName,
                 DriverName = req.DriverName,
                 PortName = req.PortName,
+                PrintProcessor = "winprint",
+                DataType = "RAW",
+                DataTypeResolution = PrinterQueueDataTypeResolution.Explicit,
                 DriverExists = true,
                 PortExists = true,
                 QueueAlreadyExists = false,
-                PrintConfigurationResolved = false,
-                CanApply = false,
-                Assessment = $"Cannot safely determine print processor and data type for driver '{req.DriverName}' because no existing printer queue uses this driver as a proven template."
+                PrintConfigurationResolved = true,
+                CanApply = true,
+                PlannedChanges =
+                [
+                    new RemediationPlanItem
+                    {
+                        Layer = "Windows Printer Queue",
+                        SettingName = "Installed Queue",
+                        CurrentValue = "Absent",
+                        TargetValue = "Present",
+                        Action = RemediationAction.Update,
+                        Notes = $"Create printer queue '{req.QueueName}' using driver '{req.DriverName}', port '{req.PortName}', print processor 'winprint', data type 'RAW'."
+                    }
+                ],
+                Assessment = $"Ready to create printer queue '{req.QueueName}' using driver '{req.DriverName}' and port '{req.PortName}'."
             }
         };
         var service = new PrinterQueueCreationService(fakeProvider);
 
         var request = new PrinterQueueCreationRequest
         {
-            QueueName = "New Queue",
-            DriverName = "Driver Without Queues",
-            PortName = "PORTPROMPT:"
+            QueueName = "MF750C II Series",
+            DriverName = "Canon Office XPS Class Driver",
+            PortName = "192.168.2.190"
         };
 
         var plan = await service.AnalyzePrinterQueueCreationAsync(request);
 
-        Assert.False(plan.CanApply);
-        Assert.False(plan.PrintConfigurationResolved);
-        Assert.Contains("no existing printer queue uses this driver as a proven template", plan.Assessment);
+        Assert.True(plan.CanApply);
+        Assert.True(plan.PrintConfigurationResolved);
+        Assert.Equal("winprint", plan.PrintProcessor);
+        Assert.Equal("RAW", plan.DataType);
+        Assert.Equal(PrinterQueueDataTypeResolution.Explicit, plan.DataTypeResolution);
+        Assert.Contains("Ready to create", plan.Assessment);
+    }
+
+    [Fact]
+    public async Task Analyze_WhenDriverUsesDriverInfo8WindowsDefaultDataType_ReturnsApplicablePlanWithWindowsDefaultResolution()
+    {
+        var fakeProvider = new FakePrinterQueueCreationProvider
+        {
+            PlanFunc = req => new PrinterQueueCreationPlan
+            {
+                QueueName = req.QueueName,
+                DriverName = req.DriverName,
+                PortName = req.PortName,
+                PrintProcessor = "winprint",
+                DataType = "Windows default (resolved during creation)",
+                DataTypeResolution = PrinterQueueDataTypeResolution.WindowsDefault,
+                DriverExists = true,
+                PortExists = true,
+                QueueAlreadyExists = false,
+                PrintConfigurationResolved = true,
+                CanApply = true,
+                PlannedChanges =
+                [
+                    new RemediationPlanItem
+                    {
+                        Layer = "Windows Printer Queue",
+                        SettingName = "Installed Queue",
+                        CurrentValue = "Absent",
+                        TargetValue = "Present",
+                        Action = RemediationAction.Update,
+                        Notes = $"Create printer queue '{req.QueueName}' using driver '{req.DriverName}', port '{req.PortName}', print processor 'winprint', with data type resolved by Windows Print Spooler defaults."
+                    }
+                ],
+                Assessment = $"Ready to create printer queue '{req.QueueName}' using driver '{req.DriverName}' and port '{req.PortName}'."
+            }
+        };
+        var service = new PrinterQueueCreationService(fakeProvider);
+
+        var request = new PrinterQueueCreationRequest
+        {
+            QueueName = "Samsung C410 Queue",
+            DriverName = "Samsung C410 Series Class Driver",
+            PortName = "192.168.2.191"
+        };
+
+        var plan = await service.AnalyzePrinterQueueCreationAsync(request);
+
+        Assert.True(plan.CanApply);
+        Assert.True(plan.PrintConfigurationResolved);
+        Assert.Equal("winprint", plan.PrintProcessor);
+        Assert.Equal("Windows default (resolved during creation)", plan.DataType);
+        Assert.Equal(PrinterQueueDataTypeResolution.WindowsDefault, plan.DataTypeResolution);
+        Assert.Contains("Ready to create", plan.Assessment);
     }
 
     [Fact]

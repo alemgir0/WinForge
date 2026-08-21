@@ -71,6 +71,7 @@ public sealed record NetworkPrinterCreationPlan
     public bool SnmpEnabled { get; init; }
     public string PrintProcessor { get; init; } = string.Empty;
     public string DataType { get; init; } = string.Empty;
+    public PrinterQueueDataTypeResolution DataTypeResolution { get; init; } = PrinterQueueDataTypeResolution.Explicit;
     public bool DriverExists { get; init; }
     public bool PrintConfigurationResolved { get; init; }
     public bool QueueAlreadyExists { get; init; }
@@ -95,8 +96,8 @@ public sealed record NetworkPrinterCreationReceipt
     public int TcpPort { get; init; }
     public string Protocol { get; init; } = "RAW";
     public bool SnmpEnabled { get; init; }
-    public string PrintProcessor { get; init; } = "winprint";
-    public string DataType { get; init; } = "RAW";
+    public string PrintProcessor { get; init; } = string.Empty;
+    public string DataType { get; init; } = string.Empty;
     public bool PortCreated { get; init; }
     public bool PortVerified { get; init; }
     public bool QueueCreated { get; init; }

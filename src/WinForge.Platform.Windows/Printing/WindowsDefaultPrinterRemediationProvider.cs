@@ -287,6 +287,8 @@ public sealed class WindowsDefaultPrinterRemediationProvider : IDefaultPrinterRe
         }
     }
 
+    internal static string? GetDefaultPrinterInternal() => GetDefaultPrinterName();
+
     private static string? GetDefaultPrinterName()
     {
         uint cchNeeded = 0;

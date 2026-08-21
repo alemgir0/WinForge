@@ -18,6 +18,7 @@ public sealed class PrintersViewModel : ObservableObject
     private readonly PrinterQueueCreationService? _creationService;
     private readonly TcpIpPrinterPortCreationService? _portCreationService;
     private readonly NetworkPrinterCreationService? _networkPrinterCreationService;
+    private readonly TcpIpPrinterPortRemovalService? _portRemovalService;
     private readonly SemaphoreSlim _refreshLock = new(1, 1);
 
     private bool _isLoading;
@@ -71,13 +72,24 @@ public sealed class PrintersViewModel : ObservableObject
     private NetworkPrinterCreationPlan? _pendingNetworkPrinterCreationPlan;
     private string? _addNetworkPrinterErrorMessage;
 
+    // Remove TCP/IP Port state
+    private bool _isRemovePortModalVisible;
+    private bool _isRemovePortConfirming;
+    private bool _isLoadingRemovePortSources;
+    private bool _isAnalyzingRemovePort;
+    private bool _isRemovingPort;
+    private ExistingPortInfo? _selectedRemovePort;
+    private TcpIpPrinterPortRemovalPlan? _pendingPortRemovalPlan;
+    private string? _removePortErrorMessage;
+
     public PrintersViewModel(
         PrinterInventoryService inventoryService,
         DefaultPrinterRemediationService? defaultPrinterService = null,
         PrinterRemovalService? removalService = null,
         PrinterQueueCreationService? creationService = null,
         TcpIpPrinterPortCreationService? portCreationService = null,
-        NetworkPrinterCreationService? networkPrinterCreationService = null)
+        NetworkPrinterCreationService? networkPrinterCreationService = null,
+        TcpIpPrinterPortRemovalService? portRemovalService = null)
     {
         _inventoryService = inventoryService ?? throw new ArgumentNullException(nameof(inventoryService));
         _defaultPrinterService = defaultPrinterService;
@@ -85,10 +97,12 @@ public sealed class PrintersViewModel : ObservableObject
         _creationService = creationService;
         _portCreationService = portCreationService;
         _networkPrinterCreationService = networkPrinterCreationService;
+        _portRemovalService = portRemovalService;
 
         Printers = new ObservableCollection<PrinterItemViewModel>();
         AvailableDrivers = new ObservableCollection<InstalledDriverInfo>();
         AvailablePorts = new ObservableCollection<ExistingPortInfo>();
+        AvailableStandardTcpIpPorts = new ObservableCollection<ExistingPortInfo>();
 
         RefreshCommand = new AsyncRelayCommand(() => RefreshAsync());
         OpenDetailsCommand = new RelayCommand(param =>
@@ -135,6 +149,14 @@ public sealed class PrintersViewModel : ObservableObject
         BackToAddNetworkPrinterInputsCommand = new RelayCommand(_ => BackToAddNetworkPrinterInputs());
         ConfirmCreateNetworkPrinterCommand = new RelayCommand(async _ => await ConfirmCreateNetworkPrinterAsync());
         CancelAddNetworkPrinterCommand = new RelayCommand(_ => CancelAddNetworkPrinter());
+
+        // Remove TCP/IP Port commands
+        OpenRemovePortCommand = new RelayCommand(async _ => await OpenRemovePortAsync());
+        RefreshRemovePortSourcesCommand = new RelayCommand(async _ => await RefreshRemovePortSourcesAsync());
+        AnalyzeRemovePortCommand = new RelayCommand(async _ => await AnalyzeRemovePortAsync());
+        BackToRemovePortInputsCommand = new RelayCommand(_ => BackToRemovePortInputs());
+        ConfirmRemovePortCommand = new RelayCommand(async _ => await ConfirmRemovePortAsync());
+        CancelRemovePortCommand = new RelayCommand(_ => CancelRemovePort());
     }
 
     public event Action<string>? RequestOpenDetails;
@@ -142,6 +164,7 @@ public sealed class PrintersViewModel : ObservableObject
     public ObservableCollection<PrinterItemViewModel> Printers { get; }
     public ObservableCollection<InstalledDriverInfo> AvailableDrivers { get; }
     public ObservableCollection<ExistingPortInfo> AvailablePorts { get; }
+    public ObservableCollection<ExistingPortInfo> AvailableStandardTcpIpPorts { get; }
 
     public int PrinterCount
     {
@@ -591,6 +614,83 @@ public sealed class PrintersViewModel : ObservableObject
         !IsCreatingNetworkPrinter &&
         !IsLoadingAddNetworkPrinterSources;
 
+    // Remove TCP/IP Port properties
+    public bool IsRemovePortModalVisible
+    {
+        get => _isRemovePortModalVisible;
+        private set => SetField(ref _isRemovePortModalVisible, value);
+    }
+
+    public bool IsRemovePortConfirming
+    {
+        get => _isRemovePortConfirming;
+        private set => SetField(ref _isRemovePortConfirming, value);
+    }
+
+    public bool IsLoadingRemovePortSources
+    {
+        get => _isLoadingRemovePortSources;
+        private set => SetField(ref _isLoadingRemovePortSources, value);
+    }
+
+    public bool IsAnalyzingRemovePort
+    {
+        get => _isAnalyzingRemovePort;
+        private set => SetField(ref _isAnalyzingRemovePort, value);
+    }
+
+    public bool IsRemovingPort
+    {
+        get => _isRemovingPort;
+        private set => SetField(ref _isRemovingPort, value);
+    }
+
+    public ExistingPortInfo? SelectedRemovePort
+    {
+        get => _selectedRemovePort;
+        set
+        {
+            if (SetField(ref _selectedRemovePort, value))
+            {
+                OnPropertyChanged(nameof(CanAnalyzeRemovePort));
+            }
+        }
+    }
+
+    public TcpIpPrinterPortRemovalPlan? PendingPortRemovalPlan
+    {
+        get => _pendingPortRemovalPlan;
+        private set
+        {
+            if (SetField(ref _pendingPortRemovalPlan, value))
+            {
+                OnPropertyChanged(nameof(HasPendingPortRemovalPlan));
+            }
+        }
+    }
+
+    public bool HasPendingPortRemovalPlan => PendingPortRemovalPlan != null;
+
+    public string? RemovePortErrorMessage
+    {
+        get => _removePortErrorMessage;
+        private set
+        {
+            if (SetField(ref _removePortErrorMessage, value))
+            {
+                OnPropertyChanged(nameof(HasRemovePortError));
+            }
+        }
+    }
+
+    public bool HasRemovePortError => !string.IsNullOrWhiteSpace(RemovePortErrorMessage);
+
+    public bool CanAnalyzeRemovePort =>
+        SelectedRemovePort != null &&
+        !IsLoadingRemovePortSources &&
+        !IsAnalyzingRemovePort &&
+        !IsRemovingPort;
+
     public bool HasPrinters => Printers.Count > 0;
 
     public bool IsEmpty => !IsLoading && !HasError && Printers.Count == 0;
@@ -626,6 +726,14 @@ public sealed class PrintersViewModel : ObservableObject
     public ICommand BackToAddNetworkPrinterInputsCommand { get; }
     public ICommand ConfirmCreateNetworkPrinterCommand { get; }
     public ICommand CancelAddNetworkPrinterCommand { get; }
+
+    // Remove TCP/IP Port commands
+    public ICommand OpenRemovePortCommand { get; }
+    public ICommand RefreshRemovePortSourcesCommand { get; }
+    public ICommand AnalyzeRemovePortCommand { get; }
+    public ICommand BackToRemovePortInputsCommand { get; }
+    public ICommand ConfirmRemovePortCommand { get; }
+    public ICommand CancelRemovePortCommand { get; }
 
     /// <summary>
     /// Refreshes the printer queue inventory asynchronously without blocking the UI.
@@ -1604,6 +1712,209 @@ public sealed class PrintersViewModel : ObservableObject
         AddNetworkPrinterPortName = string.Empty;
         _isNetworkPrinterPortNameManuallyEdited = false;
         SelectedNetworkPrinterDriver = null;
+    }
+
+    // Remove TCP/IP Port methods
+    public async Task OpenRemovePortAsync(CancellationToken cancellationToken = default)
+    {
+        UpdateUi(() =>
+        {
+            IsRemovePortModalVisible = true;
+            IsRemovePortConfirming = false;
+            PendingPortRemovalPlan = null;
+            RemovePortErrorMessage = null;
+        });
+
+        await RefreshRemovePortSourcesAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task RefreshRemovePortSourcesAsync(CancellationToken cancellationToken = default)
+    {
+        UpdateUi(() =>
+        {
+            IsLoadingRemovePortSources = true;
+            RemovePortErrorMessage = null;
+        });
+
+        try
+        {
+            IReadOnlyList<ExistingPortInfo> standardPorts;
+            if (_portRemovalService != null)
+            {
+                standardPorts = await _portRemovalService.GetStandardTcpIpPortsAsync(cancellationToken).ConfigureAwait(false);
+            }
+            else if (_creationService != null)
+            {
+                var allPorts = await _creationService.GetExistingPortsAsync(cancellationToken).ConfigureAwait(false);
+                standardPorts = allPorts.Where(p => string.Equals(p.MonitorName, "Standard TCP/IP Port", StringComparison.OrdinalIgnoreCase)).ToList();
+            }
+            else
+            {
+                standardPorts = AvailablePorts.Where(p => string.Equals(p.MonitorName, "Standard TCP/IP Port", StringComparison.OrdinalIgnoreCase)).ToList();
+            }
+
+            UpdateUi(() =>
+            {
+                AvailableStandardTcpIpPorts.Clear();
+                foreach (var port in standardPorts)
+                {
+                    AvailableStandardTcpIpPorts.Add(port);
+                }
+
+                if (SelectedRemovePort == null || !AvailableStandardTcpIpPorts.Any(p => string.Equals(p.Name, SelectedRemovePort.Name, StringComparison.OrdinalIgnoreCase)))
+                {
+                    SelectedRemovePort = AvailableStandardTcpIpPorts.FirstOrDefault();
+                }
+            });
+        }
+        catch (OperationCanceledException)
+        {
+            // Clean cancellation
+        }
+        catch (Exception ex)
+        {
+            UpdateUi(() =>
+            {
+                RemovePortErrorMessage = $"Failed to load Standard TCP/IP ports: {ex.Message}";
+            });
+        }
+        finally
+        {
+            UpdateUi(() =>
+            {
+                IsLoadingRemovePortSources = false;
+            });
+        }
+    }
+
+    public async Task AnalyzeRemovePortAsync(CancellationToken cancellationToken = default)
+    {
+        if (_portRemovalService == null || SelectedRemovePort == null)
+        {
+            return;
+        }
+
+        string portName = SelectedRemovePort.Name;
+
+        UpdateUi(() =>
+        {
+            IsAnalyzingRemovePort = true;
+            RemovePortErrorMessage = null;
+        });
+
+        try
+        {
+            var request = new TcpIpPrinterPortRemovalRequest
+            {
+                PortName = portName
+            };
+
+            var plan = await _portRemovalService.AnalyzeTcpIpPrinterPortRemovalAsync(request, cancellationToken).ConfigureAwait(false);
+
+            UpdateUi(() =>
+            {
+                PendingPortRemovalPlan = plan;
+                IsRemovePortConfirming = true;
+                RemovePortErrorMessage = null;
+            });
+        }
+        catch (OperationCanceledException)
+        {
+            // Clean cancellation
+        }
+        catch (Exception ex)
+        {
+            UpdateUi(() =>
+            {
+                RemovePortErrorMessage = $"Failed to analyze port removal: {ex.Message}";
+                PendingPortRemovalPlan = null;
+                IsRemovePortConfirming = false;
+            });
+        }
+        finally
+        {
+            UpdateUi(() =>
+            {
+                IsAnalyzingRemovePort = false;
+            });
+        }
+    }
+
+    public void BackToRemovePortInputs()
+    {
+        IsRemovePortConfirming = false;
+        RemovePortErrorMessage = null;
+    }
+
+    public async Task ConfirmRemovePortAsync(CancellationToken cancellationToken = default)
+    {
+        if (_portRemovalService == null || PendingPortRemovalPlan == null || !PendingPortRemovalPlan.CanApply)
+        {
+            return;
+        }
+
+        var plan = PendingPortRemovalPlan;
+
+        UpdateUi(() =>
+        {
+            IsRemovingPort = true;
+            RemovePortErrorMessage = null;
+        });
+
+        try
+        {
+            var result = await _portRemovalService.ApplyTcpIpPrinterPortRemovalAsync(plan.PortName, plan, cancellationToken).ConfigureAwait(false);
+            if (result.Success)
+            {
+                UpdateUi(() =>
+                {
+                    NotificationMessage = $"TCP/IP printer port '{plan.PortName}' was successfully removed.";
+                    CanRollbackDefault = false;
+                    RollbackPrinterName = null;
+                    _lastBackup = null;
+                    IsRemovePortModalVisible = false;
+                    IsRemovePortConfirming = false;
+                    PendingPortRemovalPlan = null;
+                });
+
+                await RefreshAsync(cancellationToken).ConfigureAwait(false);
+                await RefreshRemovePortSourcesAsync(cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                UpdateUi(() =>
+                {
+                    RemovePortErrorMessage = result.Message;
+                });
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Clean cancellation
+        }
+        catch (Exception ex)
+        {
+            UpdateUi(() =>
+            {
+                RemovePortErrorMessage = $"Failed to remove TCP/IP port: {ex.Message}";
+            });
+        }
+        finally
+        {
+            UpdateUi(() =>
+            {
+                IsRemovingPort = false;
+            });
+        }
+    }
+
+    public void CancelRemovePort()
+    {
+        IsRemovePortModalVisible = false;
+        IsRemovePortConfirming = false;
+        PendingPortRemovalPlan = null;
+        RemovePortErrorMessage = null;
+        SelectedRemovePort = null;
     }
 
     public void DismissNotification()

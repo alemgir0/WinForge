@@ -347,6 +347,11 @@
                         Style="{StaticResource AddPrinterHeaderButtonStyle}"
                         Margin="0,0,8,0"
                         VerticalAlignment="Center" />
+                <Button Content="Remove TCP/IP Port"
+                        Command="{Binding OpenRemovePortCommand}"
+                        Style="{StaticResource AddPrinterHeaderButtonStyle}"
+                        Margin="0,0,8,0"
+                        VerticalAlignment="Center" />
                 <Button Content="+ Add Printer"
                         Command="{Binding OpenAddPrinterCommand}"
                         Style="{StaticResource AddPrinterHeaderButtonStyle}"
@@ -1545,6 +1550,283 @@
                                     Content="Cancel"
                                     Command="{Binding CancelAddNetworkPrinterCommand}"
                                     IsEnabled="{Binding IsCreatingNetworkPrinter, Converter={StaticResource InverseBoolToVis}}"
+                                    Style="{StaticResource CancelButtonStyle}" />
+                        </DockPanel>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- Remove TCP/IP Port Modal Overlay -->
+        <Grid Grid.Row="0" Grid.RowSpan="4"
+              Background="#80000000"
+              Visibility="{Binding IsRemovePortModalVisible, Converter={StaticResource BoolToVis}}">
+            <Border Background="#FFFFFF"
+                    BorderBrush="#CCCCCC"
+                    BorderThickness="1"
+                    CornerRadius="6"
+                    Padding="24"
+                    Width="520"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center">
+                <StackPanel>
+                    <!-- Step 1: Selection (Visibility = IsRemovePortConfirming -> InverseBoolToVis) -->
+                    <StackPanel Visibility="{Binding IsRemovePortConfirming, Converter={StaticResource InverseBoolToVis}}">
+                        <!-- Modal Header -->
+                        <DockPanel LastChildFill="True" Margin="0,0,0,16">
+                            <Button DockPanel.Dock="Right"
+                                    Content="✕"
+                                    Command="{Binding CancelRemovePortCommand}"
+                                    Background="Transparent"
+                                    BorderThickness="0"
+                                    Foreground="#777777"
+                                    FontSize="13"
+                                    FontWeight="Bold"
+                                    Padding="4,2"
+                                    Cursor="Hand"
+                                    VerticalAlignment="Top" />
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="Remove Standard TCP/IP Port"
+                                           FontSize="16"
+                                           FontWeight="SemiBold"
+                                           Foreground="#A80000" />
+                                <TextBlock Text="Select an existing Standard TCP/IP printer port to analyze for safe removal."
+                                           FontSize="12"
+                                           Foreground="#616161"
+                                           Margin="0,2,0,0" />
+                            </StackPanel>
+                        </DockPanel>
+
+                        <!-- Error Banner (if any) -->
+                        <Border Background="#FDE7E9"
+                                BorderBrush="#E8A0A0"
+                                BorderThickness="1"
+                                CornerRadius="3"
+                                Padding="10,6"
+                                Margin="0,0,0,12"
+                                Visibility="{Binding HasRemovePortError, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="{Binding RemovePortErrorMessage}"
+                                       FontSize="11.5"
+                                       Foreground="#A80000"
+                                       TextWrapping="Wrap" />
+                        </Border>
+
+                        <!-- Port Selector Header with Refresh -->
+                        <DockPanel Margin="0,0,0,4">
+                            <TextBlock Text="Standard TCP/IP Port"
+                                       FontWeight="SemiBold"
+                                       FontSize="11.5"
+                                       Foreground="#333333"
+                                       VerticalAlignment="Center" />
+                            <Button Content="Refresh"
+                                    Command="{Binding RefreshRemovePortSourcesCommand}"
+                                    DockPanel.Dock="Right"
+                                    Background="Transparent"
+                                    Foreground="#005FB8"
+                                    BorderThickness="0"
+                                    FontSize="11"
+                                    Cursor="Hand"
+                                    Padding="4,0" />
+                        </DockPanel>
+
+                        <!-- Port Dropdown -->
+                        <ComboBox ItemsSource="{Binding AvailableStandardTcpIpPorts}"
+                                  SelectedItem="{Binding SelectedRemovePort, Mode=TwoWay}"
+                                  DisplayMemberPath="Name"
+                                  Padding="6,5"
+                                  FontSize="12"
+                                  Margin="0,0,0,16" />
+
+                        <!-- Scope & Safety Disclosures -->
+                        <Border Background="#FFF8F8"
+                                BorderBrush="#F0D0D0"
+                                BorderThickness="1"
+                                CornerRadius="4"
+                                Padding="12,8"
+                                Margin="0,0,0,16">
+                            <StackPanel>
+                                <TextBlock Text="• Only Standard TCP/IP ports can be removed." FontSize="11" Foreground="#666666" Margin="0,0,0,2" />
+                                <TextBlock Text="• Ports in use by any printer queue cannot be removed." FontSize="11" Foreground="#666666" Margin="0,0,0,2" />
+                                <TextBlock Text="• No printer queues, drivers, or print jobs will be modified." FontSize="11" Foreground="#666666" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Analyzing Progress Indicator -->
+                        <StackPanel Visibility="{Binding IsAnalyzingRemovePort, Converter={StaticResource BoolToVis}}" Margin="0,0,0,10">
+                            <ProgressBar IsIndeterminate="True" Height="2" Foreground="#A80000" Background="#E5E5E5" BorderThickness="0" Margin="0,0,0,4" />
+                            <TextBlock Text="Inspecting port configuration and queue references..." FontSize="11" Foreground="#666666" FontStyle="Italic" />
+                        </StackPanel>
+
+                        <!-- Actions (Step 1) -->
+                        <DockPanel LastChildFill="False">
+                            <Button DockPanel.Dock="Right"
+                                    Content="Analyze / Continue"
+                                    Command="{Binding AnalyzeRemovePortCommand}"
+                                    IsEnabled="{Binding CanAnalyzeRemovePort}"
+                                    Style="{StaticResource RefreshButtonStyle}"
+                                    Margin="8,0,0,0" />
+                            <Button DockPanel.Dock="Right"
+                                    Content="Cancel"
+                                    Command="{Binding CancelRemovePortCommand}"
+                                    Style="{StaticResource CancelButtonStyle}" />
+                        </DockPanel>
+                    </StackPanel>
+
+                    <!-- Step 2: Confirmation / Plan Review (Visibility = IsRemovePortConfirming) -->
+                    <StackPanel Visibility="{Binding IsRemovePortConfirming, Converter={StaticResource BoolToVis}}">
+                        <!-- Modal Header -->
+                        <DockPanel LastChildFill="True" Margin="0,0,0,10">
+                            <Button DockPanel.Dock="Right"
+                                    Content="✕"
+                                    Command="{Binding CancelRemovePortCommand}"
+                                    Background="Transparent"
+                                    BorderThickness="0"
+                                    Foreground="#777777"
+                                    FontSize="13"
+                                    FontWeight="Bold"
+                                    Padding="4,2"
+                                    Cursor="Hand"
+                                    VerticalAlignment="Top" />
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="Confirm Port Removal"
+                                           FontSize="15"
+                                           FontWeight="SemiBold"
+                                           Foreground="#A80000" />
+                                <TextBlock Text="Review the safety assessment and port configuration before deletion."
+                                           FontSize="11.5"
+                                           Foreground="#555555"
+                                           Margin="0,2,0,0" />
+                            </StackPanel>
+                        </DockPanel>
+
+                        <!-- Port Removal Error Banner (if Apply failed) -->
+                        <Border Background="#FDE7E9"
+                                BorderBrush="#E8A0A0"
+                                BorderThickness="1"
+                                CornerRadius="3"
+                                Padding="10,6"
+                                Margin="0,0,0,12"
+                                Visibility="{Binding HasRemovePortError, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="{Binding RemovePortErrorMessage}"
+                                       FontSize="11.5"
+                                       Foreground="#A80000"
+                                       TextWrapping="Wrap" />
+                        </Border>
+
+                        <!-- In-Use Blocker Warning Banner (if CanApply is false) -->
+                        <Border Background="#FDE7E9"
+                                BorderBrush="#E8A0A0"
+                                BorderThickness="1"
+                                CornerRadius="4"
+                                Padding="12,10"
+                                Margin="0,0,0,12"
+                                Visibility="{Binding PendingPortRemovalPlan.CanApply, Converter={StaticResource InverseBoolToVis}}">
+                            <StackPanel>
+                                <TextBlock Text="⚠️ Cannot Remove Port: In Use"
+                                           FontWeight="SemiBold"
+                                           FontSize="12"
+                                           Foreground="#A80000"
+                                           Margin="0,0,0,4" />
+                                <TextBlock Text="{Binding PendingPortRemovalPlan.Assessment}"
+                                           FontSize="11.5"
+                                           Foreground="#333333"
+                                           TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Port Details Card -->
+                        <Border Background="#F9F9FB"
+                                BorderBrush="#E5E5E9"
+                                BorderThickness="1"
+                                CornerRadius="4"
+                                Padding="12,10"
+                                Margin="0,0,0,12">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+
+                                <TextBlock Grid.Row="0" Grid.Column="0" Text="Port Name:" FontWeight="SemiBold" FontSize="11" Foreground="#555555" Margin="0,2,12,2" />
+                                <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding PendingPortRemovalPlan.PortName}" FontWeight="SemiBold" FontSize="11" Foreground="#111111" Margin="0,2,0,2" />
+
+                                <TextBlock Grid.Row="1" Grid.Column="0" Text="Monitor:" FontWeight="SemiBold" FontSize="11" Foreground="#555555" Margin="0,2,12,2" />
+                                <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding PendingPortRemovalPlan.MonitorName}" FontSize="11" Foreground="#222222" Margin="0,2,0,2" />
+
+                                <TextBlock Grid.Row="2" Grid.Column="0" Text="Target IP / Host:" FontWeight="SemiBold" FontSize="11" Foreground="#555555" Margin="0,2,12,2" />
+                                <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding PendingPortRemovalPlan.EffectiveConfiguration.HostAddress, TargetNullValue='Unknown'}" FontSize="11" Foreground="#222222" Margin="0,2,0,2" />
+
+                                <TextBlock Grid.Row="3" Grid.Column="0" Text="TCP Port:" FontWeight="SemiBold" FontSize="11" Foreground="#555555" Margin="0,2,12,2" />
+                                <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding PendingPortRemovalPlan.EffectiveConfiguration.PortNumber, TargetNullValue='Unknown'}" FontSize="11" Foreground="#222222" Margin="0,2,0,2" />
+
+                                <TextBlock Grid.Row="4" Grid.Column="0" Text="In Use by Queues:" FontWeight="SemiBold" FontSize="11" Foreground="#555555" Margin="0,2,12,2" />
+                                <TextBlock Grid.Row="4" Grid.Column="1" Text="{Binding PendingPortRemovalPlan.IsInUse, Converter={StaticResource BoolToVis}, ConverterParameter='Yes', FallbackValue='None'}" FontSize="11" Foreground="#222222" Margin="0,2,0,2" />
+
+                                <TextBlock Grid.Row="5" Grid.Column="0" Text="Status:" FontWeight="SemiBold" FontSize="11" Foreground="#555555" Margin="0,2,12,2" />
+                                <TextBlock Grid.Row="5" Grid.Column="1" Text="{Binding PendingPortRemovalPlan.Assessment}" FontSize="11" Foreground="#222222" TextWrapping="Wrap" Margin="0,2,0,2" />
+                            </Grid>
+                        </Border>
+
+                        <!-- Scope Disclosures / Warnings -->
+                        <Border Background="#FFF8F8"
+                                BorderBrush="#F0D0D0"
+                                BorderThickness="1"
+                                CornerRadius="4"
+                                Padding="12,8"
+                                Margin="0,0,0,14">
+                            <StackPanel>
+                                <TextBlock Text="• WHAT WILL BE REMOVED: Windows Standard TCP/IP printer port"
+                                           FontSize="11"
+                                           Foreground="#A80000"
+                                           FontWeight="SemiBold"
+                                           Margin="0,0,0,2" />
+                                <TextBlock Text="• WHAT WILL NOT BE REMOVED: Printer drivers, printer queues, print jobs"
+                                           FontSize="11"
+                                           Foreground="#555555"
+                                           Margin="0,0,0,2" />
+                                <TextBlock Text="• ROLLBACK: Not available automatically (irreversible)"
+                                           FontSize="11"
+                                           Foreground="#555555"
+                                           Margin="0,0,0,2" />
+                                <TextBlock Text="• PERMISSION: Administrative permissions may be required"
+                                           FontSize="11"
+                                           FontWeight="Medium"
+                                           Foreground="#555555" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Removing Progress Indicator -->
+                        <StackPanel Visibility="{Binding IsRemovingPort, Converter={StaticResource BoolToVis}}" Margin="0,0,0,10">
+                            <ProgressBar IsIndeterminate="True" Height="2" Foreground="#A80000" Background="#E5E5E5" BorderThickness="0" Margin="0,0,0,4" />
+                            <TextBlock Text="Deleting port from Windows Print Spooler and verifying removal..." FontSize="11" Foreground="#666666" FontStyle="Italic" />
+                        </StackPanel>
+
+                        <!-- Actions (Step 2) -->
+                        <DockPanel LastChildFill="False">
+                            <Button DockPanel.Dock="Right"
+                                    Content="Remove TCP/IP Port"
+                                    Command="{Binding ConfirmRemovePortCommand}"
+                                    IsEnabled="{Binding PendingPortRemovalPlan.CanApply}"
+                                    Style="{StaticResource DestructiveButtonStyle}"
+                                    Margin="8,0,0,0" />
+                            <Button DockPanel.Dock="Right"
+                                    Content="Back"
+                                    Command="{Binding BackToRemovePortInputsCommand}"
+                                    IsEnabled="{Binding IsRemovingPort, Converter={StaticResource InverseBoolToVis}}"
+                                    Style="{StaticResource CancelButtonStyle}"
+                                    Margin="8,0,0,0" />
+                            <Button DockPanel.Dock="Right"
+                                    Content="Cancel"
+                                    Command="{Binding CancelRemovePortCommand}"
+                                    IsEnabled="{Binding IsRemovingPort, Converter={StaticResource InverseBoolToVis}}"
                                     Style="{StaticResource CancelButtonStyle}" />
                         </DockPanel>
                     </StackPanel>

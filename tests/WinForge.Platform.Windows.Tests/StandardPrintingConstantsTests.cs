@@ -195,6 +195,12 @@ public sealed class StandardPrintingConstantsTests
         Assert.Equal((nint)128, System.Runtime.InteropServices.Marshal.OffsetOf<Native.DELETE_PORT_DATA_1>(nameof(Native.DELETE_PORT_DATA_1.Reserved)));
         Assert.Equal((nint)228, System.Runtime.InteropServices.Marshal.OffsetOf<Native.DELETE_PORT_DATA_1>(nameof(Native.DELETE_PORT_DATA_1.dwVersion)));
         Assert.Equal((nint)232, System.Runtime.InteropServices.Marshal.OffsetOf<Native.DELETE_PORT_DATA_1>(nameof(Native.DELETE_PORT_DATA_1.dwReserved)));
+
+        // MONITOR_INFO_2 (3 pointer fields: pName, pEnvironment, pDLLName)
+        Assert.Equal(IntPtr.Size * 3, System.Runtime.InteropServices.Marshal.SizeOf<Native.MONITOR_INFO_2>());
+        Assert.Equal((nint)0, System.Runtime.InteropServices.Marshal.OffsetOf<Native.MONITOR_INFO_2>(nameof(Native.MONITOR_INFO_2.pName)));
+        Assert.Equal((nint)IntPtr.Size, System.Runtime.InteropServices.Marshal.OffsetOf<Native.MONITOR_INFO_2>(nameof(Native.MONITOR_INFO_2.pEnvironment)));
+        Assert.Equal((nint)(IntPtr.Size * 2), System.Runtime.InteropServices.Marshal.OffsetOf<Native.MONITOR_INFO_2>(nameof(Native.MONITOR_INFO_2.pDLLName)));
     }
 
     [Theory]

@@ -106,6 +106,14 @@ internal struct MONITOR_INFO_1
 }
 
 [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+internal struct MONITOR_INFO_2
+{
+    public IntPtr pName;
+    public IntPtr pEnvironment;
+    public IntPtr pDLLName;
+}
+
+[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
 internal struct PORT_DATA_1
 {
     [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)]

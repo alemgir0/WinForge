@@ -365,17 +365,11 @@ public sealed class WindowsTcpIpPrinterPortCreationProvider : ITcpIpPrinterPortC
         return (isVerified, verifiedConfig);
     }
 
-    /// <summary>
-    /// Internal helper used exclusively for controlled integration-test cleanup.
-    /// Not exposed to general user-facing workflows or automatic rollback.
-    /// </summary>
-    internal static bool DeletePortInternal(string portName, out string? errorMessage)
+    internal static (bool Success, string? ErrorMessage, int Win32Error, uint PdwStatus) DeletePortCore(string portName)
     {
-        errorMessage = null;
         if (string.IsNullOrWhiteSpace(portName))
         {
-            errorMessage = "Port name cannot be empty.";
-            return false;
+            return (false, "Port name cannot be empty.", 0, 0);
         }
 
         var defaults = new PRINTER_DEFAULTS
@@ -388,8 +382,11 @@ public sealed class WindowsTcpIpPrinterPortCreationProvider : ITcpIpPrinterPortC
         if (!WinSpoolNative.OpenPrinter(XcvMonitorEndpoint, out SafePrinterHandle hMonitor, in defaults) || hMonitor.IsInvalid)
         {
             int openError = Marshal.GetLastPInvokeError();
-            errorMessage = $"Failed to open monitor for deletion: Win32 error {openError}.";
-            return false;
+            string openMsg = openError == 5
+                ? "Access is denied (Win32 error 5). Administrative permissions are required to manage Standard TCP/IP printer ports."
+                : new Win32Exception(openError).Message;
+
+            return (false, $"Failed to open Standard TCP/IP Port Monitor for deletion: {openMsg} (Win32 error {openError}).", openError, 0);
         }
 
         using (hMonitor)
@@ -420,23 +417,36 @@ public sealed class WindowsTcpIpPrinterPortCreationProvider : ITcpIpPrinterPortC
                 if (!xcvSuccess)
                 {
                     int xcvError = Marshal.GetLastPInvokeError();
-                    errorMessage = $"XcvData DeletePort failed with Win32 error {xcvError}.";
-                    return false;
+                    return (false, $"Communication with Standard TCP/IP Port Monitor failed: {new Win32Exception(xcvError).Message} (Win32 error {xcvError}).", xcvError, 0);
                 }
 
                 if (pdwStatus != WinSpoolNative.ERROR_SUCCESS)
                 {
-                    errorMessage = $"DeletePort rejected by TCPMON with status {pdwStatus}.";
-                    return false;
+                    string statusMsg = pdwStatus == 5
+                        ? "Access is denied (Win32 error 5). Administrative permissions are required to remove a Standard TCP/IP printer port."
+                        : new Win32Exception((int)pdwStatus).Message;
+
+                    return (false, $"Standard TCP/IP Port Monitor rejected port deletion: {statusMsg} (Error code {pdwStatus}).", 0, pdwStatus);
                 }
 
-                return true;
+                return (true, null, 0, WinSpoolNative.ERROR_SUCCESS);
             }
             finally
             {
                 Marshal.FreeHGlobal(pDeleteData);
             }
         }
+    }
+
+    /// <summary>
+    /// Internal helper used exclusively for controlled integration-test cleanup.
+    /// Not exposed to general user-facing workflows or automatic rollback.
+    /// </summary>
+    internal static bool DeletePortInternal(string portName, out string? errorMessage)
+    {
+        var (success, msg, _, _) = DeletePortCore(portName);
+        errorMessage = msg;
+        return success;
     }
 
     /// <summary>
@@ -582,7 +592,7 @@ public sealed class WindowsTcpIpPrinterPortCreationProvider : ITcpIpPrinterPortC
         return results.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
     }
 
-    private static IReadOnlyList<ExistingPortInfo> EnumerateExistingPortsCore()
+    internal static IReadOnlyList<ExistingPortInfo> EnumerateExistingPortsCore()
     {
         var results = new List<ExistingPortInfo>();
         uint level = 2;

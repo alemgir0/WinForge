@@ -1,0 +1,424 @@
+{
+  "tests": [
+    {
+      "testName": "WinForge.Platform.Windows.Tests.WindowsSecureStagingSecurityIntegrationTests.RealFileIdentityAndSharing_ReadPinBlocksWritesDeletesAndRenames",
+      "expected": "Run only with validated VM/fixture/token prerequisites",
+      "additionalMissingPrerequisites": [
+        "Explicit disposable-VM assertion",
+        "Protected isolated lab marker/scratch",
+        "Already elevated fixture runner",
+        "Independent process token / genuine linked token where required"
+      ],
+      "testEnvironment": "Disposable VM not supplied",
+      "skipReason": "NotExecuted: WINFORGE_RUN_STAGING_SECURITY_TESTS=1 is required; no adversarial operation was attempted.",
+      "tokenIdentity": null,
+      "actionAttempted": false,
+      "before": null,
+      "after": null,
+      "win32Error": null,
+      "actual": "Skip",
+      "result": "NotExecuted"
+    },
+    {
+      "testName": "WinForge.Platform.Windows.Tests.WindowsSecureStagingSecurityIntegrationTests.SeparateStandardUserAccountAdversarialFixture_NotProvisioned",
+      "expected": "Run only with validated VM/fixture/token prerequisites",
+      "additionalMissingPrerequisites": [
+        "Explicit disposable-VM assertion",
+        "Protected isolated lab marker/scratch",
+        "Already elevated fixture runner",
+        "Independent process token / genuine linked token where required"
+      ],
+      "testEnvironment": "Disposable VM not supplied",
+      "skipReason": "NotExecuted: WINFORGE_RUN_STAGING_SECURITY_TESTS=1 is required; no adversarial operation was attempted.",
+      "tokenIdentity": null,
+      "actionAttempted": false,
+      "before": null,
+      "after": null,
+      "win32Error": null,
+      "actual": "Skip",
+      "result": "NotExecuted"
+    },
+    {
+      "testName": "WinForge.Platform.Windows.Tests.WindowsSecureStagingSecurityIntegrationTests.RealProtectedCreationCopyRevalidationAndOwnedCleanup",
+      "expected": "Run only with validated VM/fixture/token prerequisites",
+      "additionalMissingPrerequisites": [
+        "Explicit disposable-VM assertion",
+        "Protected isolated lab marker/scratch",
+        "Already elevated fixture runner",
+        "Independent process token / genuine linked token where required"
+      ],
+      "testEnvironment": "Disposable VM not supplied",
+      "skipReason": "NotExecuted: WINFORGE_RUN_STAGING_SECURITY_TESTS=1 is required; no adversarial operation was attempted.",
+      "tokenIdentity": null,
+      "actionAttempted": false,
+      "before": null,
+      "after": null,
+      "win32Error": null,
+      "actual": "Skip",
+      "result": "NotExecuted"
+    },
+    {
+      "testName": "WinForge.Platform.Windows.Tests.WindowsSecureStagingSecurityIntegrationTests.RealUserWritableTemporaryRoot_IsRejectedWithoutRepair",
+      "expected": "Run only with validated VM/fixture/token prerequisites",
+      "additionalMissingPrerequisites": [
+        "Explicit disposable-VM assertion",
+        "Protected isolated lab marker/scratch",
+        "Already elevated fixture runner",
+        "Independent process token / genuine linked token where required"
+      ],
+      "testEnvironment": "Disposable VM not supplied",
+      "skipReason": "NotExecuted: WINFORGE_RUN_STAGING_SECURITY_TESTS=1 is required; no adversarial operation was attempted.",
+      "tokenIdentity": null,
+      "actionAttempted": false,
+      "before": null,
+      "after": null,
+      "win32Error": null,
+      "actual": "Skip",
+      "result": "NotExecuted"
+    },
+    {
+      "testName": "WinForge.Platform.Windows.Tests.WindowsSecureStagingSecurityIntegrationTests.RestrictedCurrentUserToken_CannotWriteDeleteRenameOrReplaceProtectedDirectories",
+      "expected": "Run only with validated VM/fixture/token prerequisites",
+      "additionalMissingPrerequisites": [
+        "Explicit disposable-VM assertion",
+        "Protected isolated lab marker/scratch",
+        "Already elevated fixture runner",
+        "Independent process token / genuine linked token where required"
+      ],
+      "testEnvironment": "Disposable VM not supplied",
+      "skipReason": "NotExecuted: WINFORGE_RUN_STAGING_SECURITY_TESTS=1 is required; no adversarial operation was attempted.",
+      "tokenIdentity": null,
+      "actionAttempted": false,
+      "before": null,
+      "after": null,
+      "win32Error": null,
+      "actual": "Skip",
+      "result": "NotExecuted"
+    },
+    {
+      "testName": "WinForge.Platform.Windows.Tests.WindowsSecureStagingSecurityIntegrationTests.IsolatedTrustedSignerPolicy_GenuineLinkedTokenCannotExploitOwnerRights",
+      "expected": "Run only with validated VM/fixture/token prerequisites",
+      "additionalMissingPrerequisites": [
+        "Explicit disposable-VM assertion",
+        "Protected isolated lab marker/scratch",
+        "Already elevated fixture runner",
+        "Independent process token / genuine linked token where required"
+      ],
+      "testEnvironment": "Disposable VM not supplied",
+      "skipReason": "NotExecuted: WINFORGE_RUN_STAGING_SECURITY_TESTS=1 is required; no adversarial operation was attempted.",
+      "tokenIdentity": null,
+      "actionAttempted": false,
+      "before": null,
+      "after": null,
+      "win32Error": null,
+      "actual": "Skip",
+      "result": "NotExecuted"
+    },
+    {
+      "testName": "WinForge.Platform.Windows.Tests.WindowsSecureStagingSecurityIntegrationTests.RealHardlinkAlias_IsDetectedThroughHandleMetadata",
+      "expected": "Run only with validated VM/fixture/token prerequisites",
+      "additionalMissingPrerequisites": [
+        "Explicit disposable-VM assertion",
+        "Protected isolated lab marker/scratch",
+        "Already elevated fixture runner",
+        "Independent process token / genuine linked token where required"
+      ],
+      "testEnvironment": "Disposable VM not supplied",
+      "skipReason": "NotExecuted: WINFORGE_RUN_STAGING_SECURITY_TESTS=1 is required; no adversarial operation was attempted.",
+      "tokenIdentity": null,
+      "actionAttempted": false,
+      "before": null,
+      "after": null,
+      "win32Error": null,
+      "actual": "Skip",
+      "result": "NotExecuted"
+    },
+    {
+      "testName": "WinForge.Platform.Windows.Tests.WindowsSecureStagingSecurityIntegrationTests.RealSymlinkedStagingRoot_IsRejected",
+      "expected": "Run only with validated VM/fixture/token prerequisites",
+      "additionalMissingPrerequisites": [
+        "Explicit disposable-VM assertion",
+        "Protected isolated lab marker/scratch",
+        "Already elevated fixture runner",
+        "Independent process token / genuine linked token where required"
+      ],
+      "testEnvironment": "Disposable VM not supplied",
+      "skipReason": "NotExecuted: WINFORGE_RUN_STAGING_SECURITY_TESTS=1 is required; no adversarial operation was attempted.",
+      "tokenIdentity": null,
+      "actionAttempted": false,
+      "before": null,
+      "after": null,
+      "win32Error": null,
+      "actual": "Skip",
+      "result": "NotExecuted"
+    },
+    {
+      "testName": "WinForge.Platform.Windows.Tests.WindowsSecureStagingSecurityIntegrationTests.IsolatedTrustedSignerPolicy_IndependentStandardUserCannotModifyOrRedirect",
+      "expected": "Run only with validated VM/fixture/token prerequisites",
+      "additionalMissingPrerequisites": [
+        "Explicit disposable-VM assertion",
+        "Protected isolated lab marker/scratch",
+        "Already elevated fixture runner",
+        "Independent process token / genuine linked token where required"
+      ],
+      "testEnvironment": "Disposable VM not supplied",
+      "skipReason": "NotExecuted: WINFORGE_RUN_STAGING_SECURITY_TESTS=1 is required; no adversarial operation was attempted.",
+      "tokenIdentity": null,
+      "actionAttempted": false,
+      "before": null,
+      "after": null,
+      "win32Error": null,
+      "actual": "Skip",
+      "result": "NotExecuted"
+    }
+  ],
+  "vmSecurity": {
+    "passed": 0,
+    "failed": 0,
+    "skipped": 9,
+    "total": 9,
+    "operationsAttempted": 0
+  },
+  "harnessDecisions": {
+    "allPassed": true,
+    "readOnlyTokenObservation": 1,
+    "syntheticDecisionCases": 39
+  },
+  "readOnlyRegressions": {
+    "passed": 4,
+    "failed": 0,
+    "skipped": 0,
+    "total": 4
+  },
+  "launchReview": {
+    "testName": null,
+    "expected": "Document limitations and retain disabled execution",
+    "before": null,
+    "environment": "Documentation review",
+    "installerExecuted": false,
+    "action": "Assess remaining CreateProcess/msiexec path reopening, environment, DLL/dependency risks",
+    "tokenClassification": null,
+    "after": null,
+    "win32Error": null,
+    "actual": "Documented in MILESTONE_040A1_REPORT.md section 7",
+    "result": "ReviewOnly"
+  },
+  "defaultSuite": {
+    "passed": 856,
+    "failed": 0,
+    "skipped": 53,
+    "total": 909
+  },
+  "environment": {
+    "runnerElevationType": 3,
+    "actorSid": null,
+    "independentAccountPidConfigured": false,
+    "vmAssertionConfigured": false,
+    "filesystemUnderTest": null,
+    "fixtureRootConfigured": false,
+    "runnerIntegrityRid": 8192,
+    "disposableVmProvided": false,
+    "windowsVersion": "10.0.26200.0",
+    "runnerSidRecord": "Ignored local TestResults/M040A1/runner-context.json; not published",
+    "runnerElevated": false,
+    "independentAccountSidConfigured": false,
+    "vmIdentityProof": "No cryptographic VM attestation; operator assertion required",
+    "runnerTokenType": 1
+  },
+  "requirements": [
+    {
+      "id": 1,
+      "win32Error": null,
+      "fileIdentityAfter": null,
+      "expected": "Validated VM execution; denied unauthorized access and unchanged identity/hash/security",
+      "testNames": [
+        "RealProtectedCreationCopyRevalidationAndOwnedCleanup"
+      ],
+      "requirement": "Elevated protected staging / creation-time DACL",
+      "environment": "NotProvidedDisposableVM",
+      "hashAfter": null,
+      "skipReason": "Required disposable VM/fixture/token prerequisites absent",
+      "hashBefore": null,
+      "fileIdentityBefore": null,
+      "result": "Skip",
+      "actual": "NotExecuted",
+      "tokenClassification": "NotObtained",
+      "action": "Not attempted; see test implementation for native operations and positive controls"
+    },
+    {
+      "id": 2,
+      "win32Error": null,
+      "fileIdentityAfter": null,
+      "expected": "Validated VM execution; denied unauthorized access and unchanged identity/hash/security",
+      "testNames": [
+        "RealProtectedCreationCopyRevalidationAndOwnedCleanup",
+        "RestrictedCurrentUserToken_CannotWriteDeleteRenameOrReplaceProtectedDirectories"
+      ],
+      "requirement": "DACL and ownership / OWNER RIGHTS",
+      "environment": "NotProvidedDisposableVM",
+      "hashAfter": null,
+      "skipReason": "Required disposable VM/fixture/token prerequisites absent",
+      "hashBefore": null,
+      "fileIdentityBefore": null,
+      "result": "Skip",
+      "actual": "NotExecuted",
+      "tokenClassification": "NotObtained",
+      "action": "Not attempted; see test implementation for native operations and positive controls"
+    },
+    {
+      "id": 3,
+      "win32Error": null,
+      "fileIdentityAfter": null,
+      "expected": "Validated VM execution; denied unauthorized access and unchanged identity/hash/security",
+      "testNames": [
+        "SeparateStandardUserAccountAdversarialFixture_NotProvisioned"
+      ],
+      "requirement": "Independent standard-user modifications",
+      "environment": "NotProvidedDisposableVM",
+      "hashAfter": null,
+      "skipReason": "Required disposable VM/fixture/token prerequisites absent",
+      "hashBefore": null,
+      "fileIdentityBefore": null,
+      "result": "Skip",
+      "actual": "NotExecuted",
+      "tokenClassification": "NotObtained",
+      "action": "Not attempted; see test implementation for native operations and positive controls"
+    },
+    {
+      "id": 4,
+      "win32Error": null,
+      "fileIdentityAfter": null,
+      "expected": "Validated VM execution; denied unauthorized access and unchanged identity/hash/security",
+      "testNames": [
+        "RestrictedCurrentUserToken_CannotWriteDeleteRenameOrReplaceProtectedDirectories"
+      ],
+      "requirement": "Genuine same-user limited UAC token",
+      "environment": "NotProvidedDisposableVM",
+      "hashAfter": null,
+      "skipReason": "Required disposable VM/fixture/token prerequisites absent",
+      "hashBefore": null,
+      "fileIdentityBefore": null,
+      "result": "Skip",
+      "actual": "NotExecuted",
+      "tokenClassification": "NotObtained",
+      "action": "Not attempted; see test implementation for native operations and positive controls"
+    },
+    {
+      "id": 5,
+      "win32Error": null,
+      "fileIdentityAfter": null,
+      "expected": "Validated VM execution; denied unauthorized access and unchanged identity/hash/security",
+      "testNames": [
+        "SeparateStandardUserAccountAdversarialFixture_NotProvisioned",
+        "RestrictedCurrentUserToken_CannotWriteDeleteRenameOrReplaceProtectedDirectories"
+      ],
+      "requirement": "File and directory replacement / delete-child",
+      "environment": "NotProvidedDisposableVM",
+      "hashAfter": null,
+      "skipReason": "Required disposable VM/fixture/token prerequisites absent",
+      "hashBefore": null,
+      "fileIdentityBefore": null,
+      "result": "Skip",
+      "actual": "NotExecuted",
+      "tokenClassification": "NotObtained",
+      "action": "Not attempted; see test implementation for native operations and positive controls"
+    },
+    {
+      "id": 6,
+      "win32Error": null,
+      "fileIdentityAfter": null,
+      "expected": "Validated VM execution; denied unauthorized access and unchanged identity/hash/security",
+      "testNames": [
+        "RealSymlinkedStagingRoot_IsRejected",
+        "RealHardlinkAlias_IsDetectedThroughHandleMetadata",
+        "SeparateStandardUserAccountAdversarialFixture_NotProvisioned"
+      ],
+      "requirement": "Reparse / hardlink controls",
+      "environment": "NotProvidedDisposableVM",
+      "hashAfter": null,
+      "skipReason": "Required disposable VM/fixture/token prerequisites absent",
+      "hashBefore": null,
+      "fileIdentityBefore": null,
+      "result": "Skip",
+      "actual": "NotExecuted",
+      "tokenClassification": "NotObtained",
+      "action": "Not attempted; see test implementation for native operations and positive controls"
+    },
+    {
+      "id": 7,
+      "win32Error": null,
+      "fileIdentityAfter": null,
+      "expected": "Validated VM execution; denied unauthorized access and unchanged identity/hash/security",
+      "testNames": [
+        "RealFileIdentityAndSharing_ReadPinBlocksWritesDeletesAndRenames",
+        "RealProtectedCreationCopyRevalidationAndOwnedCleanup"
+      ],
+      "requirement": "Identity and SHA-256 continuity",
+      "environment": "NotProvidedDisposableVM",
+      "hashAfter": null,
+      "skipReason": "Required disposable VM/fixture/token prerequisites absent",
+      "hashBefore": null,
+      "fileIdentityBefore": null,
+      "result": "Skip",
+      "actual": "NotExecuted",
+      "tokenClassification": "NotObtained",
+      "action": "Not attempted; see test implementation for native operations and positive controls"
+    },
+    {
+      "id": 8,
+      "win32Error": null,
+      "fileIdentityAfter": null,
+      "expected": "Validated VM execution; denied unauthorized access and unchanged identity/hash/security",
+      "testNames": [
+        "IsolatedTrustedSignerPolicy_IndependentStandardUserCannotModifyOrRedirect",
+        "IsolatedTrustedSignerPolicy_GenuineLinkedTokenCannotExploitOwnerRights"
+      ],
+      "requirement": "Isolated trusted-signer policy access",
+      "environment": "NotProvidedDisposableVM",
+      "hashAfter": null,
+      "skipReason": "Required disposable VM/fixture/token prerequisites absent",
+      "hashBefore": null,
+      "fileIdentityBefore": null,
+      "result": "Skip",
+      "actual": "NotExecuted",
+      "tokenClassification": "NotObtained",
+      "action": "Not attempted; see test implementation for native operations and positive controls"
+    },
+    {
+      "id": 9,
+      "win32Error": null,
+      "fileIdentityAfter": null,
+      "expected": "Validated VM execution; denied unauthorized access and unchanged identity/hash/security",
+      "testNames": [
+        "RealProtectedCreationCopyRevalidationAndOwnedCleanup"
+      ],
+      "requirement": "Exact owned-resource cleanup",
+      "environment": "NotProvidedDisposableVM",
+      "hashAfter": null,
+      "skipReason": "Required disposable VM/fixture/token prerequisites absent",
+      "hashBefore": null,
+      "fileIdentityBefore": null,
+      "result": "Skip",
+      "actual": "NotExecuted",
+      "tokenClassification": "NotObtained",
+      "action": "Not attempted; see test implementation for native operations and positive controls"
+    }
+  ],
+  "milestone": "040A.1",
+  "securityAcceptance": "SecurityBoundaryPartial",
+  "schemaVersion": 1,
+  "deploymentExecution": "Disabled",
+  "classification": {
+    "BlockedMeaning": "No executed adversarial vulnerability finding; absence of execution is not proof",
+    "SecurityBoundaryBlocked": false,
+    "UnitTestsPassed": true,
+    "WindowsIntegrationPassed": true,
+    "SecurityBoundaryProven": false,
+    "WindowsIntegrationScope": "Read-only integrations and token observation only",
+    "AdversarialAccessTestsPassed": false,
+    "SecurityBoundaryPartial": true,
+    "NotExecuted": true
+  },
+  "date": "2026-11-06",
+  "schemaType": "WinForge.StagingSecurityAcceptanceEvidence"
+}

@@ -1,6 +1,7 @@
 using WinForge.App.Tests.Fakes;
 using WinForge.App.ViewModels;
 using WinForge.Modules.Printers;
+using WinForge.Modules.Apps;
 
 namespace WinForge.App.Tests.ViewModels;
 
@@ -20,7 +21,17 @@ public sealed class MainWindowViewModelTests
         var jobInspectorService = new PrinterJobInspectorService(jobMonitor);
         var a4Service = new PrinterA4RemediationService(a4Provider);
         var printersVm = new PrintersViewModel(inventoryService);
-        return new MainWindowViewModel(printersVm, detailsService, diagnosticPrintService, jobInspectorService, a4Service);
+        var appsVm = new AppsViewModel(new InstalledApplicationInventoryService(new FakeInstalledApplicationInventoryProvider()));
+        return new MainWindowViewModel(printersVm, detailsService, diagnosticPrintService, jobInspectorService, a4Service, appsVm);
+    }
+
+    [Fact]
+    public void AppsNavigation_UsesInstalledInventoryViewModel()
+    {
+        var vm = CreateViewModel();
+        vm.SelectNavigationItem(vm.TopNavigationItems.Single(item => item.Title == "Apps"));
+        Assert.IsType<AppsViewModel>(vm.CurrentViewModel);
+        Assert.True(vm.SelectedNavigationItem.IsSelected);
     }
 
     [Fact]

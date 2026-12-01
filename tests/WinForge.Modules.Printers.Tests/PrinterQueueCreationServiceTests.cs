@@ -511,6 +511,8 @@ public sealed class PrinterQueueCreationServiceTests
             QueueAlreadyExists = false,
             PrintConfigurationResolved = true,
             CanApply = true,
+            PrintProcessor = "winprint",
+            DataType = "RAW",
             PlannedChanges =
             [
                 new RemediationPlanItem
@@ -541,6 +543,8 @@ public sealed class PrinterQueueCreationServiceTests
             QueueName = "Test Queue",
             DriverName = "Missing Driver",
             PortName = "PORTPROMPT:",
+            PrintProcessor = "winprint",
+            DataType = "RAW",
             DriverExists = false,
             PortExists = true,
             QueueAlreadyExists = false,
@@ -576,6 +580,8 @@ public sealed class PrinterQueueCreationServiceTests
             QueueName = "Test Queue",
             DriverName = "Microsoft Print To PDF",
             PortName = "Missing Port",
+            PrintProcessor = "winprint",
+            DataType = "RAW",
             DriverExists = true,
             PortExists = false,
             QueueAlreadyExists = false,
@@ -616,6 +622,8 @@ public sealed class PrinterQueueCreationServiceTests
             QueueAlreadyExists = true,
             PrintConfigurationResolved = true,
             CanApply = true,
+            PrintProcessor = "winprint",
+            DataType = "RAW",
             PlannedChanges =
             [
                 new RemediationPlanItem

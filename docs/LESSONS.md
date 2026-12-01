@@ -1,0 +1,46 @@
+# WinForge Engineering Lessons
+
+Persistent, deduplicated lessons captured via `winforge-aar` at meaningful
+engineering checkpoints. Read relevant entries before starting related work.
+Unconfirmed hypotheses must remain labeled as uncertainty and must never
+weaken security invariants or acceptance gates.
+
+## 2026-11-13 -- Request FILE_LIST_DIRECTORY (0x20081) on staging directory guard handles, never metadata-only access (0x20080).
+- **Expected:** Holding a directory handle opened with `READ_CONTROL | FILE_READ_ATTRIBUTES` (`0x20080`) and read/write sharing (`3`, no delete share) would block parent directory rename with Win32 error `32`.
+- **Actual:** Metadata-only directory access did not establish a delete-sharing reservation on tested Windows/NTFS; unpinned child directories could still be renamed, while a pinned child file masked the defect by causing `MoveFileExW` to fail with Win32 error `5` even though direct `DELETE` open succeeded.
+- **Root Cause / Uncertainty:** Windows share-access enforcement (`IoCheckLinkShareAccess`) requires data/list access (`FILE_LIST_DIRECTORY`), not metadata-only attributes. Local reproduction confirmed `0x20081` yields `32` for both direct `DELETE` open and `MoveFileExW`; real disposable-VM confirmation remains pending.
+- **Preventive Rule:** Request FILE_LIST_DIRECTORY (0x20081) on staging directory guard handles, never metadata-only access (0x20080).
+- **Files / Evidence:** `src/WinForge.Platform.Windows/Apps/WindowsSecureStagingFileSystem.cs`, `docs/MILESTONE_040A1_FAILURE_INVESTIGATION.md`
+- **Applicable Future Tasks:** win32-staging, security-guards, m040a1, file-interop
+
+## 2026-11-13 -- Use serialized restore and separate per-project TRX output for WinForge.slnx runs.
+- **Expected:** Default parallel `dotnet restore WinForge.slnx` and a single named `--logger trx;LogFileName=...` on the solution would succeed and retain all 5 test assemblies' results.
+- **Actual:** Parallel solution restore intermittently exited `1` with no diagnostic error, and a fixed solution-level TRX filename was overwritten by successive test projects so only the last assembly remained on disk.
+- **Root Cause / Uncertainty:** Concurrent restore contention and VSTest per-project logger reuse of identical filenames.
+- **Preventive Rule:** Use serialized restore (`dotnet restore WinForge.slnx --disable-parallel -m:1 -nr:false`) and separate per-project TRX output directories/filenames (`scripts/test-safe.ps1`).
+- **Files / Evidence:** `docs/MILESTONE_040A1_FAILURE_INVESTIGATION.md`, `scripts/test-safe.ps1`
+- **Applicable Future Tasks:** build, testing, ci-validation, trx-evidence
+
+## 2026-11-30 -- Use `C:\Program Files\PowerShell\7\pwsh.exe` inside the terminal sandbox and expect MSIX aliases (`winapp`, Store `pwsh`) to require unsandboxed operator approval.
+- **Expected:** Invoking `pwsh` and `winapp` via default PATH would execute directly inside the Windows terminal sandbox.
+- **Actual:** WindowsApps MSIX execution aliases (`AppData\Local\Microsoft\WindowsApps\*.exe`) failed with `The file cannot be accessed by the system` inside the sandbox, whereas the MSI-installed `C:\Program Files\PowerShell\7\pwsh.exe` (7.6.10) executed cleanly in the sandbox.
+- **Root Cause / Uncertainty:** Windows AppExecutionAlias reparse points under `%LOCALAPPDATA%\Microsoft\WindowsApps` are blocked by the Windows sandbox restriction boundary.
+- **Preventive Rule:** Invoke `C:\Program Files\PowerShell\7\pwsh.exe` for sandboxed PowerShell 7 script verification, and reserve unsandboxed operator-approved runs strictly for `winapp ui` or required network fetches.
+- **Files / Evidence:** `docs/DEVELOPMENT_ENVIRONMENT.md`
+- **Applicable Future Tasks:** sandbox, powershell, winapp-ui-testing, dev-tooling
+
+## 2026-11-30 -- Assert FileSystemInfo.Exists before testing FileAttributes bitmasks, and expect sandboxed shells to block workspace writes and mklink /J.
+- **Expected:** Running `dotnet test --no-build` inside the terminal sandbox would either pass all 856 safe tests or fail cleanly at junction creation when `mklink /J` is blocked.
+- **Actual:** Sandboxed `run_command` had read-only access to the workspace (`bin/`/`obj/`/`TestResults/` writes failed with `Access is denied`) and blocked `mklink /J` inside `%TEMP%`. In `OfflinePackageVerificationServiceTests.VerifyPackageAsync_DirectoryJunctionReparsePointEscape_RejectedAsCorrupted` (`:582-583`), `Assert.True((dirInfo.Attributes & FileAttributes.ReparsePoint) != 0)` falsely passed because `.NET` returns `(FileAttributes)(-1)` (`0xFFFFFFFF`) for non-existent paths, causing the test to fail later with `Expected: Corrupted, Actual: IntegrityOnly`. Outside the sandbox, all `856/856` safe tests passed.
+- **Root Cause / Uncertainty:** Windows terminal sandbox restrictions on workspace shell writes and NTFS reparse-point creation, combined with `.NET`'s `INVALID_FILE_ATTRIBUTES` (`-1`) sentinel on `FileSystemInfo.Attributes`.
+- **Preventive Rule:** Always assert `proc.ExitCode == 0` and `dirInfo.Exists` before checking `FileAttributes` bitmasks in tests; run full build/NTFS-junction/online-NuGet validation via operator shell or approved unsandboxed `scripts/validate.ps1`.
+- **Files / Evidence:** `tests/WinForge.Modules.Apps.Tests/OfflinePackageVerificationServiceTests.cs#L562-L591`, `docs/DEVELOPMENT_ENVIRONMENT.md`
+- **Applicable Future Tasks:** testing, security-tests, sandbox, ntfs-reparse
+
+## 2026-11-30 -- Guard optional properties in dotnet package list --format json under PowerShell StrictMode.
+- **Expected:** Under `Set-StrictMode -Version Latest`, iterating `$proj.frameworks` on `dotnet package list --vulnerable --include-transitive --format json` would cleanly report zero vulnerabilities.
+- **Actual:** `.NET 10` omits the `"frameworks"` key entirely on projects with zero vulnerable packages, causing `Set-StrictMode` to throw `The property 'frameworks' cannot be found on this object` and misclassify a clean live audit as `UNAVAILABLE`.
+- **Root Cause / Uncertainty:** Schema omission of empty `frameworks` arrays in NuGet's JSON output format.
+- **Preventive Rule:** Check `.PSObject.Properties['problems']`, `.PSObject.Properties['sources']`, and `.PSObject.Properties['frameworks']` explicitly when parsing `dotnet package list --format json` under StrictMode, and treat non-empty `problems` or missing `sources` as `UNAVAILABLE`.
+- **Files / Evidence:** `scripts/security-audit.ps1`
+- **Applicable Future Tasks:** security-audit, nuget, powershell, release-engineering

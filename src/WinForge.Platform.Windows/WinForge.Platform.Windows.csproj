@@ -3,14 +3,29 @@
   <ItemGroup>
     <ProjectReference Include="..\WinForge.Core\WinForge.Core.csproj" />
     <InternalsVisibleTo Include="WinForge.Platform.Windows.Tests" />
+    <PackageReference Include="Microsoft.WindowsPackageManager.ComInterop" Version="1.29.380" GeneratePathProperty="true" />
   </ItemGroup>
 
   <PropertyGroup>
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
+    <MicrosoftManagementDeployment-Platform Condition="$(RuntimeIdentifier.EndsWith('-x86')) or '$(Platform)' == 'x86'">x86</MicrosoftManagementDeployment-Platform>
+    <MicrosoftManagementDeployment-Platform Condition="$(RuntimeIdentifier.EndsWith('-arm64')) or '$(Platform)' == 'ARM64'">arm64</MicrosoftManagementDeployment-Platform>
+    <MicrosoftManagementDeployment-Platform Condition="'$(MicrosoftManagementDeployment-Platform)' == ''">x64</MicrosoftManagementDeployment-Platform>
     <UseWPF>true</UseWPF>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The official package copies its factory to this project only. Carry it to WPF/test/publish consumers. -->
+    <Content Include="$(PkgMicrosoft_WindowsPackageManager_ComInterop)\bin\win-$(MicrosoftManagementDeployment-Platform)\native\static\Microsoft.Management.Deployment.dll"
+             Link="Microsoft.Management.Deployment.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="$(PkgMicrosoft_WindowsPackageManager_ComInterop)\NOTICE.txt"
+             Link="WinGet-NOTICE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="$(PkgMicrosoft_WindowsPackageManager_ComInterop)\lib\uap10.0\Microsoft.Management.Deployment.winmd"
+             Link="Microsoft.Management.Deployment.winmd" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
 
 </Project>

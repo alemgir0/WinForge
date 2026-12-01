@@ -1,5 +1,7 @@
 using System.Windows;
 using WinForge.App.ViewModels;
+using WinForge.Modules.Apps;
+using WinForge.Platform.Windows.Apps;
 using WinForge.Modules.Printers;
 using WinForge.Platform.Windows.Printing;
 
@@ -39,7 +41,19 @@ public partial class App : Application
         var portRemovalService = new TcpIpPrinterPortRemovalService(portRemovalProvider);
 
         var printersVm = new PrintersViewModel(inventoryService, defaultPrinterService, removalService, creationService, portCreationService, networkCreationService, portRemovalService);
-        var mainVm = new MainWindowViewModel(printersVm, detailsService, diagnosticPrintService, jobInspectorService, a4RemediationService);
+        var appsVm = new AppsViewModel(
+            new InstalledApplicationInventoryService(new WindowsInstalledApplicationInventoryProvider()),
+            new PackageCatalogService(new WindowsWinGetCatalogProvider()),
+            new OfflineInventoryService(new WindowsOfflineInventoryStore()),
+            offlinePackageBuilderService: new OfflinePackageBuilderService(
+                new WindowsWinGetPackageCatalogResolver(),
+                new WindowsWinGetPackageDownloadClient(),
+                new WindowsOfflinePackageFileSystem()),
+            offlinePackageVerificationService: new OfflinePackageVerificationService(
+                new WindowsTrustedSignerPolicyProvider(),
+                new WindowsPackageSigner(),
+                new WindowsAuthenticodeInspector()));
+        var mainVm = new MainWindowViewModel(printersVm, detailsService, diagnosticPrintService, jobInspectorService, a4RemediationService, appsVm);
 
         var mainWindow = new MainWindow
         {

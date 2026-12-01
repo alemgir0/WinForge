@@ -207,3 +207,15 @@ Compiler warnings should be investigated rather than ignored.
 When a task is ambiguous in a way that can materially affect Windows state, ask before applying the risky interpretation.
 
 For routine implementation details with a safe and conventional choice, proceed and document the choice rather than repeatedly asking for confirmation.
+
+## Workspace References
+
+Consult these concise project-local guides rather than duplicating their details here:
+
+- Active state & blockers: [docs/DEVELOPMENT_TRACKER.md](docs/DEVELOPMENT_TRACKER.md)
+- Feature status (implementation vs acceptance): [docs/FEATURE_INVENTORY.md](docs/FEATURE_INVENTORY.md)
+- Verification & VM acceptance gates: [docs/ACCEPTANCE_MATRIX.md](docs/ACCEPTANCE_MATRIX.md)
+- Multi-agent workflow & Dynamic Workflows: [docs/AGENT_WORKFLOW.md](docs/AGENT_WORKFLOW.md)
+- Toolchain, MCP, sandbox & optional tools: [docs/DEVELOPMENT_ENVIRONMENT.md](docs/DEVELOPMENT_ENVIRONMENT.md)
+- Session handoff & startup checklist: [docs/HANDOFF.md](docs/HANDOFF.md)
+- Persistent AAR lessons (read before related work): [docs/LESSONS.md](docs/LESSONS.md)

@@ -1,0 +1,245 @@
+<#
+.SYNOPSIS
+    Runs WinForge security and release-integrity checks without disabling
+    NuGet Audit or enabling VM-only security tests.
+
+.DESCRIPTION
+    Performs:
+      1. NuGet vulnerability & transitive dependency audit (reports UNAVAILABLE
+         instead of PASSED if the remote advisory feed cannot be reached).
+      2. Secret & sensitive-data scan (uses gitleaks if installed, plus a
+         deterministic built-in pattern scan across source, scripts, and docs).
+      3. Security-test gating & fail-closed invariant verification.
+      4. Release reproducibility & integrity configuration checks.
+#>
+[CmdletBinding()]
+param(
+    [switch]$SkipRestore,
+    [switch]$FailOnAuditUnavailable
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+$repoRoot = Split-Path -Parent $PSScriptRoot
+$solutionPath = Join-Path $repoRoot 'WinForge.slnx'
+
+$auditStatus = 'UNKNOWN'
+$secretStatus = 'PASSED'
+$invariantStatus = 'PASSED'
+$integrityStatus = 'PASSED'
+$hardFailures = New-Object System.Collections.Generic.List[string]
+
+Write-Host '=== 1. NuGet Vulnerability & Transitive Dependency Audit ===' -ForegroundColor Cyan
+$vulnOutput = & dotnet package list --project $solutionPath --vulnerable --include-transitive --format json 2>&1
+$vulnExit = $LASTEXITCODE
+$vulnText = ($vulnOutput | Out-String)
+
+if ($vulnExit -ne 0 -or $vulnText -match 'NU1301|Unable to load the service index|error|timed out|SEC_E_UNTRUSTED_ROOT|Name or service not known|No such host') {
+    $auditStatus = 'UNAVAILABLE'
+    Write-Host '  [UNAVAILABLE] NuGet vulnerability advisory endpoint could not be reached or queried cleanly.' -ForegroundColor Yellow
+    Write-Host '  (Audit is explicitly reported as UNAVAILABLE, NOT PASSED. Re-run with approved network access.)' -ForegroundColor Yellow
+    if ($FailOnAuditUnavailable) {
+        $hardFailures.Add('NuGet vulnerability audit unavailable and -FailOnAuditUnavailable was set.')
+    }
+}
+else {
+    try {
+        $parsed = $vulnText | ConvertFrom-Json -ErrorAction Stop
+        $problems = @()
+        if ($parsed.PSObject.Properties['problems'] -and $parsed.problems) {
+            $problems = @($parsed.problems)
+        }
+        $sources = @()
+        if ($parsed.PSObject.Properties['sources'] -and $parsed.sources) {
+            $sources = @($parsed.sources)
+        }
+        $projects = @()
+        if ($parsed.PSObject.Properties['projects'] -and $parsed.projects) {
+            $projects = @($parsed.projects)
+        }
+
+        if ($problems.Count -gt 0 -or $sources.Count -eq 0 -or $projects.Count -eq 0) {
+            $auditStatus = 'UNAVAILABLE'
+            foreach ($prob in $problems) {
+                $probText = if ($prob.PSObject.Properties['text']) { $prob.text } else { "$prob" }
+                Write-Host "  [UNAVAILABLE] NuGet audit problem: $probText" -ForegroundColor Yellow
+            }
+            if ($sources.Count -eq 0) {
+                Write-Host '  [UNAVAILABLE] No NuGet package sources were reported by dotnet package list.' -ForegroundColor Yellow
+            }
+            if ($FailOnAuditUnavailable) {
+                $hardFailures.Add('NuGet vulnerability audit reported source/evaluation problems.')
+            }
+        }
+        else {
+            $foundVulns = @()
+            foreach ($proj in $projects) {
+                if (-not $proj.PSObject.Properties['frameworks'] -or -not $proj.frameworks) {
+                    continue
+                }
+                foreach ($fw in @($proj.frameworks)) {
+                    if ($fw.PSObject.Properties['topLevelPackages'] -and $fw.topLevelPackages) {
+                        foreach ($pkg in @($fw.topLevelPackages)) {
+                            if ($pkg.PSObject.Properties['vulnerabilities'] -and @($pkg.vulnerabilities).Count -gt 0) {
+                                $foundVulns += "$($proj.path): $($pkg.id) $($pkg.resolvedVersion) (top-level)"
+                            }
+                        }
+                    }
+                    if ($fw.PSObject.Properties['transitivePackages'] -and $fw.transitivePackages) {
+                        foreach ($pkg in @($fw.transitivePackages)) {
+                            if ($pkg.PSObject.Properties['vulnerabilities'] -and @($pkg.vulnerabilities).Count -gt 0) {
+                                $foundVulns += "$($proj.path): $($pkg.id) $($pkg.resolvedVersion) (transitive)"
+                            }
+                        }
+                    }
+                }
+            }
+            if ($foundVulns.Count -gt 0) {
+                $auditStatus = 'VULNERABILITIES_FOUND'
+                foreach ($v in $foundVulns) { Write-Host "  [VULN] $v" -ForegroundColor Red }
+                $hardFailures.Add("NuGet audit reported $($foundVulns.Count) vulnerable package(s).")
+            }
+            else {
+                $auditStatus = 'PASSED'
+                Write-Host "  [OK] Zero known NuGet vulnerabilities across $($projects.Count) project(s) via $($sources -join ', ')." -ForegroundColor Green
+            }
+        }
+    }
+    catch {
+        $auditStatus = 'UNAVAILABLE'
+        Write-Host "  [UNAVAILABLE] Could not parse dotnet package list JSON output: $($_.Exception.Message)" -ForegroundColor Yellow
+        if ($FailOnAuditUnavailable) {
+            $hardFailures.Add('NuGet vulnerability audit output unparseable.')
+        }
+    }
+}
+
+Write-Host ''
+Write-Host '=== 2. Secret & Sensitive-Data Scan ===' -ForegroundColor Cyan
+$gitleaksCmd = Get-Command gitleaks -ErrorAction SilentlyContinue
+if ($gitleaksCmd) {
+    Write-Host "  Running gitleaks ($($gitleaksCmd.Source))..." -ForegroundColor DarkCyan
+    & gitleaks detect --source $repoRoot --no-git --redact
+    if ($LASTEXITCODE -ne 0) {
+        $secretStatus = 'FINDINGS'
+        $hardFailures.Add("gitleaks detected potential secrets (exit code $LASTEXITCODE).")
+    }
+}
+else {
+    Write-Host '  gitleaks not installed; running built-in deterministic regex secret scan.' -ForegroundColor DarkGray
+}
+
+$secretPatterns = @(
+    @{ Name = 'PrivateKeyBlock';    Regex = '-----BEGIN (RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY-----' },
+    @{ Name = 'AwsAccessKey';       Regex = '\bAKIA[0-9A-Z]{16}\b' },
+    @{ Name = 'GitHubPat';          Regex = '\b(ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22,})\b' },
+    @{ Name = 'SlackToken';         Regex = '\bxox[baprs]-[0-9A-Za-z-]{10,}\b' },
+    @{ Name = 'PersonalUserSid';    Regex = '\bS-1-5-21-\d{6,}-\d{6,}-\d{6,}-\d+\b' }
+)
+
+$scanFiles = Get-ChildItem -Path $repoRoot -Recurse -File -ErrorAction SilentlyContinue | Where-Object {
+    $_.FullName -notmatch '\\(\.git|bin|obj|TestResults|publish|dist|\.dotnet|\.dotnet-home|\.dotnet_cli)\\' -and
+    $_.Extension -in @('.cs', '.csproj', '.xaml', '.json', '.md', '.ps1', '.psd1', '.py', '.xml', '.config', '.props', '.targets', '.yml', '.yaml', '.bat', '.cmd', '.slnx')
+}
+
+$secretHits = New-Object System.Collections.Generic.List[string]
+foreach ($file in $scanFiles) {
+    $rel = $file.FullName.Substring($repoRoot.Length + 1)
+    # Exclude the scanner itself and security-audit pattern definitions
+    if ($rel -eq 'scripts\security-audit.ps1' -or $rel -eq '.agents\hooks\pre_tool_guard.py') { continue }
+    $content = Get-Content -LiteralPath $file.FullName -Raw -ErrorAction SilentlyContinue
+    if ([string]::IsNullOrEmpty($content)) { continue }
+    foreach ($pat in $secretPatterns) {
+        if ($content -match $pat.Regex) {
+            # Allow synthetic test SIDs in unit test fixtures (e.g., 100-200-300 / 123456789)
+            if ($pat.Name -eq 'PersonalUserSid' -and $rel -match '^tests\\') { continue }
+            $secretHits.Add("$($pat.Name) in $rel")
+        }
+    }
+}
+
+if ($secretHits.Count -gt 0) {
+    $secretStatus = 'FINDINGS'
+    foreach ($hit in $secretHits) { Write-Host "  [SECRET HIT] $hit" -ForegroundColor Red }
+    $hardFailures.Add("Built-in secret scan reported $($secretHits.Count) hit(s).")
+}
+else {
+    Write-Host "  [OK] Built-in secret scan clean across $($scanFiles.Count) text/source files." -ForegroundColor Green
+}
+
+Write-Host ''
+Write-Host '=== 3. Security Test Gating & Fail-Closed Invariant Checks ===' -ForegroundColor Cyan
+$vmVars = @(
+    'WINFORGE_RUN_STAGING_SECURITY_TESTS',
+    'WINFORGE_DISPOSABLE_TEST_VM',
+    'WINFORGE_STAGING_VM_FIXTURE_ROOT',
+    'WINFORGE_STAGING_STANDARD_USER_PID',
+    'WINFORGE_STAGING_STANDARD_USER_SID'
+)
+$activeVmVars = @($vmVars | Where-Object { -not [string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($_, 'Process')) })
+if ($activeVmVars.Count -gt 0) {
+    $invariantStatus = 'FAILED'
+    $hardFailures.Add("VM-only security environment variable(s) active in dev shell: $($activeVmVars -join ', ')")
+}
+
+$stagingTestsPath = Join-Path $repoRoot 'tests\WinForge.Platform.Windows.Tests\WindowsSecureStagingSecurityIntegrationTests.cs'
+if (Test-Path -LiteralPath $stagingTestsPath) {
+    $stagingContent = Get-Content -LiteralPath $stagingTestsPath -Raw
+    $stagingCases = ([regex]::Matches($stagingContent, '\[Trait\("Category",\s*"StagingSecurity"\)\]')).Count
+    Write-Host "  Observed Category=StagingSecurity tests: $stagingCases (VM-only; remain NotExecuted on dev PC)." -ForegroundColor DarkGray
+}
+
+$stagingModelsPath = Join-Path $repoRoot 'src\WinForge.Core\Apps\SecureDeploymentStagingModels.cs'
+if (Test-Path -LiteralPath $stagingModelsPath) {
+    $modelsContent = Get-Content -LiteralPath $stagingModelsPath -Raw
+    if ($modelsContent -match 'IsDeploymentAuthorized\s*=>\s*false') {
+        Write-Host '  [OK] Deployment execution gate verified disabled (IsDeploymentAuthorized => false).' -ForegroundColor Green
+    }
+    else {
+        Write-Host '  [WARN] Verify IsDeploymentAuthorized fail-closed invariant manually.' -ForegroundColor Yellow
+    }
+}
+
+Write-Host ''
+Write-Host '=== 4. Reproducible Build & Release Integrity Checks ===' -ForegroundColor Cyan
+$propsContent = Get-Content -LiteralPath (Join-Path $repoRoot 'Directory.Build.props') -Raw
+if ($propsContent -notmatch '<Deterministic>\s*true\s*</Deterministic>' -or $propsContent -notmatch '<EnableNETAnalyzers>\s*true\s*</EnableNETAnalyzers>') {
+    $integrityStatus = 'WARN'
+    Write-Host '  [WARN] Directory.Build.props missing Deterministic=true or EnableNETAnalyzers=true.' -ForegroundColor Yellow
+}
+elseif ($propsContent -match '<NuGetAudit>\s*false\s*</NuGetAudit>') {
+    $integrityStatus = 'FAILED'
+    $hardFailures.Add('Directory.Build.props globally disables NuGetAudit.')
+}
+else {
+    Write-Host '  [OK] Directory.Build.props enables Deterministic builds, .NET analyzers, and preserves NuGet Audit.' -ForegroundColor Green
+}
+
+$nugetCfg = Get-Content -LiteralPath (Join-Path $repoRoot 'NuGet.Config') -Raw
+if ($nugetCfg -match 'http://') {
+    $integrityStatus = 'FAILED'
+    $hardFailures.Add('NuGet.Config contains an insecure http:// package source.')
+}
+else {
+    Write-Host '  [OK] NuGet.Config uses HTTPS-only official package source.' -ForegroundColor Green
+}
+
+if (Test-Path -LiteralPath (Join-Path $repoRoot 'publish')) {
+    Write-Host '  [NOTE] Untracked publish/ directory exists; keep excluded from Git staging allowlist.' -ForegroundColor Yellow
+}
+
+Write-Host ''
+Write-Host '=== Security & Release Audit Summary ===' -ForegroundColor Cyan
+Write-Host "  NuGet Vulnerability Audit : $auditStatus"
+Write-Host "  Secret Scan               : $secretStatus"
+Write-Host "  Security Invariants       : $invariantStatus"
+Write-Host "  Release Integrity         : $integrityStatus"
+
+if ($hardFailures.Count -gt 0) {
+    Write-Host ''
+    foreach ($f in $hardFailures) { Write-Host "  [FAIL] $f" -ForegroundColor Red }
+    exit 1
+}
+
+exit 0

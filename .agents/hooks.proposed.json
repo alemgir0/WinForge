@@ -1,0 +1,52 @@
+{
+  "winforge-session-context": {
+    "enabled": false,
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "python ./hooks/session_start.py",
+        "timeout": 5
+      }
+    ]
+  },
+  "winforge-command-safety-guard": {
+    "enabled": false,
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python ./hooks/pre_tool_guard.py",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  },
+  "winforge-command-audit-log": {
+    "enabled": false,
+    "PostToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python ./hooks/post_tool_audit.py",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  },
+  "winforge-stop-verification-reminder": {
+    "enabled": false,
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python ./hooks/stop_handoff_check.py",
+        "timeout": 5
+      }
+    ]
+  }
+}

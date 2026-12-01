@@ -12,3 +12,4 @@
 TestResults/
 
 .dotnet/
+/publish/

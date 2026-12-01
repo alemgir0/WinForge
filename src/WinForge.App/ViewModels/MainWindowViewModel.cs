@@ -21,13 +21,15 @@ public sealed class MainWindowViewModel : ObservableObject
         PrinterDetailsService printerDetailsService,
         DiagnosticPrintService diagnosticPrintService,
         PrinterJobInspectorService jobInspectorService,
-        PrinterA4RemediationService a4RemediationService)
+        PrinterA4RemediationService a4RemediationService,
+        AppsViewModel appsViewModel)
     {
         ArgumentNullException.ThrowIfNull(printersViewModel);
         ArgumentNullException.ThrowIfNull(printerDetailsService);
         ArgumentNullException.ThrowIfNull(diagnosticPrintService);
         ArgumentNullException.ThrowIfNull(jobInspectorService);
         ArgumentNullException.ThrowIfNull(a4RemediationService);
+        ArgumentNullException.ThrowIfNull(appsViewModel);
 
         PrintersVm = printersViewModel;
         _printerDetailsService = printerDetailsService;
@@ -38,7 +40,7 @@ public sealed class MainWindowViewModel : ObservableObject
         PrintersVm.RequestOpenDetails += OpenPrinterDetails;
 
         var dashboardItem = new NavigationItemViewModel("Dashboard", new ComingSoonViewModel("Dashboard", "System health overview, recent actions, and quick IT diagnostics."));
-        var appsItem = new NavigationItemViewModel("Apps", new ComingSoonViewModel("Apps", "Installed software inventory, application management, and deployment tools."));
+        var appsItem = new NavigationItemViewModel("Apps", appsViewModel);
         var windowsItem = new NavigationItemViewModel("Windows", new ComingSoonViewModel("Windows", "Windows features, registry management, service controls, and system policies."));
         var printersItem = new NavigationItemViewModel("Printers", printersViewModel);
         var networkItem = new NavigationItemViewModel("Network", new ComingSoonViewModel("Network", "Network adapters, IP configuration, DNS diagnostics, and connectivity testing."));

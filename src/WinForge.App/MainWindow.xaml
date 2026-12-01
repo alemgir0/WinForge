@@ -5,6 +5,7 @@
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:vm="clr-namespace:WinForge.App.ViewModels"
         xmlns:views="clr-namespace:WinForge.App.Views"
+        Icon="pack://application:,,,/Assets/WinForge.ico"
         mc:Ignorable="d"
         d:DataContext="{d:DesignInstance Type=vm:MainWindowViewModel}"
         Title="WinForge"
@@ -16,6 +17,9 @@
 
     <Window.Resources>
         <!-- DataTemplates for ViewModel -> View Mapping -->
+        <DataTemplate DataType="{x:Type vm:AppsViewModel}">
+            <views:AppsView />
+        </DataTemplate>
         <DataTemplate DataType="{x:Type vm:PrintersViewModel}">
             <views:PrintersView />
         </DataTemplate>

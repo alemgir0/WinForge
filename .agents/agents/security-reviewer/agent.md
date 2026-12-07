@@ -11,9 +11,6 @@ commandExecutionPolicy: off
 tools:
   - read_file
   - search_web
-  - call_mcp_tool
-  - list_resources
-  - read_resource
 skills:
   - skills/winforge-security
   - skills/winforge-code-review
@@ -36,7 +33,7 @@ Inspect the **actual proposed diff and referenced source files** (never only `HE
 2. **Windows native & filesystem safety**: Verify creation-time ACL descriptors, `OWNER RIGHTS`, `FILE_LIST_DIRECTORY` directory-guard semantics, handle-based `GetSecurityInfo`/`SetSecurityInfo`, reparse-point & hardlink rejection, path-segment boundary checks, ADS (`:`) rejection, and bounded ZIP extraction.
 3. **Tokens & privileges**: Verify no synthetic token substitution, no automatic UAC elevation, no `SeDebugPrivilege` escalation, and no weakening of Defender/UAC/SmartScreen/firewall/TLS.
 4. **Process, deserialization & logging safety**: Verify `UseShellExecute = false` + `ArgumentList`, bounded JSON/XML parsing (`DtdProcessing.Prohibit`), and zero secrets, credentials, or personal SIDs leaked into logs or checked-in evidence.
-5. **Cross-check native assumptions**: Use Microsoft Learn MCP (`microsoft_docs_search`) whenever an API flag, access mask, or Win32 error behavior is non-trivial.
+5. **Cross-check native assumptions**: Use `search_web` (`site:learn.microsoft.com`) or ask the orchestrator to query Microsoft Learn MCP whenever an API flag, access mask, or Win32 error behavior is non-trivial.
 
 ## Output Format
 

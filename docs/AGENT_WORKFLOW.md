@@ -15,7 +15,7 @@ Defines how the **Gemini 4 Neon Orchestrator** (Lead Engineer & Integrator) coor
 | `independent-code-reviewer` | **Read-Only** | `pro` | `off` | Independent correctness, architecture, lifetime, test, and scope review; no file edits, no shell execution |
 | `release-engineer` | Read/Write (prep only) | `inherit` | `sandbox` | Reproducible builds, dependency audits, overlay manifests, SHA-256 hashes (no deploy/install/tag/push) |
 
-> **Discovery & Restart Note**: Antigravity CLI discovers `.agents/agents/<name>/agent.md` when starting a session or refreshing `/agents`. Restart `agy` after this bootstrap and verify all 7 roles appear under `/agents` (`agy agents`). Tool allowlists use verified CLI 1.5.20 identifiers (`read_file`, `write_file`, `edit_file`, `run_command`, `search_web`, `call_mcp_tool`, `list_resources`, `read_resource`). If opening in Antigravity IDE/App where editor tool names differ (`view_file`, `replace_file_content`), keep that surface difference in mind per `antigravity.google/docs/subagents`.
+> **Discovery & Restart Note**: Antigravity CLI discovers `.agents/agents/<name>/agent.md` when starting a session or refreshing `/agents`. Restart `agy` after edits and verify all 7 roles appear under `/agents` (`agy agents`). Tool allowlists use verified CLI 1.5.20 identifiers (`read_file`, `write_file`, `edit_file`, `run_command`, `search_web` — MCP tool aliases `call_mcp_tool`/`list_resources`/`read_resource` are not in the subagent component registry and remain orchestrator-scoped). If opening in Antigravity IDE/App where editor tool names differ (`view_file`, `replace_file_content`), keep that surface difference in mind per `antigravity.google/docs/subagents`.
 
 ## 2. Standard 13-Step Feature Batch Sequence
 

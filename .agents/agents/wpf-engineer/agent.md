@@ -14,9 +14,6 @@ tools:
   - edit_file
   - run_command
   - search_web
-  - call_mcp_tool
-  - list_resources
-  - read_resource
 skills:
   - skills/wpf-development
   - skills/winforge-ui-testing

@@ -44,3 +44,11 @@ weaken security invariants or acceptance gates.
 - **Preventive Rule:** Check `.PSObject.Properties['problems']`, `.PSObject.Properties['sources']`, and `.PSObject.Properties['frameworks']` explicitly when parsing `dotnet package list --format json` under StrictMode, and treat non-empty `problems` or missing `sources` as `UNAVAILABLE`.
 - **Files / Evidence:** `scripts/security-audit.ps1`
 - **Applicable Future Tasks:** security-audit, nuget, powershell, release-engineering
+
+## 2026-12-01 -- Omit unsupported MCP tool aliases from CLI 1.5.20 `.agents/agents/*/agent.md` `tools:` lists, and attach WPF `AutomationId` only to peer-backed elements.
+- **Expected:** Custom subagents in `.agents/agents/*/agent.md` listing `call_mcp_tool`/`list_resources`/`read_resource` would invoke cleanly and reload on edit, and `AutomationProperties.AutomationId` on `ContentControl`/`Border`/`StackPanel`/`ItemsControl` would surface in UIA.
+- **Actual:** Antigravity CLI 1.5.20 rejected `call_mcp_tool`, `list_resources`, and `read_resource` as unknown tool components at subagent startup and cached startup `.agents/agents/*/agent.md` snapshots until session restart; additionally, WPF elements whose `OnCreateAutomationPeer()` returns `null` are omitted from UIA trees.
+- **Root Cause / Uncertainty:** CLI 1.5.20 subagent registry uses `read_file`, `write_file`, `edit_file`, `run_command`, `search_web` and loads `.agents/agents/*/agent.md` at session start; WPF UIA exposes controls with `AutomationPeer`s (`TextBlock`, `Button`, `TextBox`, `ComboBox`, `CheckBox`, `ProgressBar`, `DataGrid`, `ScrollViewer`).
+- **Preventive Rule:** Omit unsupported MCP tool aliases from `.agents/agents/*/agent.md` (use session-scoped read-only `define_subagent` fallback if edited mid-session), and place `AutomationProperties.AutomationId` only on peer-backed WPF controls.
+- **Files / Evidence:** `.agents/agents/*/agent.md`, `src/WinForge.App/Views/*.xaml`, `scripts/workflows/review-diff-workflow.py`
+- **Applicable Future Tasks:** subagents, wpf-ui-testing, automation-id, batch-1-ui

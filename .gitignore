@@ -13,3 +13,6 @@ TestResults/
 
 .dotnet/
 /publish/
+dist/
+.dotnet-home/
+.dotnet_cli/

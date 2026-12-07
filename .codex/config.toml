@@ -1,0 +1,25 @@
+model = "gpt-6.2-sol"
+model_reasoning_effort = "max"
+service_tier = "default"
+sandbox_mode = "read-only"
+approval_policy = "never"
+
+[agents]
+enabled = true
+max_concurrent_threads_per_session = 2
+max_depth = 1
+default_subagent_model = "gpt-6-luna"
+default_subagent_reasoning_effort = "low"
+
+[sandbox_workspace_write]
+network_access = false
+
+[mcp_servers.winforge_microsoft_learn]
+url = "https://learn.microsoft.com/api/mcp"
+enabled = false
+enabled_tools = ["microsoft_docs_search", "microsoft_docs_fetch", "microsoft_code_sample_search"]
+
+[mcp_servers.winforge_context7]
+url = "https://mcp.context7.com/mcp/oauth"
+enabled = false
+enabled_tools = ["resolve-library-id", "query-docs"]

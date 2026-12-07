@@ -18,7 +18,7 @@ param(
     [ValidateSet('Fast', 'Module', 'FullSafe', 'SecurityRelease')]
     [string]$Level = 'FullSafe',
 
-    [ValidateSet('Core', 'Platform', 'Printers', 'Apps', 'App')]
+    [ValidateSet('Core', 'Platform', 'Printers', 'Apps', 'Network', 'System', 'Windows', 'Logs', 'App')]
     [string]$Module,
 
     [string]$Project,
@@ -67,13 +67,13 @@ function Test-ArchitectureBoundaries {
         $violations.Add('WinForge.Core references Platform/App/Modules or enables WPF.')
     }
 
-    # 2. Modules.* must only reference WinForge.Core (never Platform.Windows or App)
+    # 2. Modules.* must only reference WinForge.Core (never Platform.Windows, App, or sibling Modules.*)
     Get-ChildItem (Join-Path $repoRoot 'src') -Directory -Filter 'WinForge.Modules.*' | ForEach-Object {
         $csproj = Get-ChildItem $_.FullName -Filter '*.csproj' -File | Select-Object -First 1
         if ($csproj) {
             $xml = Get-Content -LiteralPath $csproj.FullName -Raw
-            if ($xml -match 'WinForge\.Platform\.Windows|WinForge\.App|<UseWPF>\s*true\s*</UseWPF>') {
-                $violations.Add("$($csproj.Name) violates dependency direction (references Platform.Windows/App or WPF).")
+            if ($xml -match 'WinForge\.Platform\.Windows|WinForge\.App|WinForge\.Modules\.|<UseWPF>\s*true\s*</UseWPF>') {
+                $violations.Add("$($csproj.Name) violates dependency direction (references Platform.Windows/App/Modules.* or WPF).")
             }
         }
     }
@@ -120,6 +120,10 @@ $moduleMap = @{
     Platform = @{ Src = 'src\WinForge.Platform.Windows\WinForge.Platform.Windows.csproj'; Test = 'tests\WinForge.Platform.Windows.Tests\WinForge.Platform.Windows.Tests.csproj' }
     Printers = @{ Src = 'src\WinForge.Modules.Printers\WinForge.Modules.Printers.csproj'; Test = 'tests\WinForge.Modules.Printers.Tests\WinForge.Modules.Printers.Tests.csproj' }
     Apps     = @{ Src = 'src\WinForge.Modules.Apps\WinForge.Modules.Apps.csproj';       Test = 'tests\WinForge.Modules.Apps.Tests\WinForge.Modules.Apps.Tests.csproj' }
+    Network  = @{ Src = 'src\WinForge.Modules.Network\WinForge.Modules.Network.csproj'; Test = 'tests\WinForge.Modules.Network.Tests\WinForge.Modules.Network.Tests.csproj' }
+    System   = @{ Src = 'src\WinForge.Modules.SystemHealth\WinForge.Modules.SystemHealth.csproj'; Test = 'tests\WinForge.Modules.SystemHealth.Tests\WinForge.Modules.SystemHealth.Tests.csproj' }
+    Windows  = @{ Src = 'src\WinForge.Modules.Windows\WinForge.Modules.Windows.csproj'; Test = 'tests\WinForge.Modules.Windows.Tests\WinForge.Modules.Windows.Tests.csproj' }
+    Logs     = @{ Src = 'src\WinForge.Modules.Logs\WinForge.Modules.Logs.csproj';       Test = 'tests\WinForge.Modules.Logs.Tests\WinForge.Modules.Logs.Tests.csproj' }
     App      = @{ Src = 'src\WinForge.App\WinForge.App.csproj';                       Test = 'tests\WinForge.App.Tests\WinForge.App.Tests.csproj' }
 }
 
@@ -127,14 +131,15 @@ $failWarn = -not $AllowWarnings
 
 switch ($Level) {
     'Fast' {
-        $targetBuild = if ($Project) { $Project } elseif ($Module) { $moduleMap[$Module].Test } else { $solutionPath }
+        $rawProject = if ($Project) { $Project } elseif ($Module) { $moduleMap[$Module].Test } else { $null }
+        $resolvedProject = if ($rawProject -and -not [System.IO.Path]::IsPathRooted($rawProject)) { Join-Path $repoRoot $rawProject } else { $rawProject }
+        $targetBuild = if ($resolvedProject) { $resolvedProject } else { $solutionPath }
         $buildArgs = @('build', $targetBuild, '-m:1')
         if ($SkipRestore) { $buildArgs += '--no-restore' }
         Invoke-CheckedDotnet -Arguments $buildArgs -FailOnWarnings:$failWarn
 
         $testArgs = @{ NoBuild = $true }
-        if ($Project) { $testArgs['Project'] = $Project }
-        elseif ($Module) { $testArgs['Project'] = $moduleMap[$Module].Test }
+        if ($resolvedProject) { $testArgs['Project'] = $resolvedProject }
         if ($Filter) { $testArgs['Filter'] = $Filter }
         & $testSafeScript @testArgs
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -144,7 +149,7 @@ switch ($Level) {
 
     'Module' {
         if (-not $Module) {
-            throw 'Level=Module requires -Module <Core|Platform|Printers|Apps|App>.'
+            throw 'Level=Module requires -Module <Core|Platform|Printers|Apps|Network|System|Windows|Logs|App>.'
         }
         $m = $moduleMap[$Module]
         $buildTargets = @($m.Test)

@@ -7,7 +7,9 @@ and Security Reviewer agents in parallel against the actual proposed diff.
 Optional Args:
   {
     "paths": ["src/WinForge.Platform.Windows/Apps/WindowsSecureStagingFileSystem.cs"],
-    "include_security_review": true
+    "include_security_review": true,
+    "code_reviewer_type": "independent-code-reviewer",
+    "security_reviewer_type": "security-reviewer"
   }
 """
 
@@ -51,10 +53,19 @@ diff_text = diff_proc.stdout
 status_text = status_proc.stdout
 log(f"Collected diff ({len(diff_text)} chars); target_paths={target_paths or ['<working-tree>']}")
 
+ALLOWED_CODE_REVIEWERS = {"independent-code-reviewer", "winforge-code-reviewer-ro"}
+ALLOWED_SECURITY_REVIEWERS = {"security-reviewer", "winforge-security-reviewer-ro"}
+
 phase("Parallel Read-Only Review")
-review_specs = [("independent-code-reviewer", "Independent Code Review")]
+code_reviewer_type = str(args.get("code_reviewer_type") or "independent-code-reviewer")
+security_reviewer_type = str(args.get("security_reviewer_type") or "security-reviewer")
+if code_reviewer_type not in ALLOWED_CODE_REVIEWERS:
+    raise ValueError(f"Disallowed code_reviewer_type '{code_reviewer_type}'; must be a read-only reviewer.")
+if security_reviewer_type not in ALLOWED_SECURITY_REVIEWERS:
+    raise ValueError(f"Disallowed security_reviewer_type '{security_reviewer_type}'; must be a read-only reviewer.")
+review_specs = [(code_reviewer_type, "Independent Code Review")]
 if include_security:
-    review_specs.append(("security-reviewer", "Independent Security Review"))
+    review_specs.append((security_reviewer_type, "Independent Security Review"))
 
 prompt = (
     "Inspect the actual WinForge changes below (read full files with read_file as needed; "

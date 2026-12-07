@@ -1,5 +1,7 @@
 # Milestone 040A.1 — manual Hyper-V VM acceptance guide
 
+**2026-12-07 clean source-package addendum (`540ac03`):** **DO NOT apply the historical `2026-12-01` partial overlay (`TestResults/m040a1-operator-package/m040a1-vm-overlay.zip`, generated from `8641d64`) onto a `540ac03` baseline.** That historical overlay embeds pre-Batch-2/3 versions of `WindowsTrustedSignerPolicyProvider.cs` and `WindowsTrustedSignerPolicySecurityInspector.cs` and omits transitive `WinForge.Core.Security` and `WinForge.Platform.Windows.SystemHealth` dependencies; applying it would silently roll back Batch 2/3 security hardening. Use **Addendum 3** below with the self-consistent clean source package generated from committed `540ac03` (`TestResults/m040a1-source-package-540ac03-20261207-145837/m040a1-vm-source-package.zip`). The suite currently contains **10 `Category=StagingSecurity` acceptance cases** and **2 separate `Category=StagingSecurityDiagnostic` diagnostic cases** (`12` VM-only tests total). Acceptance remains pending; deployment execution remains **Disabled**.
+
 **2026-11-13 failure-investigation addendum:** use [the investigation and transfer instructions](MILESTONE_040A1_FAILURE_INVESTIGATION.md)
 with this guide. The updated suite has **ten** `Category=StagingSecurity` cases: the original nine plus
 `RealDirectoryGuard_SharingRequiresListAccessAndReleasesOnDispose`. Transfer the platform implementation
@@ -492,3 +494,158 @@ Restore-VMSnapshot -VMSnapshot $acceptanceSnapshot -Confirm -ErrorAction Stop
 Keep the confirmation prompt; do not use `-Confirm:$false`, force power-off, `Remove-VM`, disk-file deletion, or checkpoint removal as fixture cleanup. Restoring discards later guest state, as described in [Restore-VMSnapshot](https://learn.microsoft.com/en-us/powershell/module/hyper-v/restore-vmsnapshot?view=windowsserver2025-ps). After manually starting the restored VM, confirm the bootstrap lab is absent (the checkpoint predates its creation), all five opt-ins are absent from a fresh shell, and deployment authorization source is unchanged. Reacquire live PID/SID/token observations for every later campaign; never reuse the previous process values.
 
 **Current status: guide prepared; nine VM acceptance tests remain NotExecuted in this preparation. No privileged/adversarial test, bootstrap, user creation, elevation, installer, host/guest security-setting change, or deployment authorization has been performed by preparing this document.**
+
+---
+
+## Addendum 2: Historical Operator Overlay Package (`8641d64` — Superseded, Preserved as Historical Evidence Only)
+
+> **INCOMPATIBLE WITH `540ac03` — DO NOT APPLY TO CURRENT SOURCE.** Prepared on `2026-12-01` from base commit `8641d64fe72d9b1a3497e50915155c907acd5173`. Preserved under `TestResults/m040a1-operator-package/` strictly as historical evidence. For current `540ac03` VM runs, use **Addendum 3** below. Production ACLs, creation descriptors, and `IsDeploymentAuthorized => false` remain completely unchanged.
+
+### 1. Base SHA & Overlay Verification
+
+Generate or inspect the single overlay archive from the dev PC (`TestResults/m040a1-operator-package/m040a1-vm-overlay.zip` + `overlay-manifest.json`), then verify every extracted file hash inside the disposable VM before building:
+
+```powershell
+$manifest = Get-Content -LiteralPath .\overlay-manifest.json -Raw | ConvertFrom-Json
+foreach ($entry in $manifest.files) {
+    $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $entry.path).Hash
+    if ($actual -ne $entry.sha256) { throw "SHA-256 mismatch for $($entry.path): expected $($entry.sha256), got $actual" }
+}
+```
+
+### 2. Disposable-VM Fixture Preflight (Elevated VM Console Only — Never Run on the Development PC)
+
+Follow Section 2 (pre-fixture Hyper-V checkpoint), Section 5 (split-token admin + independent standard user session), and Section 6 (`Win32_Process.GetOwnerSid` precheck) before running the commands below:
+
+1. Confirm a split-token local administrator account (not built-in `Administrator` with `FilterAdministratorToken=0`) is signed in and running an **elevated** PowerShell 7 console, AND an **independent standard non-admin account** is signed in with an inert PowerShell process (`$PID` and `([Security.Principal.WindowsIdentity]::GetCurrent()).User.Value`).
+2. Build without VM opt-ins set:
+   ```powershell
+   dotnet restore tests/WinForge.Platform.Windows.Tests/WinForge.Platform.Windows.Tests.csproj --disable-parallel -m:1
+   if ($LASTEXITCODE -ne 0) { throw "dotnet restore failed ($LASTEXITCODE)" }
+   dotnet build tests/WinForge.Platform.Windows.Tests/WinForge.Platform.Windows.Tests.csproj --no-restore -m:1
+   if ($LASTEXITCODE -ne 0) { throw "dotnet build failed ($LASTEXITCODE)" }
+   ```
+3. Run the fixture preflight bootstrap (explicitly confirming the standard-user PID/SID per Section 6 first):
+   ```powershell
+   $env:WINFORGE_RUN_STAGING_SECURITY_TESTS = '1'
+   $env:WINFORGE_DISPOSABLE_TEST_VM = '1'
+   $env:WINFORGE_STAGING_VM_FIXTURE_ROOT = 'C:\WinForgeSecurityLab'
+   $env:WINFORGE_STAGING_STANDARD_USER_PID = '<STANDARD_USER_PID>'
+   $env:WINFORGE_STAGING_STANDARD_USER_SID = '<STANDARD_USER_SID>'
+   pwsh -NoProfile -File tests/WinForge.Platform.Windows.Tests/Security/Prepare-StagingSecurityVmFixture.ps1 -FixtureRoot $env:WINFORGE_STAGING_VM_FIXTURE_ROOT -DisposableVmConfirmed
+   if ($LASTEXITCODE -ne 0) { throw "Fixture bootstrap failed ($LASTEXITCODE)" }
+   ```
+
+### 3. Single Execution Command (10 Acceptance Cases + 2 Diagnostic Cases)
+
+```powershell
+try {
+    dotnet test tests/WinForge.Platform.Windows.Tests/WinForge.Platform.Windows.Tests.csproj `
+        --no-build -m:1 `
+        --filter 'Category=StagingSecurity|Category=StagingSecurityDiagnostic' `
+        --logger 'trx;LogFileName=m040a1-vm-combined.trx' `
+        --logger 'console;verbosity=detailed' `
+        --results-directory TestResults/M040A1-vm-combined
+    if ($LASTEXITCODE -ne 0) { throw "Combined VM security suite exited $LASTEXITCODE" }
+}
+finally {
+    Remove-Item Env:WINFORGE_RUN_STAGING_SECURITY_TESTS -ErrorAction SilentlyContinue
+    Remove-Item Env:WINFORGE_DISPOSABLE_TEST_VM -ErrorAction SilentlyContinue
+    Remove-Item Env:WINFORGE_STAGING_VM_FIXTURE_ROOT -ErrorAction SilentlyContinue
+    Remove-Item Env:WINFORGE_STAGING_STANDARD_USER_PID -ErrorAction SilentlyContinue
+    Remove-Item Env:WINFORGE_STAGING_STANDARD_USER_SID -ErrorAction SilentlyContinue
+}
+```
+
+### 4. Read-Only Evidence Collection & Fixture Cleanup
+
+1. Export `TestResults/M040A1-vm-combined/m040a1-vm-combined.trx` back to the dev PC (or inspect in place) and run:
+   ```powershell
+   pwsh -NoProfile -File scripts/vm-acceptance.ps1 -Mode AnalyzeTrx -TrxDirectory <exported-trx-dir>
+   ```
+2. Inspect `WinForge.DaclMaskAbExperiment.v1` (Arm A `0x00040000` vs Arm B `0x00060000`, pre/post `READ_CONTROL` DACL observations, direct `SetSecurityInfo` DWORD, and `CleanupVerified`) and `WinForge.LinkedTokenDiagnostic.v1` (`ElevationType`, `SessionId`, `Win32Error`, `HandleDisposedCleanly`).
+3. Revert the disposable VM to its clean pre-fixture Hyper-V checkpoint after exporting the raw `.trx` (do not run manual recursive deletion against `C:\WinForgeSecurityLab`).
+
+---
+
+## Addendum 3: Clean `540ac03` Source Package (Supersedes `8641d64` Overlay)
+
+Prepared on `2026-12-07` on development host `AGENT-01` (`C:\Users\agent-01\source\WinForge-dev`) strictly from committed Git revision `540ac03ff6fe3a6f4d2a10cfe2124b62adc8bc23` (`main`). Deployment execution remains **Disabled** (`IsDeploymentAuthorized => false`).
+
+### 1. Why Clean Source Packaging Replaces the Partial Overlay
+
+1. **Silent rollback prevention**: The historical `8641d64` partial overlay (`TestResults/m040a1-operator-package/m040a1-vm-overlay.zip`, SHA-256 `2238B104F44027CE2774B2E9E5EF6B3F9BF1A48A5AD13498AB6F9F96D102C762`) contains pre-Batch-2/3 versions of `src/WinForge.Platform.Windows/Apps/WindowsTrustedSignerPolicyProvider.cs` and `src/WinForge.Platform.Windows/Apps/WindowsTrustedSignerPolicySecurityInspector.cs`. Extracting it over `540ac03` would silently revert Batch 2/3 hardening (handle-based security inspection, `JsonSecurityValidator` UTF-8/surrogate validation, `LocalPathSecurityGuard`, `WindowsSystemHealthNative`, invariant UTC date parsing).
+2. **Complete transitive dependency closure**: Both hardened files depend on `WinForge.Core.Security` and `WinForge.Platform.Windows.SystemHealth`, and `WinForge.Platform.Windows.Tests.csproj` compiles the complete 4-project closure (`src/WinForge.Core`, `src/WinForge.Modules.Apps`, `src/WinForge.Platform.Windows`, `tests/WinForge.Platform.Windows.Tests`) plus root build files (`.editorconfig`, `Directory.Build.props`, `NuGet.Config`, `global.json`).
+3. **Strict provenance & hygiene**: `scripts/vm-acceptance.ps1 -Mode PreparePackage` reads product/test source exclusively from committed Git blobs (`git show <commit>:<path>`), excludes `.git/`, `.agents/`, `.codex/`, `TestResults/`, `publish/`, `bin/`, `obj/`, credentials, executables, installers, and trust material, and records every file's `sourceOrigin` (`committed` vs optional `working-tree-explicit`).
+
+### 2. Verified `540ac03` Clean Source Package Artifacts
+
+- **Package Directory**: `TestResults/m040a1-source-package-540ac03-20261207-145837`
+- **Source Commit**: `540ac03ff6fe3a6f4d2a10cfe2124b62adc8bc23` (`main`)
+- **Archive**: `m040a1-vm-source-package.zip` — SHA-256 `F2C1BB75F36D3C6802953F609F0ABFDFB6799A6E49D6CF9659AB966107792937`
+- **Manifest**: `package-manifest.json` (`WinForge.VmAcceptanceSourcePackage` `schemaVersion: 2`, `packageType: CleanSourceBaseline`) — SHA-256 `0597137940CCE261D2C877799C15A75897F502C25A41895687A2E711CBB1E219`
+- **Contents**: `149` committed files (`144` transitive closure files across 4 projects + `4` root build config files + `docs/MILESTONE_040A1_FAILURE_INVESTIGATION.md`), `0` working-tree overrides
+- **Expected Suite Inventory**: `10` `Category=StagingSecurity` acceptance cases + `2` separate `Category=StagingSecurityDiagnostic` diagnostic cases (`12` VM-only tests)
+
+### 3. Pre-Transfer Host Verification & Guest Extraction Verification
+
+Before copying the archive to the disposable Hyper-V VM (e.g., on `YAVUZ` or operator Hyper-V host), verify archive SHA-256 and package contract against repository `HEAD`:
+
+```powershell
+pwsh -NoProfile -File scripts/vm-acceptance.ps1 -Mode VerifyPackage `
+    -PackagePath TestResults/m040a1-source-package-540ac03-20261207-145837 `
+    -ExpectedCommit 540ac03ff6fe3a6f4d2a10cfe2124b62adc8bc23 `
+    -ExpectedArchiveSha256 F2C1BB75F36D3C6802953F609F0ABFDFB6799A6E49D6CF9659AB966107792937
+if ($LASTEXITCODE -ne 0) { throw "VerifyPackage failed ($LASTEXITCODE)" }
+```
+
+> **Note on included vs. separate operator files**: `m040a1-vm-source-package.zip` contains the complete `149`-file committed `540ac03` build/test closure **including** `tests/WinForge.Platform.Windows.Tests/Security/Prepare-StagingSecurityVmFixture.ps1`, `global.json`, `Directory.Build.props`, `NuGet.Config`, `.editorconfig`, and `docs/MILESTONE_040A1_FAILURE_INVESTIGATION.md`. It intentionally omits Git history, credentials, NuGet package binaries, `scripts/vm-acceptance.ps1`, and this runbook (`docs/MILESTONE_040A1_VM_ACCEPTANCE_MANUAL.md`). Keep this runbook on the operator host; if you also choose to copy `scripts/vm-acceptance.ps1` into a Git-less VM for standalone `-SkipGitCheck` verification, verify its SHA-256 independently before running it and supply both `-ExpectedCommit` and `-ExpectedArchiveSha256` (an internally consistent manifest alone is not independent provenance).
+
+Inside the disposable Windows 11 VM, verify the archive SHA-256 **before** extracting `m040a1-vm-source-package.zip` into a **brand-new, uniquely named guest-local directory** (never overwrite an existing checkout or reuse a predictable temp directory), then verify the manifest metadata, every extracted file hash, and zero unexpected extra files before restoring or building:
+
+```powershell
+$expectedZipSha = 'F2C1BB75F36D3C6802953F609F0ABFDFB6799A6E49D6CF9659AB966107792937'
+$expectedManifestSha = '0597137940CCE261D2C877799C15A75897F502C25A41895687A2E711CBB1E219'
+$actualZipSha = (Get-FileHash -Algorithm SHA256 -LiteralPath .\m040a1-vm-source-package.zip).Hash
+if ($actualZipSha -ne $expectedZipSha) { throw "Archive SHA-256 mismatch before extraction: expected $expectedZipSha, got $actualZipSha" }
+
+$vmExtractRoot = Read-Host 'New unique empty guest-local directory for 540ac03 clean source package'
+if (Test-Path -LiteralPath $vmExtractRoot) { throw 'Extract into a brand-new unique directory; never overwrite an existing checkout.' }
+Expand-Archive -LiteralPath .\m040a1-vm-source-package.zip -DestinationPath $vmExtractRoot -ErrorAction Stop
+Set-Location -LiteralPath $vmExtractRoot -ErrorAction Stop
+
+$actualManifestSha = (Get-FileHash -Algorithm SHA256 -LiteralPath .\package-manifest.json).Hash
+if ($actualManifestSha -ne $expectedManifestSha) { throw "Extracted manifest SHA-256 mismatch: expected $expectedManifestSha, got $actualManifestSha" }
+
+$manifest = Get-Content -LiteralPath .\package-manifest.json -Raw | ConvertFrom-Json
+if ($manifest.schemaType -ne 'WinForge.VmAcceptanceSourcePackage' -or $manifest.schemaVersion -ne 2) { throw 'Unexpected manifest schema.' }
+if ($manifest.sourceCommit -ne '540ac03ff6fe3a6f4d2a10cfe2124b62adc8bc23') { throw "Unexpected sourceCommit: $($manifest.sourceCommit)" }
+if ($manifest.deploymentExecution -ne 'Disabled') { throw 'Deployment execution must remain Disabled.' }
+if ($manifest.provenanceSummary.totalFileCount -ne 149 -or $manifest.provenanceSummary.explicitWorkingTreeFileCount -ne 0 -or @($manifest.files).Count -ne 149) {
+    throw 'Unexpected manifest file count or working-tree override count.'
+}
+$expectedPaths = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+foreach ($entry in $manifest.files) {
+    [void]$expectedPaths.Add($entry.path)
+    $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $entry.path).Hash
+    if ($actual -ne $entry.sha256) { throw "SHA-256 mismatch for $($entry.path): expected $($entry.sha256), got $actual" }
+}
+$rootPrefix = (Get-Location).Path.TrimEnd('\') + '\'
+foreach ($diskFile in (Get-ChildItem -LiteralPath . -Recurse -File)) {
+    $rel = ($diskFile.FullName.Substring($rootPrefix.Length) -replace '\\', '/')
+    if ($rel -ne 'package-manifest.json' -and -not $expectedPaths.Contains($rel)) {
+        throw "Unexpected extra unmanifested file extracted: $rel"
+    }
+}
+```
+
+### 4. Disposable-VM Build, Preflight, Execution & TRX Analysis
+
+1. Follow Section 2 (clean pre-fixture Hyper-V checkpoint), Section 5 (split-token local admin + independent standard-user inert shell), and Section 6 (`Win32_Process.GetOwnerSid` precheck).
+2. With all five `WINFORGE_*` opt-in environment variables absent, restore and build `tests/WinForge.Platform.Windows.Tests/WinForge.Platform.Windows.Tests.csproj` (same commands as Addendum 2 §2 step 2).
+3. Run `Prepare-StagingSecurityVmFixture.ps1` and the combined `Category=StagingSecurity|Category=StagingSecurityDiagnostic` command (same commands as Addendum 2 §2 step 3 and §3, writing to a fresh `TestResults/M040A1-vm-540ac03` directory and clearing all five env vars in `finally`).
+4. Export the raw `.trx` off the VM before restoring the pre-fixture Hyper-V checkpoint, then analyze on the dev PC:
+   ```powershell
+   pwsh -NoProfile -File scripts/vm-acceptance.ps1 -Mode AnalyzeTrx -TrxDirectory <exported-trx-dir>
+   ```
+   `AnalyzeTrx` reports the `10` `StagingSecurity` acceptance cases, the `2` `StagingSecurityDiagnostic` diagnostic cases, and any preparation-only observations separately. Deployment execution remains **Disabled** regardless of staging TRX outcomes until separate M040A.1 human evidence sign-off and M040B launch-boundary authorization pass.

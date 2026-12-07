@@ -12,9 +12,6 @@ commandExecutionPolicy: off
 tools:
   - read_file
   - search_web
-  - call_mcp_tool
-  - list_resources
-  - read_resource
 skills:
   - skills/winforge-code-review
   - skills/winforge-engineering

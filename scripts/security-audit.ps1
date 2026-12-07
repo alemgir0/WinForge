@@ -15,7 +15,8 @@
 [CmdletBinding()]
 param(
     [switch]$SkipRestore,
-    [switch]$FailOnAuditUnavailable
+    [switch]$FailOnAuditUnavailable,
+    [string]$VmPackagePath
 )
 
 Set-StrictMode -Version Latest
@@ -28,6 +29,7 @@ $auditStatus = 'UNKNOWN'
 $secretStatus = 'PASSED'
 $invariantStatus = 'PASSED'
 $integrityStatus = 'PASSED'
+$vmPackageStatus = 'NOT_CHECKED'
 $hardFailures = New-Object System.Collections.Generic.List[string]
 
 Write-Host '=== 1. NuGet Vulnerability & Transitive Dependency Audit ===' -ForegroundColor Cyan
@@ -187,7 +189,21 @@ $stagingTestsPath = Join-Path $repoRoot 'tests\WinForge.Platform.Windows.Tests\W
 if (Test-Path -LiteralPath $stagingTestsPath) {
     $stagingContent = Get-Content -LiteralPath $stagingTestsPath -Raw
     $stagingCases = ([regex]::Matches($stagingContent, '\[Trait\("Category",\s*"StagingSecurity"\)\]')).Count
-    Write-Host "  Observed Category=StagingSecurity tests: $stagingCases (VM-only; remain NotExecuted on dev PC)." -ForegroundColor DarkGray
+    $diagnosticCases = ([regex]::Matches($stagingContent, '\[Trait\("Category",\s*"StagingSecurityDiagnostic"\)\]')).Count
+    Write-Host "  Observed Category=StagingSecurity acceptance tests     : $stagingCases (VM-only; remain NotExecuted on dev PC)." -ForegroundColor DarkGray
+    Write-Host "  Observed Category=StagingSecurityDiagnostic tests      : $diagnosticCases (VM-only diagnostics; separate from acceptance)." -ForegroundColor DarkGray
+    if ($stagingCases -ne 10) {
+        $invariantStatus = 'FAILED'
+        $hardFailures.Add("Expected 10 Category=StagingSecurity acceptance cases, observed $stagingCases.")
+    }
+    if ($diagnosticCases -ne 2) {
+        $invariantStatus = 'FAILED'
+        $hardFailures.Add("Expected 2 Category=StagingSecurityDiagnostic cases, observed $diagnosticCases.")
+    }
+}
+else {
+    $invariantStatus = 'FAILED'
+    $hardFailures.Add("Required staging security test file missing: $stagingTestsPath")
 }
 
 $stagingModelsPath = Join-Path $repoRoot 'src\WinForge.Core\Apps\SecureDeploymentStagingModels.cs'
@@ -197,8 +213,13 @@ if (Test-Path -LiteralPath $stagingModelsPath) {
         Write-Host '  [OK] Deployment execution gate verified disabled (IsDeploymentAuthorized => false).' -ForegroundColor Green
     }
     else {
-        Write-Host '  [WARN] Verify IsDeploymentAuthorized fail-closed invariant manually.' -ForegroundColor Yellow
+        $invariantStatus = 'FAILED'
+        $hardFailures.Add('Fail-closed deployment gate invariant missing (expected IsDeploymentAuthorized => false).')
     }
+}
+else {
+    $invariantStatus = 'FAILED'
+    $hardFailures.Add("Required deployment staging model file missing: $stagingModelsPath")
 }
 
 Write-Host ''
@@ -230,11 +251,78 @@ if (Test-Path -LiteralPath (Join-Path $repoRoot 'publish')) {
 }
 
 Write-Host ''
+Write-Host '=== 5. Disposable-VM Transfer Package Provenance Check ===' -ForegroundColor Cyan
+$currentHead = (& git -C $repoRoot rev-parse HEAD 2>$null)
+if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($currentHead)) {
+    $currentHead = $currentHead.Trim()
+}
+else {
+    $currentHead = $null
+}
+
+$historicalOverlayManifest = Join-Path $repoRoot 'TestResults\m040a1-operator-package\overlay-manifest.json'
+if (Test-Path -LiteralPath $historicalOverlayManifest) {
+    try {
+        $histObj = Get-Content -LiteralPath $historicalOverlayManifest -Raw | ConvertFrom-Json -ErrorAction Stop
+        $histCommit = if ($histObj.PSObject.Properties['headCommit']) { "$($histObj.headCommit)" } else { 'unknown' }
+        if ($currentHead -and ($histCommit.ToLowerInvariant() -ne $currentHead.ToLowerInvariant())) {
+            Write-Host "  [NOTE] Historical 8641d64 overlay preserved at TestResults\m040a1-operator-package (headCommit=$histCommit != HEAD=$currentHead). Incompatible with current baseline; DO NOT apply to HEAD." -ForegroundColor Yellow
+        }
+    }
+    catch {
+        Write-Host "  [WARN] Could not parse historical overlay manifest: $($_.Exception.Message)" -ForegroundColor Yellow
+    }
+}
+
+$vmAcceptScript = Join-Path $PSScriptRoot 'vm-acceptance.ps1'
+$packageTarget = $null
+if (-not [string]::IsNullOrWhiteSpace($VmPackagePath)) {
+    $packageTarget = $VmPackagePath
+}
+else {
+    $testResultsRoot = Join-Path $repoRoot 'TestResults'
+    if (Test-Path -LiteralPath $testResultsRoot) {
+        $latestCleanPkg = $null
+        if ($currentHead -and $currentHead.Length -ge 7) {
+            $headPrefix = "m040a1-source-package-$($currentHead.Substring(0, 7))-*"
+            $latestCleanPkg = Get-ChildItem -LiteralPath $testResultsRoot -Directory -Filter $headPrefix -ErrorAction SilentlyContinue |
+                Sort-Object -Property @{ Expression = 'LastWriteTimeUtc'; Descending = $true }, @{ Expression = 'Name'; Descending = $true } |
+                Select-Object -First 1
+        }
+        if (-not $latestCleanPkg) {
+            $latestCleanPkg = Get-ChildItem -LiteralPath $testResultsRoot -Directory -Filter 'm040a1-source-package-*' -ErrorAction SilentlyContinue |
+                Sort-Object -Property @{ Expression = 'LastWriteTimeUtc'; Descending = $true }, @{ Expression = 'Name'; Descending = $true } |
+                Select-Object -First 1
+        }
+        if ($latestCleanPkg) {
+            $packageTarget = $latestCleanPkg.FullName
+        }
+    }
+}
+
+if ($packageTarget) {
+    Write-Host "  Verifying VM transfer package: $packageTarget" -ForegroundColor DarkCyan
+    & $vmAcceptScript -Mode VerifyPackage -PackagePath $packageTarget
+    if ($LASTEXITCODE -eq 0) {
+        $vmPackageStatus = 'VERIFIED'
+    }
+    else {
+        $vmPackageStatus = 'REJECTED'
+        $hardFailures.Add("VM transfer package verification failed for: $packageTarget")
+    }
+}
+else {
+    $vmPackageStatus = 'NOT_GENERATED'
+    Write-Host '  [NOTE] No clean source package (TestResults\m040a1-source-package-*) found for current HEAD; generate one via scripts/vm-acceptance.ps1 -Mode PreparePackage.' -ForegroundColor Yellow
+}
+
+Write-Host ''
 Write-Host '=== Security & Release Audit Summary ===' -ForegroundColor Cyan
 Write-Host "  NuGet Vulnerability Audit : $auditStatus"
 Write-Host "  Secret Scan               : $secretStatus"
 Write-Host "  Security Invariants       : $invariantStatus"
 Write-Host "  Release Integrity         : $integrityStatus"
+Write-Host "  VM Transfer Package       : $vmPackageStatus"
 
 if ($hardFailures.Count -gt 0) {
     Write-Host ''

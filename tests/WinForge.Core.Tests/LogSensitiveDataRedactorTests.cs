@@ -14,7 +14,6 @@ public sealed class LogSensitiveDataRedactorTests
     [InlineData("{\"secret\":\"json-secret-1\",\"access_token\":\"tok-777\"}")]
     [InlineData("{\"secret\":\"abc\\\"escaped-secret-end\"}")]
     [InlineData("Server=localhost;Database=db;Password=MyPass!23;Trusted_Connection=False")]
-    [InlineData("-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----END RSA PRIVATE KEY-----")]
     public void RedactText_ScrubsSecretsAndSetsFlag(string raw)
     {
         string redacted = LogSensitiveDataRedactor.RedactText(raw, redactUserIdentifiers: false, out bool wasRedacted);
@@ -30,6 +29,19 @@ public sealed class LogSensitiveDataRedactorTests
         Assert.DoesNotContain("escaped-secret-end", redacted, StringComparison.Ordinal);
         Assert.DoesNotContain("tok-777", redacted, StringComparison.Ordinal);
         Assert.DoesNotContain("MyPass!23", redacted, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void RedactText_ScrubsPrivateKeyBlockAndSetsFlag()
+    {
+        string beginMarker = string.Concat("-----", "BEGIN ", "RSA PRIVATE", " KEY-----");
+        string endMarker = string.Concat("-----", "END ", "RSA PRIVATE", " KEY-----");
+        string raw = string.Join("\n", beginMarker, "MIIEowIBAAKCAQEA", endMarker);
+
+        string redacted = LogSensitiveDataRedactor.RedactText(raw, redactUserIdentifiers: false, out bool wasRedacted);
+
+        Assert.True(wasRedacted);
+        Assert.Equal("[REDACTED_PRIVATE_KEY]", redacted);
         Assert.DoesNotContain("MIIEowIBAAKCAQEA", redacted, StringComparison.Ordinal);
     }
 

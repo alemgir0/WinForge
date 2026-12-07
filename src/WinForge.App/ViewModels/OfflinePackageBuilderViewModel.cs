@@ -234,6 +234,7 @@ public sealed class OfflinePackageBuilderViewModel : ObservableObject
 {
     private readonly OfflinePackageBuilderService _service;
     private readonly OfflinePackageVerificationService _verificationService;
+    private readonly OfflineDeploymentPlanningService _deploymentPlanningService;
     private readonly Func<PackageCatalogCheckResult?> _getObservedCatalogCorrelation;
     private readonly Func<OfflinePackageOutputFormat, string?> _selectDestinationPath;
     private readonly Func<bool, string?> _selectVerificationPackagePath;
@@ -248,15 +249,24 @@ public sealed class OfflinePackageBuilderViewModel : ObservableObject
     private bool _isBuilding;
     private bool _isVerifying;
     private bool _isSigning;
+    private bool _isPlanningDryRun;
     private OfflinePackageAnalysisResult? _currentAnalysis;
     private OfflinePackageBuildResult? _lastBuildResult;
     private OfflinePackageVerificationResult? _lastVerificationResult;
     private OfflinePackageSigningResult? _lastSigningResult;
+    private OfflineDeploymentDryRunPlan? _dryRunPlan;
     private IReadOnlyList<SigningKeyIdentity> _availableSigningKeys = [];
     private SigningKeyIdentity? _selectedSigningKey;
+    private const string DefaultVerificationGuidance =
+        "Select a prepared package folder or .zip archive to verify manifest signature, trusted signer policy, and file SHA-256 integrity offline.";
+    private const string DefaultDryRunGuidance =
+        "Run Dry-Run Preflight to inspect approved recipes and security blockers. Installer execution remains permanently disabled.";
+
     private string _verificationPackagePath = "";
-    private string _verificationStatusMessage = "Select a prepared package folder or .zip archive to verify manifest signature, trusted signer policy, and file SHA-256 integrity offline.";
+    private string _verificationStatusMessage = DefaultVerificationGuidance;
     private string? _verificationErrorMessage;
+    private string _dryRunStatusMessage = DefaultDryRunGuidance;
+    private string? _dryRunErrorMessage;
     private string _statusMessage = "Select catalog packages, target architecture, output format, and destination path, then run Analyze Package Plan.";
     private string? _errorMessage;
     private string? _completedOutputPath;
@@ -270,13 +280,21 @@ public sealed class OfflinePackageBuilderViewModel : ObservableObject
         Func<PackageCatalogCheckResult?>? getObservedCatalogCorrelation = null,
         Func<OfflinePackageOutputFormat, string?>? selectDestinationPath = null,
         OfflinePackageVerificationService? verificationService = null,
-        Func<bool, string?>? selectVerificationPackagePath = null)
+        Func<bool, string?>? selectVerificationPackagePath = null,
+        OfflineDeploymentPlanningService? deploymentPlanningService = null)
     {
         _service = service ?? throw new ArgumentNullException(nameof(service));
         _verificationService = verificationService ?? new OfflinePackageVerificationService(
             new WindowsTrustedSignerPolicyProvider(),
             new WindowsPackageSigner(),
-            new WindowsAuthenticodeInspector());
+            new WindowsAuthenticodeInspector(),
+            verifiedFileSystem: new WindowsVerifiedPackageFileSystem());
+        ITrustedSignerPolicySecurityInspector policySecurityInspector =
+            _verificationService.TrustedSignerPolicyProvider as ITrustedSignerPolicySecurityInspector
+            ?? new FailClosedUnconfiguredPolicySecurityInspector();
+        _deploymentPlanningService = deploymentPlanningService ?? new OfflineDeploymentPlanningService(
+            new OfflineDeploymentSecurityPreflight(_verificationService, policySecurityInspector),
+            new ApprovedInstallerRecipeRegistry());
         _getObservedCatalogCorrelation = getObservedCatalogCorrelation ?? (() => null);
         _selectDestinationPath = selectDestinationPath ?? PromptDestinationPath;
         _selectVerificationPackagePath = selectVerificationPackagePath ?? PromptVerificationPackagePath;
@@ -298,6 +316,8 @@ public sealed class OfflinePackageBuilderViewModel : ObservableObject
         RefreshSigningKeysCommand = new AsyncRelayCommand(() => RefreshSigningKeysAsync(), () => !IsBusy);
         BrowseVerifyFolderCommand = new RelayCommand(_ => BrowseVerificationPackage(isZip: false), _ => !IsBusy);
         BrowseVerifyZipCommand = new RelayCommand(_ => BrowseVerificationPackage(isZip: true), _ => !IsBusy);
+        PlanOfflineDeploymentCommand = new AsyncRelayCommand(() => PlanOfflineDeploymentDryRunAsync(), () => CanPlanDryRun);
+        ExecuteOfflineDeploymentCommand = new RelayCommand(_ => { }, _ => false);
     }
 
     public IReadOnlyList<SelectableOfflinePackageItem> Packages { get; }
@@ -319,6 +339,8 @@ public sealed class OfflinePackageBuilderViewModel : ObservableObject
     public AsyncRelayCommand RefreshSigningKeysCommand { get; }
     public RelayCommand BrowseVerifyFolderCommand { get; }
     public RelayCommand BrowseVerifyZipCommand { get; }
+    public AsyncRelayCommand PlanOfflineDeploymentCommand { get; }
+    public RelayCommand ExecuteOfflineDeploymentCommand { get; }
 
     public PackageArchitecture SelectedArchitecture
     {
@@ -376,12 +398,23 @@ public sealed class OfflinePackageBuilderViewModel : ObservableObject
     public bool IsBuilding { get => _isBuilding; private set => SetField(ref _isBuilding, value); }
     public bool IsVerifying { get => _isVerifying; private set => SetField(ref _isVerifying, value); }
     public bool IsSigning { get => _isSigning; private set => SetField(ref _isSigning, value); }
-    public bool IsBusy => IsAnalyzing || IsBuilding || IsVerifying || IsSigning;
+    public bool IsPlanningDryRun { get => _isPlanningDryRun; private set => SetField(ref _isPlanningDryRun, value); }
+    public bool IsBusy => IsAnalyzing || IsBuilding || IsVerifying || IsSigning || IsPlanningDryRun;
 
     public OfflinePackageAnalysisResult? CurrentAnalysis { get => _currentAnalysis; private set => SetField(ref _currentAnalysis, value); }
     public OfflinePackageBuildResult? LastBuildResult { get => _lastBuildResult; private set => SetField(ref _lastBuildResult, value); }
     public OfflinePackageVerificationResult? LastVerificationResult { get => _lastVerificationResult; private set => SetField(ref _lastVerificationResult, value); }
     public OfflinePackageSigningResult? LastSigningResult { get => _lastSigningResult; private set => SetField(ref _lastSigningResult, value); }
+    public OfflineDeploymentDryRunPlan? DryRunPlan { get => _dryRunPlan; private set => SetField(ref _dryRunPlan, value); }
+    public IReadOnlyList<OfflineDeploymentDryRunItem> DryRunItems => DryRunPlan?.Items ?? [];
+    public bool IsDeploymentExecutionEnabled => false;
+    public bool CanApplyDeployment => false;
+    public string DeploymentGateNotice =>
+        "Deployment execution is DISABLED (fail-closed). Dry-run preflight & recipe inspection only; no installer can be launched.";
+    public string DryRunStatusMessage { get => _dryRunStatusMessage; private set => SetField(ref _dryRunStatusMessage, value); }
+    public string? DryRunErrorMessage { get => _dryRunErrorMessage; private set => SetField(ref _dryRunErrorMessage, value); }
+    public bool HasDryRunPlan => DryRunPlan is not null;
+    public bool HasDryRunError => !string.IsNullOrWhiteSpace(DryRunErrorMessage);
 
     public string VerificationPackagePath
     {
@@ -389,7 +422,11 @@ public sealed class OfflinePackageBuilderViewModel : ObservableObject
         set
         {
             if (SetField(ref _verificationPackagePath, value))
+            {
+                ClearVerificationState();
+                ClearDryRunState();
                 NotifyState();
+            }
         }
     }
 
@@ -420,6 +457,7 @@ public sealed class OfflinePackageBuilderViewModel : ObservableObject
     public bool CanRetryFailed => HasFailedPackages && CurrentAnalysis is { CanProceedToDownload: true };
 
     public bool CanVerifyPackage => !IsBusy && !string.IsNullOrWhiteSpace(VerificationPackagePath);
+    public bool CanPlanDryRun => !IsBusy && !string.IsNullOrWhiteSpace(VerificationPackagePath);
     public bool CanSignPackage => !IsBusy && !string.IsNullOrWhiteSpace(VerificationPackagePath) && SelectedSigningKey is not null;
     public bool HasVerificationResult => LastVerificationResult is not null;
     public bool HasVerificationError => !string.IsNullOrWhiteSpace(VerificationErrorMessage);
@@ -706,6 +744,7 @@ public sealed class OfflinePackageBuilderViewModel : ObservableObject
         IsVerifying = true;
         LastVerificationResult = null;
         VerificationErrorMessage = null;
+        ClearDryRunState();
         VerificationStatusMessage = $"Verifying offline package '{VerificationPackagePath}' (read-only, no network or execution)…";
         NotifyState();
 
@@ -714,28 +753,18 @@ public sealed class OfflinePackageBuilderViewModel : ObservableObject
             var result = await _verificationService.VerifyPackageAsync(VerificationPackagePath, cts.Token);
             cts.Token.ThrowIfCancellationRequested();
 
-            LastVerificationResult = result;
-            VerificationStatusMessage =
-                $"Verification complete: Overall = {result.OverallStatus}, Signer = {result.SignatureStatus}, Integrity = {result.IntegrityStatus}, Provenance = {result.UpstreamProvenanceSummary}.";
-
-            if (result.OverallStatus is PackageVerificationStatus.Corrupted
-                or PackageVerificationStatus.InvalidSignature
-                or PackageVerificationStatus.Incomplete
-                or PackageVerificationStatus.Unsupported
-                or PackageVerificationStatus.UntrustedSigner)
-            {
-                VerificationErrorMessage = FormatDiagnostics($"Verification status '{result.OverallStatus}'", result.Diagnostics);
-            }
-            else
-            {
-                VerificationErrorMessage = null;
-            }
-
+            ApplyVerificationOutcome(result);
             return result;
         }
         catch (OperationCanceledException)
         {
             VerificationStatusMessage = "Offline package verification canceled.";
+            return null;
+        }
+        catch (Exception ex)
+        {
+            VerificationStatusMessage = "Offline package verification failed.";
+            VerificationErrorMessage = $"Offline package verification failed: {ex.Message}";
             return null;
         }
         finally
@@ -755,7 +784,9 @@ public sealed class OfflinePackageBuilderViewModel : ObservableObject
         _cancellation = cts;
         IsSigning = true;
         LastSigningResult = null;
+        LastVerificationResult = null;
         VerificationErrorMessage = null;
+        ClearDryRunState();
         VerificationStatusMessage = $"Verifying package integrity and signing '{VerificationPackagePath}' with '{SelectedSigningKey.DisplayName}' ({SelectedSigningKey.KeyId})…";
         NotifyState();
 
@@ -765,11 +796,10 @@ public sealed class OfflinePackageBuilderViewModel : ObservableObject
                 VerificationPackagePath,
                 SelectedSigningKey.KeyId,
                 cts.Token);
-            cts.Token.ThrowIfCancellationRequested();
 
             LastSigningResult = signResult;
             if (signResult.PostSignVerification is not null)
-                LastVerificationResult = signResult.PostSignVerification;
+                ApplyVerificationOutcome(signResult.PostSignVerification);
 
             if (signResult.IsSuccess && signResult.PostSignVerification is not null)
             {
@@ -790,12 +820,111 @@ public sealed class OfflinePackageBuilderViewModel : ObservableObject
             VerificationStatusMessage = "Package signing canceled.";
             return null;
         }
+        catch (Exception ex)
+        {
+            VerificationStatusMessage = "Package signing failed.";
+            VerificationErrorMessage = $"Package signing failed: {ex.Message}";
+            return null;
+        }
         finally
         {
             _cancellation = null;
             IsSigning = false;
             NotifyState();
         }
+    }
+
+    public async Task<OfflineDeploymentDryRunPlan?> PlanOfflineDeploymentDryRunAsync(CancellationToken cancellationToken = default)
+    {
+        if (IsBusy || string.IsNullOrWhiteSpace(VerificationPackagePath))
+            return null;
+
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        _cancellation = cts;
+        IsPlanningDryRun = true;
+        DryRunPlan = null;
+        LastVerificationResult = null;
+        VerificationErrorMessage = null;
+        VerificationStatusMessage = $"Verifying offline package '{VerificationPackagePath}' for dry-run preflight…";
+        DryRunErrorMessage = null;
+        DryRunStatusMessage = $"Running M040B non-executing dry-run preflight on '{VerificationPackagePath}'…";
+        NotifyState();
+
+        try
+        {
+            var plan = await _deploymentPlanningService.PlanDryRunAsync(VerificationPackagePath, cts.Token);
+            cts.Token.ThrowIfCancellationRequested();
+
+            DryRunPlan = plan;
+            if (plan.SecurityPreflight.PackageVerification is not null)
+            {
+                ApplyVerificationOutcome(plan.SecurityPreflight.PackageVerification);
+            }
+            else
+            {
+                VerificationStatusMessage = DefaultVerificationGuidance;
+            }
+
+            DryRunStatusMessage =
+                $"Dry-run complete: {plan.Items.Count} package(s) inspected, {plan.RecipeMatchedCount} recipe match(es), CanApply={plan.CanApply} (execution disabled).";
+            if (!plan.SecurityPreflight.AreTrustPrerequisitesSatisfied ||
+                plan.Diagnostics.Any(d => d.Code == "UnsupportedPackageFormatForDeployment"))
+            {
+                DryRunErrorMessage = FormatDiagnostics("Dry-run preflight blocked", plan.Diagnostics);
+            }
+
+            return plan;
+        }
+        catch (OperationCanceledException)
+        {
+            VerificationStatusMessage = DefaultVerificationGuidance;
+            DryRunStatusMessage = "Deployment dry-run preflight canceled.";
+            return null;
+        }
+        catch (Exception ex)
+        {
+            VerificationStatusMessage = "Dry-run verification preflight failed.";
+            VerificationErrorMessage = $"Dry-run verification preflight failed: {ex.Message}";
+            DryRunStatusMessage = "Deployment dry-run preflight failed.";
+            DryRunErrorMessage = $"Deployment dry-run preflight failed: {ex.Message}";
+            return null;
+        }
+        finally
+        {
+            _cancellation = null;
+            IsPlanningDryRun = false;
+            NotifyState();
+        }
+    }
+
+    private void ClearVerificationState()
+    {
+        LastVerificationResult = null;
+        VerificationErrorMessage = null;
+        VerificationStatusMessage = DefaultVerificationGuidance;
+        LastSigningResult = null;
+    }
+
+    private void ClearDryRunState()
+    {
+        DryRunPlan = null;
+        DryRunErrorMessage = null;
+        DryRunStatusMessage = DefaultDryRunGuidance;
+    }
+
+    private void ApplyVerificationOutcome(OfflinePackageVerificationResult result)
+    {
+        LastVerificationResult = result;
+        VerificationStatusMessage =
+            $"Verification complete: Overall = {result.OverallStatus}, Signer = {result.SignatureStatus}, Integrity = {result.IntegrityStatus}, Provenance = {result.UpstreamProvenanceSummary}.";
+
+        VerificationErrorMessage = result.OverallStatus is PackageVerificationStatus.Corrupted
+            or PackageVerificationStatus.InvalidSignature
+            or PackageVerificationStatus.Incomplete
+            or PackageVerificationStatus.Unsupported
+            or PackageVerificationStatus.UntrustedSigner
+            ? FormatDiagnostics($"Verification status '{result.OverallStatus}'", result.Diagnostics)
+            : null;
     }
 
     public void Cancel() => _cancellation?.Cancel();
@@ -862,7 +991,8 @@ public sealed class OfflinePackageBuilderViewModel : ObservableObject
             nameof(VerifiedPackageSchema), nameof(VerifiedSignerIdentityText), nameof(VerifiedSignatureStatusText),
             nameof(VerifiedFileIntegrityStatusText), nameof(VerifiedUpstreamProvenanceText),
             nameof(VerifiedOverallStatusText), nameof(VerifiedInstallerCount), nameof(VerifiedDependencyCount),
-            nameof(VerifiedFileResults), nameof(VerifiedLimitationsText), nameof(VerificationDiagnosticsText)
+            nameof(VerifiedFileResults), nameof(VerifiedLimitationsText), nameof(VerificationDiagnosticsText),
+            nameof(CanPlanDryRun), nameof(DryRunItems), nameof(HasDryRunPlan), nameof(HasDryRunError)
         })
         {
             OnPropertyChanged(prop);
@@ -880,6 +1010,8 @@ public sealed class OfflinePackageBuilderViewModel : ObservableObject
         RefreshSigningKeysCommand.RaiseCanExecuteChanged();
         BrowseVerifyFolderCommand.RaiseCanExecuteChanged();
         BrowseVerifyZipCommand.RaiseCanExecuteChanged();
+        PlanOfflineDeploymentCommand.RaiseCanExecuteChanged();
+        ExecuteOfflineDeploymentCommand.RaiseCanExecuteChanged();
     }
 
     private static string FormatDiagnostics(string prefix, IReadOnlyList<OfflineInventoryDiagnostic> diagnostics)
@@ -938,5 +1070,18 @@ public sealed class OfflinePackageBuilderViewModel : ObservableObject
             Multiselect = false
         };
         return folderDialog.ShowDialog() == true ? folderDialog.FolderName : null;
+    }
+
+    private sealed class FailClosedUnconfiguredPolicySecurityInspector : ITrustedSignerPolicySecurityInspector
+    {
+        public Task<TrustedSignerPolicySecurityResult> InspectPolicySecurityAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(new TrustedSignerPolicySecurityResult(
+                PassedReadOnlyChecks: false,
+                Diagnostics:
+                [
+                    new OfflineInventoryDiagnostic(
+                        "PolicySecurityInspectorUnavailable",
+                        "Custom verification policy provider does not expose read-only ACL security inspection; pass an explicit OfflineDeploymentPlanningService.")
+                ]));
     }
 }

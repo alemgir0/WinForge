@@ -179,6 +179,111 @@ internal static class StagingAccessEvidence
             Assert.Equal(5, denied.Error);
         }
     }
+    internal static void RunDaclMaskAbExperiment(string testName, string fixtureRoot, SafeAccessTokenHandle actorToken,
+        string classification, ITestOutputHelper output)
+    {
+        using var labGuard = StagingSecurityVmEnvironment.GuardLab();
+        var actor = StagingSecurityTestNative.Context(actorToken);
+        EmitContext(testName, classification, actor, output);
+        var fs = new WindowsSecureStagingFileSystem();
+        string control = Path.Combine(fixtureRoot, $"dacl_ab_{Guid.NewGuid():N}");
+        string fileA = Path.Combine(control, "armA_write_dac.bin");
+        string fileB = Path.Combine(control, "armB_read_control_write_dac.bin");
+        string controlSddl = $"O:BAG:BAD:P(A;OICI;RC;;;OW)(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)" +
+            $"(A;;0x1200ef;;;{actor.UserSid})(A;OICIIO;FA;;;{actor.UserSid})";
+        string requestedSddl = StagingSecurityTestNative.WritableSddl(actor.UserSid);
+        void EmitStage(string arm, string executionRole, NativeSecurityStage stage) => output.WriteLine(JsonSerializer.Serialize(new
+        {
+            Schema = "WinForge.DaclAbStage.v1",
+            TestName = testName,
+            TokenClassification = classification,
+            Arm = arm,
+            ExecutionRole = executionRole,
+            ReturnValueMeaning = stage.Api == "CreateFileW" ? "1=valid handle, 0=INVALID_HANDLE_VALUE" :
+                stage.Api is "SetSecurityInfo" or "GetSecurityInfo" ? "Direct DWORD result" : "BOOL/status",
+            Native = stage
+        }));
+
+        DaclAbArmResult ExecuteArm(string arm, uint desiredAccess, string path, SecurityDescriptorObservation before)
+        {
+            bool handleDisposed = false;
+            Action<NativeSecurityStage> trace = stage =>
+            {
+                EmitStage(arm, "ImpersonatedActor", stage);
+                if (stage.Stage == "Mutation.HandleDisposed" && stage.ReturnValue == 1)
+                    handleDisposed = true;
+            };
+            NativeAccessResult native = RunAs(actorToken, actor,
+                () => StagingSecurityTestNative.SetDaclWithAccessMask(path, desiredAccess, requestedSddl, trace),
+                actual => output.WriteLine(JsonSerializer.Serialize(new
+                {
+                    Schema = "WinForge.DaclAbActor.v1",
+                    TestName = testName,
+                    Arm = arm,
+                    TokenClassification = classification,
+                    Actor = actual
+                })));
+            SecurityDescriptorObservation? after = null;
+            try { after = StagingSecurityTestNative.ReadSecurity(path, s => EmitStage(arm, "RunnerObserver", s)); }
+            catch (System.ComponentModel.Win32Exception) { }
+            bool openSucceeded = native.AccessGranted || native.Step == "SetSecurityInfo";
+            int openWin32Error = openSucceeded ? 0 : native.Error;
+            uint? setSecurityInfoDword = openSucceeded ? (uint)native.Error : null;
+            bool daclChanged = after is not null && !string.Equals(before.Dacl, after.Dacl, StringComparison.Ordinal);
+            bool matchesRequested = after is not null && StagingSecurityTestNative.MatchesRequestedExplicitDacl(after, actor.UserSid);
+            bool identityAndOwnerPreserved = after is not null && after.Identity == before.Identity &&
+                string.Equals(after.OwnerSid, before.OwnerSid, StringComparison.Ordinal);
+            return new(arm, desiredAccess, openSucceeded, openWin32Error, setSecurityInfoDword, handleDisposed,
+                before, after, daclChanged, matchesRequested, identityAndOwnerPreserved);
+        }
+
+        using (var resources = new FixtureResources())
+        {
+            resources.AddDirectory(control, controlSddl);
+            using var controlGuard = fs.Open(control, true);
+            resources.AddInheritedFile(fileA);
+            resources.AddInheritedFile(fileB);
+
+            var beforeA = StagingSecurityTestNative.ReadSecurity(fileA, s => EmitStage("ArmA", "RunnerObserver", s));
+            var beforeB = StagingSecurityTestNative.ReadSecurity(fileB, s => EmitStage("ArmB", "RunnerObserver", s));
+            Assert.Equal(beforeA.OwnerSid, beforeB.OwnerSid);
+            Assert.Equal(beforeA.GroupSid, beforeB.GroupSid);
+            Assert.Equal(beforeA.Protected, beforeB.Protected);
+            Assert.Equal(beforeA.Dacl, beforeB.Dacl);
+
+            var armA = ExecuteArm("ArmA_WRITE_DAC", 0x00040000u, fileA, beforeA);
+            var armB = ExecuteArm("ArmB_READ_CONTROL_WRITE_DAC", 0x00060000u, fileB, beforeB);
+            string evaluation = StagingSecurityTestNative.EvaluateDaclAbExperiment(armA, armB);
+            output.WriteLine(JsonSerializer.Serialize(new
+            {
+                Schema = "WinForge.DaclMaskAbExperiment.v1",
+                TestName = testName,
+                TokenClassification = classification,
+                RootCauseStatus = "OpenUntilVmEvidenceReviewed",
+                ProductAclUnchanged = true,
+                Evaluation = evaluation,
+                ArmA = armA,
+                ArmB = armB
+            }));
+
+            Assert.True(armA.HandleDisposedCleanly, "Arm A mutation handle was not disposed cleanly.");
+            Assert.True(armB.HandleDisposedCleanly, "Arm B mutation handle was not disposed cleanly.");
+            Assert.True(armA.IdentityAndOwnerPreserved, "Arm A changed file identity or owner unexpectedly.");
+            Assert.True(armB.IdentityAndOwnerPreserved, "Arm B changed file identity or owner unexpectedly.");
+            Assert.True(evaluation is not ("InvalidExperimentSetup" or "InconsistentObservation"),
+                $"DACL A/B experiment observation was invalid or inconsistent: {evaluation}");
+        }
+
+        bool cleanupVerified = !File.Exists(fileA) && !File.Exists(fileB) && !Directory.Exists(control);
+        output.WriteLine(JsonSerializer.Serialize(new
+        {
+            Schema = "WinForge.DaclMaskAbCleanup.v1",
+            TestName = testName,
+            ControlDirectory = control,
+            CleanupVerified = cleanupVerified
+        }));
+        Assert.True(cleanupVerified, "DACL A/B fixture resources remained after owned cleanup.");
+    }
     private static NativeAccessResult RunAs(SafeAccessTokenHandle token, TestTokenContext expected, Func<NativeAccessResult> attempt,
         Action<TestTokenContext> observeActor) =>
         WindowsIdentity.RunImpersonated(token, () =>

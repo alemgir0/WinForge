@@ -5,6 +5,10 @@
     <ProjectReference Include="..\WinForge.Platform.Windows\WinForge.Platform.Windows.csproj" />
     <ProjectReference Include="..\WinForge.Modules.Printers\WinForge.Modules.Printers.csproj" />
     <ProjectReference Include="..\WinForge.Modules.Apps\WinForge.Modules.Apps.csproj" />
+    <ProjectReference Include="..\WinForge.Modules.Network\WinForge.Modules.Network.csproj" />
+    <ProjectReference Include="..\WinForge.Modules.SystemHealth\WinForge.Modules.SystemHealth.csproj" />
+    <ProjectReference Include="..\WinForge.Modules.Windows\WinForge.Modules.Windows.csproj" />
+    <ProjectReference Include="..\WinForge.Modules.Logs\WinForge.Modules.Logs.csproj" />
   </ItemGroup>
 
   <ItemGroup>

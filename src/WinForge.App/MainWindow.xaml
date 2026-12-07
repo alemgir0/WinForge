@@ -17,14 +17,29 @@
 
     <Window.Resources>
         <!-- DataTemplates for ViewModel -> View Mapping -->
+        <DataTemplate DataType="{x:Type vm:DashboardViewModel}">
+            <views:DashboardView />
+        </DataTemplate>
         <DataTemplate DataType="{x:Type vm:AppsViewModel}">
             <views:AppsView />
+        </DataTemplate>
+        <DataTemplate DataType="{x:Type vm:NetworkViewModel}">
+            <views:NetworkView />
+        </DataTemplate>
+        <DataTemplate DataType="{x:Type vm:SystemViewModel}">
+            <views:SystemView />
+        </DataTemplate>
+        <DataTemplate DataType="{x:Type vm:WindowsViewModel}">
+            <views:WindowsView />
         </DataTemplate>
         <DataTemplate DataType="{x:Type vm:PrintersViewModel}">
             <views:PrintersView />
         </DataTemplate>
         <DataTemplate DataType="{x:Type vm:PrinterDetailsViewModel}">
             <views:PrinterDetailsView />
+        </DataTemplate>
+        <DataTemplate DataType="{x:Type vm:LogsViewModel}">
+            <views:LogsView />
         </DataTemplate>
         <DataTemplate DataType="{x:Type vm:ComingSoonViewModel}">
             <views:ComingSoonView />
@@ -109,6 +124,7 @@
                     <ItemsControl.ItemTemplate>
                         <DataTemplate DataType="{x:Type vm:NavigationItemViewModel}">
                             <Button Style="{StaticResource NavButtonStyle}"
+                                    AutomationProperties.AutomationId="{Binding AutomationId}"
                                     Command="{Binding DataContext.NavigateCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                     CommandParameter="{Binding}">
                                 <TextBlock Text="{Binding Title}" />
@@ -124,6 +140,7 @@
                         <ItemsControl.ItemTemplate>
                             <DataTemplate DataType="{x:Type vm:NavigationItemViewModel}">
                                 <Button Style="{StaticResource NavButtonStyle}"
+                                        AutomationProperties.AutomationId="{Binding AutomationId}"
                                         Command="{Binding DataContext.NavigateCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                         CommandParameter="{Binding}">
                                     <TextBlock Text="{Binding Title}" />
@@ -136,6 +153,7 @@
 
                     <!-- Version / Build Label -->
                     <TextBlock Text="{Binding AppVersion, StringFormat='{}WinForge {0}'}"
+                               AutomationProperties.AutomationId="Main_AppVersion"
                                FontSize="10.5"
                                Foreground="#888888"
                                Margin="10,0,0,2" />

@@ -22,7 +22,12 @@ public sealed class MainWindowViewModel : ObservableObject
         DiagnosticPrintService diagnosticPrintService,
         PrinterJobInspectorService jobInspectorService,
         PrinterA4RemediationService a4RemediationService,
-        AppsViewModel appsViewModel)
+        AppsViewModel appsViewModel,
+        NetworkViewModel networkViewModel,
+        SystemViewModel systemViewModel,
+        WindowsViewModel windowsViewModel,
+        DashboardViewModel dashboardViewModel,
+        LogsViewModel logsViewModel)
     {
         ArgumentNullException.ThrowIfNull(printersViewModel);
         ArgumentNullException.ThrowIfNull(printerDetailsService);
@@ -30,6 +35,11 @@ public sealed class MainWindowViewModel : ObservableObject
         ArgumentNullException.ThrowIfNull(jobInspectorService);
         ArgumentNullException.ThrowIfNull(a4RemediationService);
         ArgumentNullException.ThrowIfNull(appsViewModel);
+        ArgumentNullException.ThrowIfNull(networkViewModel);
+        ArgumentNullException.ThrowIfNull(systemViewModel);
+        ArgumentNullException.ThrowIfNull(windowsViewModel);
+        ArgumentNullException.ThrowIfNull(dashboardViewModel);
+        ArgumentNullException.ThrowIfNull(logsViewModel);
 
         PrintersVm = printersViewModel;
         _printerDetailsService = printerDetailsService;
@@ -38,14 +48,15 @@ public sealed class MainWindowViewModel : ObservableObject
         _a4RemediationService = a4RemediationService;
 
         PrintersVm.RequestOpenDetails += OpenPrinterDetails;
+        dashboardViewModel.SetNavigationHandler(title => NavigateToModule(title));
 
-        var dashboardItem = new NavigationItemViewModel("Dashboard", new ComingSoonViewModel("Dashboard", "System health overview, recent actions, and quick IT diagnostics."));
+        var dashboardItem = new NavigationItemViewModel("Dashboard", dashboardViewModel);
         var appsItem = new NavigationItemViewModel("Apps", appsViewModel);
-        var windowsItem = new NavigationItemViewModel("Windows", new ComingSoonViewModel("Windows", "Windows features, registry management, service controls, and system policies."));
+        var windowsItem = new NavigationItemViewModel("Windows", windowsViewModel);
         var printersItem = new NavigationItemViewModel("Printers", printersViewModel);
-        var networkItem = new NavigationItemViewModel("Network", new ComingSoonViewModel("Network", "Network adapters, IP configuration, DNS diagnostics, and connectivity testing."));
-        var systemItem = new NavigationItemViewModel("System", new ComingSoonViewModel("System", "Hardware inventory, OS telemetry, environment variables, and system maintenance."));
-        var logsItem = new NavigationItemViewModel("Logs", new ComingSoonViewModel("Logs", "Operation audit logs, execution traces, and rollback history."));
+        var networkItem = new NavigationItemViewModel("Network", networkViewModel);
+        var systemItem = new NavigationItemViewModel("System", systemViewModel);
+        var logsItem = new NavigationItemViewModel("Logs", logsViewModel);
 
         TopNavigationItems = [dashboardItem, appsItem, windowsItem, printersItem, networkItem, systemItem];
         BottomNavigationItems = [logsItem];
@@ -93,6 +104,20 @@ public sealed class MainWindowViewModel : ObservableObject
     public ICommand NavigateCommand { get; }
 
     public string AppVersion => "v2.0.0-dev";
+
+    public bool NavigateToModule(string moduleTitle)
+    {
+        if (string.IsNullOrWhiteSpace(moduleTitle))
+            return false;
+
+        NavigationItemViewModel? match = AllNavigationItems.FirstOrDefault(item =>
+            string.Equals(item.Title, moduleTitle.Trim(), StringComparison.OrdinalIgnoreCase));
+        if (match is null)
+            return false;
+
+        SelectNavigationItem(match);
+        return true;
+    }
 
     public void SelectNavigationItem(NavigationItemViewModel navItem)
     {

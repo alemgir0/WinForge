@@ -17,6 +17,7 @@
         <!-- Header -->
         <StackPanel Grid.Row="0" Margin="0,0,0,24">
             <TextBlock Text="{Binding ModuleName}"
+                       AutomationProperties.AutomationId="ComingSoon_Title"
                        FontSize="24"
                        FontWeight="SemiBold"
                        Foreground="#1A1A1A" />
@@ -44,6 +45,7 @@
                            Margin="0,0,0,8" />
                 
                 <TextBlock Text="{Binding Description}"
+                           AutomationProperties.AutomationId="ComingSoon_Description"
                            FontSize="14"
                            Foreground="#4A4A4A"
                            TextWrapping="Wrap"
@@ -55,7 +57,8 @@
                         BorderThickness="1"
                         CornerRadius="3"
                         Padding="12,10">
-                    <TextBlock Text="This module is reserved for a future WinForge milestone. In this preview, only the Printers module is active."
+                    <TextBlock Text="This module is scheduled for an upcoming WinForge v2 batch. Active v2 modules currently include Printers, Apps, Network, System, and Windows."
+                               AutomationProperties.AutomationId="ComingSoon_Notice"
                                FontSize="12"
                                Foreground="#666666"
                                TextWrapping="Wrap" />

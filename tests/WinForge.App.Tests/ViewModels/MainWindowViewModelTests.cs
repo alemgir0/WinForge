@@ -1,7 +1,16 @@
 using WinForge.App.Tests.Fakes;
 using WinForge.App.ViewModels;
-using WinForge.Modules.Printers;
+using WinForge.Core.Logs;
+using WinForge.Core.Network;
+using WinForge.Core.Remediation;
+using WinForge.Core.SystemHealth;
+using WinForge.Core.WindowsConfig;
 using WinForge.Modules.Apps;
+using WinForge.Modules.Logs;
+using WinForge.Modules.Network;
+using WinForge.Modules.Printers;
+using WinForge.Modules.SystemHealth;
+using WinForge.Modules.Windows;
 
 namespace WinForge.App.Tests.ViewModels;
 
@@ -21,8 +30,43 @@ public sealed class MainWindowViewModelTests
         var jobInspectorService = new PrinterJobInspectorService(jobMonitor);
         var a4Service = new PrinterA4RemediationService(a4Provider);
         var printersVm = new PrintersViewModel(inventoryService);
-        var appsVm = new AppsViewModel(new InstalledApplicationInventoryService(new FakeInstalledApplicationInventoryProvider()));
-        return new MainWindowViewModel(printersVm, detailsService, diagnosticPrintService, jobInspectorService, a4Service, appsVm);
+        var appInventoryService = new InstalledApplicationInventoryService(new FakeInstalledApplicationInventoryProvider());
+        var networkInventoryService = new NetworkInventoryService(new FakeNetworkInventoryProvider());
+        var systemInventoryService = new SystemInventoryService(new FakeSystemInventoryProvider());
+        var windowsTweakService = new WindowsTweakService(new FakeWindowsTweakProvider());
+        var logsQueryService = new LogsQueryService(new FakeLogsProvider());
+        var logsExportService = new LogsExportService(new FakeLogsExportWriter());
+
+        var appsVm = new AppsViewModel(appInventoryService);
+        var networkVm = new NetworkViewModel(
+            networkInventoryService,
+            new NetworkDiagnosticsService(new FakeNetworkDiagnosticsProvider()),
+            new NetworkDnsRemediationService(new FakeNetworkDnsProvider()));
+        var systemVm = new SystemViewModel(
+            systemInventoryService,
+            new SystemMaintenanceService(new FakeSystemMaintenanceProvider()));
+        var windowsVm = new WindowsViewModel(windowsTweakService);
+        var logsVm = new LogsViewModel(logsQueryService, logsExportService);
+        var dashboardVm = new DashboardViewModel(
+            inventoryService,
+            appInventoryService,
+            networkInventoryService,
+            systemInventoryService,
+            windowsTweakService,
+            logsQueryService);
+
+        return new MainWindowViewModel(
+            printersVm,
+            detailsService,
+            diagnosticPrintService,
+            jobInspectorService,
+            a4Service,
+            appsVm,
+            networkVm,
+            systemVm,
+            windowsVm,
+            dashboardVm,
+            logsVm);
     }
 
     [Fact]
@@ -32,6 +76,35 @@ public sealed class MainWindowViewModelTests
         vm.SelectNavigationItem(vm.TopNavigationItems.Single(item => item.Title == "Apps"));
         Assert.IsType<AppsViewModel>(vm.CurrentViewModel);
         Assert.True(vm.SelectedNavigationItem.IsSelected);
+    }
+
+    [Fact]
+    public void NetworkSystemAndWindowsNavigation_UseRealViewModels()
+    {
+        var vm = CreateViewModel();
+
+        var networkNav = vm.TopNavigationItems.Single(item => item.Title == "Network");
+        vm.NavigateCommand.Execute(networkNav);
+        Assert.IsType<NetworkViewModel>(vm.CurrentViewModel);
+        Assert.Same(networkNav, vm.SelectedNavigationItem);
+        Assert.Equal("Network", vm.SelectedNavigationItem.Title);
+        Assert.True(networkNav.IsSelected);
+
+        var systemNav = vm.TopNavigationItems.Single(item => item.Title == "System");
+        vm.NavigateCommand.Execute(systemNav);
+        Assert.IsType<SystemViewModel>(vm.CurrentViewModel);
+        Assert.Same(systemNav, vm.SelectedNavigationItem);
+        Assert.Equal("System", vm.SelectedNavigationItem.Title);
+        Assert.True(systemNav.IsSelected);
+        Assert.False(networkNav.IsSelected);
+
+        var windowsNav = vm.TopNavigationItems.Single(item => item.Title == "Windows");
+        vm.NavigateCommand.Execute(windowsNav);
+        Assert.IsType<WindowsViewModel>(vm.CurrentViewModel);
+        Assert.Same(windowsNav, vm.SelectedNavigationItem);
+        Assert.Equal("Windows", vm.SelectedNavigationItem.Title);
+        Assert.True(windowsNav.IsSelected);
+        Assert.False(systemNav.IsSelected);
     }
 
     [Fact]
@@ -77,8 +150,12 @@ public sealed class MainWindowViewModelTests
         Assert.Equal("Dashboard", mainVm.SelectedNavigationItem.Title);
         Assert.True(dashboardItem.IsSelected);
         Assert.False(printersItem.IsSelected);
-        Assert.IsType<ComingSoonViewModel>(mainVm.CurrentViewModel);
-        Assert.Equal("Dashboard", ((ComingSoonViewModel)mainVm.CurrentViewModel).ModuleName);
+        Assert.IsType<DashboardViewModel>(mainVm.CurrentViewModel);
+
+        // Switch to Logs via NavigateToModule
+        Assert.True(mainVm.NavigateToModule("Logs"));
+        Assert.Equal("Logs", mainVm.SelectedNavigationItem.Title);
+        Assert.IsType<LogsViewModel>(mainVm.CurrentViewModel);
 
         // Switch back to Printers
         mainVm.SelectNavigationItem(printersItem);
@@ -102,5 +179,83 @@ public sealed class MainWindowViewModelTests
         // Verify back button switches back to PrintersViewModel
         detailsVm.BackCommand.Execute(null);
         Assert.Same(mainVm.PrintersVm, mainVm.CurrentViewModel);
+    }
+
+    [Fact]
+    public void AllNavigationItems_ExposeUniqueStableNavAutomationIds()
+    {
+        var mainVm = CreateViewModel();
+        var ids = mainVm.AllNavigationItems.Select(x => x.AutomationId).ToList();
+
+        Assert.All(ids, id =>
+        {
+            Assert.False(string.IsNullOrWhiteSpace(id));
+            Assert.StartsWith("Nav_", id);
+        });
+        Assert.Equal(mainVm.AllNavigationItems.Count, ids.Distinct(StringComparer.Ordinal).Count());
+    }
+
+    private sealed class FakeNetworkInventoryProvider : INetworkInventoryProvider
+    {
+        public Task<NetworkInventoryResult> CollectAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(new NetworkInventoryResult([], false, [], DateTimeOffset.UtcNow));
+    }
+
+    private sealed class FakeNetworkDiagnosticsProvider : INetworkDiagnosticsProvider
+    {
+        public Task<NetworkDiagnosticReport> RunDiagnosticsAsync(NetworkDiagnosticRequest request, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+    }
+
+    private sealed class FakeNetworkDnsProvider : INetworkDnsRemediationProvider
+    {
+        public Task<DnsRemediationPlan> PlanAsync(DnsRemediationRequest request, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+        public Task<DnsRemediationApplyResult> ApplyAsync(DnsRemediationPlan plan, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+        public Task<DnsRemediationRollbackResult> RollbackAsync(DnsConfigurationBackup backup, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+    }
+
+    private sealed class FakeSystemInventoryProvider : ISystemInventoryProvider
+    {
+        public Task<SystemInventorySnapshot> CollectAsync(CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+    }
+
+    private sealed class FakeSystemMaintenanceProvider : ISystemMaintenanceProvider
+    {
+        public Task<TempCleanupPlan> PlanTempCleanupAsync(TempCleanupPlanRequest request, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+        public Task<TempCleanupResult> ExecuteTempCleanupAsync(TempCleanupPlan plan, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+        public Task<SystemIntegrityCheckResult> RunReadOnlyIntegrityCheckAsync(SystemIntegrityCheckKind kind, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+    }
+
+    private sealed class FakeWindowsTweakProvider : IWindowsTweakProvider
+    {
+        public Task<WindowsTweakDetectionResult> DetectAsync(IReadOnlyList<WindowsTweakDefinition> catalog, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+        public Task<WindowsTweakPlan> PlanAsync(IReadOnlyList<WindowsTweakDefinition> selectedTweaks, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+        public Task<WindowsTweakApplyResult> ApplyAsync(WindowsTweakPlan plan, IReadOnlyList<WindowsTweakDefinition> selectedTweaks, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+        public Task<WindowsTweakRollbackResult> RollbackAsync(IReadOnlyList<WindowsTweakBackup> backups, IReadOnlyList<WindowsTweakDefinition> catalog, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+    }
+
+    private sealed class FakeLogsProvider : ILogsProvider
+    {
+        public IReadOnlyList<LogSourceDescriptor> GetAvailableSources() => [];
+
+        public Task<LogQueryResult> QueryAsync(LogQueryRequest request, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new LogQueryResult([], [], false, 0, false, DateTimeOffset.UtcNow, []));
+    }
+
+    private sealed class FakeLogsExportWriter : ILogsExportWriter
+    {
+        public Task<LogExportResult> ExportAsync(LogExportRequest request, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
     }
 }

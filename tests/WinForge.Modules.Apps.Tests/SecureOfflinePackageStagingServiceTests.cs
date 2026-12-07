@@ -121,7 +121,7 @@ public sealed class SecureOfflinePackageStagingServiceTests
         {
             byte[] spki = _rsa.ExportSubjectPublicKeyInfo();
             _key = new(Convert.ToHexStringLower(SHA256.HashData(spki)), Convert.ToBase64String(spki), "Test-only ephemeral signer");
-            Verifier = new(this, this);
+            Verifier = new(this, this, verifiedFileSystem: new FixtureVerifiedPackageFileSystem());
             Directory.CreateDirectory(Source);
             byte[] bytes = "inert fixture only"u8.ToArray();
             File.WriteAllBytes(Path.Combine(Source, "payload.bin"), bytes);

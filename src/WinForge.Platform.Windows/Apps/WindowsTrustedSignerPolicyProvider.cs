@@ -1,7 +1,11 @@
+using System.Globalization;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text.Json;
+using Microsoft.Win32.SafeHandles;
 using WinForge.Core.Apps;
+using WinForge.Core.Security;
+using WinForge.Platform.Windows.SystemHealth;
 
 namespace WinForge.Platform.Windows.Apps;
 
@@ -45,48 +49,171 @@ public sealed class WindowsTrustedSignerPolicyProvider : ITrustedSignerPolicyPro
             OfflinePackageSignatureSchema.DefaultTrustedSignerPolicyFileName);
     }
 
-    public async Task<TrustedSignerPolicyLoadResult> LoadPolicyAsync(CancellationToken cancellationToken = default)
+    public Task<TrustedSignerPolicyLoadResult> LoadPolicyAsync(CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (!File.Exists(_policyFilePath))
+        if (!LocalPathSecurityGuard.TryValidateLocalPath(_policyFilePath, "Trusted signer policy path", out string validatedPath, out string? pathError))
         {
-            return new TrustedSignerPolicyLoadResult(
-                IsValid: true,
+            return Task.FromResult(new TrustedSignerPolicyLoadResult(
+                IsValid: false,
                 SourceDescription: _policyFilePath,
                 TrustedSigners: [],
-                Diagnostics: []);
+                Diagnostics: [new("InvalidTrustedSignerPolicy", pathError ?? "Trusted signer policy path is invalid.", _policyFilePath)]));
         }
 
-        byte[] rawBytes;
-        try
+        if (LocalPathSecurityGuard.HasReparsePointAncestor(validatedPath, includeSelf: true, requireExistingAncestors: false))
         {
-            var info = new FileInfo(_policyFilePath);
-            if (info.Length > MaxPolicyFileBytes)
+            return Task.FromResult(new TrustedSignerPolicyLoadResult(
+                IsValid: false,
+                SourceDescription: _policyFilePath,
+                TrustedSigners: [],
+                Diagnostics: [new("PolicyReparsePointRejected", "Trusted signer policy file or an ancestor directory is a reparse point or symlink and was rejected.", _policyFilePath)]));
+        }
+
+        return Task.Run(() =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            byte[] rawBytes;
+            try
+            {
+                string? parentDir = Path.GetDirectoryName(validatedPath);
+                if (string.IsNullOrWhiteSpace(parentDir))
+                {
+                    return new TrustedSignerPolicyLoadResult(
+                        IsValid: false,
+                        SourceDescription: _policyFilePath,
+                        TrustedSigners: [],
+                        Diagnostics: [new("PolicyReadFailed", "Failed to determine trusted-signer policy parent directory.", _policyFilePath)]);
+                }
+
+                if (!WindowsSystemHealthNative.TryOpenPinnedDirectory(
+                        parentDir,
+                        out SafeFileHandle? pinnedParent,
+                        out string canonicalParent,
+                        out bool dirUnsafe,
+                        out int dirErr))
+                {
+                    if (dirUnsafe)
+                    {
+                        return new TrustedSignerPolicyLoadResult(
+                            IsValid: false,
+                            SourceDescription: _policyFilePath,
+                            TrustedSigners: [],
+                            Diagnostics: [new("PolicyReparsePointRejected", "Trusted signer policy ancestor directory is a reparse point or symlink and was rejected.", _policyFilePath)]);
+                    }
+
+                    if (dirErr is 2 or 3)
+                    {
+                        return new TrustedSignerPolicyLoadResult(
+                            IsValid: true,
+                            SourceDescription: _policyFilePath,
+                            TrustedSigners: [],
+                            Diagnostics: []);
+                    }
+
+                    return new TrustedSignerPolicyLoadResult(
+                        IsValid: false,
+                        SourceDescription: _policyFilePath,
+                        TrustedSigners: [],
+                        Diagnostics: [new("PolicyReadFailed", $"Failed to pin trusted-signer policy directory (Win32 {dirErr}).", _policyFilePath)]);
+                }
+
+                using (pinnedParent)
+                {
+                    string canonicalPrefix = canonicalParent.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                    string canonicalPolicyPath = Path.Combine(canonicalParent, Path.GetFileName(validatedPath));
+
+                    if (!WindowsSystemHealthNative.TryOpenVerifiedFileForRead(
+                            canonicalPolicyPath,
+                            canonicalPrefix,
+                            canonicalPrefix,
+                            out SafeFileHandle? policyHandle,
+                            out _,
+                            out long fileLength,
+                            out bool fileUnsafe,
+                            out int fileErr))
+                    {
+                        if (fileErr is 2 or 3)
+                        {
+                            return new TrustedSignerPolicyLoadResult(
+                                IsValid: true,
+                                SourceDescription: _policyFilePath,
+                                TrustedSigners: [],
+                                Diagnostics: []);
+                        }
+
+                        if (fileUnsafe)
+                        {
+                            return new TrustedSignerPolicyLoadResult(
+                                IsValid: false,
+                                SourceDescription: _policyFilePath,
+                                TrustedSigners: [],
+                                Diagnostics: [new("PolicyReparsePointRejected", "Trusted signer policy file is a symlink, reparse point, or hardlinked alias and was rejected.", _policyFilePath)]);
+                        }
+
+                        return new TrustedSignerPolicyLoadResult(
+                            IsValid: false,
+                            SourceDescription: _policyFilePath,
+                            TrustedSigners: [],
+                            Diagnostics: [new("PolicyReadFailed", $"Failed to open trusted-signer policy file safely (Win32 {fileErr}).", _policyFilePath)]);
+                    }
+
+                    using (policyHandle)
+                    {
+                        if (fileLength > MaxPolicyFileBytes)
+                        {
+                            return new TrustedSignerPolicyLoadResult(
+                                IsValid: false,
+                                SourceDescription: _policyFilePath,
+                                TrustedSigners: [],
+                                Diagnostics: [new("PolicyFileTooLarge", $"Trusted signer policy file exceeds {MaxPolicyFileBytes} bytes.", _policyFilePath)]);
+                        }
+
+                        using var ms = new MemoryStream((int)Math.Min(Math.Max(fileLength, 0), 65536));
+                        byte[] buffer = new byte[8192];
+                        long totalRead = 0;
+
+                        while (true)
+                        {
+                            cancellationToken.ThrowIfCancellationRequested();
+                            int read = RandomAccess.Read(policyHandle!, buffer, totalRead);
+                            if (read == 0)
+                                break;
+
+                            totalRead += read;
+                            if (totalRead > MaxPolicyFileBytes)
+                            {
+                                return new TrustedSignerPolicyLoadResult(
+                                    IsValid: false,
+                                    SourceDescription: _policyFilePath,
+                                    TrustedSigners: [],
+                                    Diagnostics: [new("PolicyFileTooLarge", $"Trusted signer policy file exceeds {MaxPolicyFileBytes} bytes.", _policyFilePath)]);
+                            }
+
+                            ms.Write(buffer, 0, read);
+                        }
+
+                        rawBytes = ms.ToArray();
+                    }
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
             {
                 return new TrustedSignerPolicyLoadResult(
                     IsValid: false,
                     SourceDescription: _policyFilePath,
                     TrustedSigners: [],
-                    Diagnostics: [new("PolicyFileTooLarge", $"Trusted signer policy file exceeds {MaxPolicyFileBytes} bytes.", _policyFilePath)]);
+                    Diagnostics: [new("PolicyReadFailed", "Failed to read local trusted-signer policy file.", _policyFilePath, ex.HResult)]);
             }
 
-            rawBytes = await File.ReadAllBytesAsync(_policyFilePath, cancellationToken).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            return new TrustedSignerPolicyLoadResult(
-                IsValid: false,
-                SourceDescription: _policyFilePath,
-                TrustedSigners: [],
-                Diagnostics: [new("PolicyReadFailed", "Failed to read local trusted-signer policy file.", _policyFilePath, ex.HResult)]);
-        }
-
-        return ParseAndValidatePolicyJson(rawBytes, _policyFilePath);
+            return ParseAndValidatePolicyJson(rawBytes, _policyFilePath);
+        }, cancellationToken);
     }
 
     public static TrustedSignerPolicyLoadResult ParseAndValidatePolicyJson(
@@ -126,6 +253,15 @@ public sealed class WindowsTrustedSignerPolicyProvider : ITrustedSignerPolicyPro
 
         using (doc)
         {
+            if (JsonSecurityValidator.HasDuplicatePropertyNames(utf8Json, maxDepth: 8))
+            {
+                return new TrustedSignerPolicyLoadResult(
+                    IsValid: false,
+                    SourceDescription: sourceDescription,
+                    TrustedSigners: [],
+                    Diagnostics: [new("InvalidTrustedSignerPolicy", "Trusted signer policy file contains duplicate property names or invalid JSON text.", "$")]);
+            }
+
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
             {
@@ -222,9 +358,14 @@ public sealed class WindowsTrustedSignerPolicyProvider : ITrustedSignerPolicyPro
                 }
 
                 DateTimeOffset? notBefore = null;
-                if (item.TryGetProperty("notBeforeUtc", out var nbProp) && nbProp.ValueKind == JsonValueKind.String)
+                if (item.TryGetProperty("notBeforeUtc", out var nbProp) && nbProp.ValueKind != JsonValueKind.Null)
                 {
-                    if (!DateTimeOffset.TryParse(nbProp.GetString(), out var parsedNb))
+                    if (nbProp.ValueKind != JsonValueKind.String ||
+                        !DateTimeOffset.TryParse(
+                            nbProp.GetString(),
+                            CultureInfo.InvariantCulture,
+                            DateTimeStyles.RoundtripKind | DateTimeStyles.AssumeUniversal,
+                            out var parsedNb))
                     {
                         diagnostics.Add(new("InvalidTrustedSignerPolicyEntry", $"Invalid notBeforeUtc timestamp at '{fieldPath}'.", fieldPath));
                         continue;
@@ -233,9 +374,14 @@ public sealed class WindowsTrustedSignerPolicyProvider : ITrustedSignerPolicyPro
                 }
 
                 DateTimeOffset? notAfter = null;
-                if (item.TryGetProperty("notAfterUtc", out var naProp) && naProp.ValueKind == JsonValueKind.String)
+                if (item.TryGetProperty("notAfterUtc", out var naProp) && naProp.ValueKind != JsonValueKind.Null)
                 {
-                    if (!DateTimeOffset.TryParse(naProp.GetString(), out var parsedNa))
+                    if (naProp.ValueKind != JsonValueKind.String ||
+                        !DateTimeOffset.TryParse(
+                            naProp.GetString(),
+                            CultureInfo.InvariantCulture,
+                            DateTimeStyles.RoundtripKind | DateTimeStyles.AssumeUniversal,
+                            out var parsedNa))
                     {
                         diagnostics.Add(new("InvalidTrustedSignerPolicyEntry", $"Invalid notAfterUtc timestamp at '{fieldPath}'.", fieldPath));
                         continue;
@@ -263,7 +409,7 @@ public sealed class WindowsTrustedSignerPolicyProvider : ITrustedSignerPolicyPro
             return new TrustedSignerPolicyLoadResult(
                 IsValid: diagnostics.Count == 0,
                 SourceDescription: sourceDescription,
-                TrustedSigners: validSigners,
+                TrustedSigners: diagnostics.Count == 0 ? validSigners : [],
                 Diagnostics: diagnostics);
         }
     }

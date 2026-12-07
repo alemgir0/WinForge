@@ -1,3 +1,5 @@
+using Microsoft.Win32.SafeHandles;
+
 namespace WinForge.Core.Apps;
 
 public static class OfflinePackageSignatureSchema
@@ -146,6 +148,16 @@ public sealed record VerifiedPackageFileEntry(
     string? FailureCode = null,
     string? FailureMessage = null);
 
+public sealed record VerifiedPackageDescriptor(
+    string PackageId,
+    string PackageName,
+    string? PinnedVersion,
+    string? InstallerType,
+    string? PrimaryRelativePath,
+    string? PrimaryExpectedSha256,
+    int InstallerFileCount = 1,
+    bool HasUnbundledDependency = false);
+
 /// <summary>
 /// Verification snapshot for handoff to future Milestone 040.
 /// Never grants permanent execution authorization; Milestone 040 must revalidate immediately before use.
@@ -200,7 +212,8 @@ public sealed record OfflinePackageVerificationResult(
     IReadOnlyList<OfflineInventoryDiagnostic> Diagnostics,
     OfflinePackageVerificationReceipt? Receipt,
     DateTimeOffset VerifiedAtUtc,
-    bool IsDeploymentAuthorized = false);
+    bool IsDeploymentAuthorized = false,
+    IReadOnlyList<VerifiedPackageDescriptor>? PackageDescriptors = null);
 
 public sealed record OfflinePackageSigningResult(
     bool IsSuccess,
@@ -225,9 +238,59 @@ public interface IOfflinePackageSigner
         CancellationToken cancellationToken = default);
 }
 
+public interface IVerifiedPackageFileSystem
+{
+    bool TryPinDirectory(
+        string directoryPath,
+        out IDisposable? pinHandle,
+        out string canonicalDirectoryPath,
+        out bool isReparseOrUnsafe,
+        out int errorCode);
+
+    bool TryOpenVerifiedFileForRead(
+        string filePath,
+        string canonicalRootPrefix,
+        string canonicalParentPrefix,
+        out SafeFileHandle? fileHandle,
+        out long fileLength,
+        out bool isReparseOrUnsafe,
+        out int errorCode);
+
+    // Successful publication transfers the still-open file handle to the caller.
+    bool TryWriteNewFileAtomically(
+        IDisposable directoryPin,
+        string canonicalDirectoryPath,
+        string targetFileName,
+        ReadOnlySpan<byte> bytes,
+        out SafeFileHandle? publishedFile,
+        out bool isUnsafe,
+        out int errorCode,
+        out int cleanupErrorCode);
+
+    bool TryVerifyPublishedFile(
+        IDisposable directoryPin,
+        string targetFileName,
+        SafeFileHandle publishedFile,
+        out int errorCode);
+
+    bool TryDeleteOwnedFile(SafeFileHandle publishedFile, out int errorCode);
+}
+
 public interface IInstallerAuthenticodeInspector
 {
     Task<InstallerAuthenticodeInspectResult> InspectFileAsync(
         string fullFilePath,
         CancellationToken cancellationToken = default);
+
+    Task<InstallerAuthenticodeInspectResult> InspectFileHandleAsync(
+        SafeFileHandle fileHandle,
+        string fullFilePath,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromResult(new InstallerAuthenticodeInspectResult(
+            Status: InstallerAuthenticodeStatus.NotEvaluated,
+            RevocationStatus: OfflineRevocationStatus.NotApplicable,
+            DiagnosticMessage: "The configured Authenticode inspector does not support verified file handles."));
+    }
 }

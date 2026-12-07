@@ -1,0 +1,152 @@
+<UserControl x:Class="WinForge.App.Views.DashboardView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Loaded="OnViewLoaded"
+             Unloaded="OnViewUnloaded"
+             FontFamily="Segoe UI">
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+    </UserControl.Resources>
+
+    <Grid Margin="24,20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Header -->
+        <StackPanel Grid.Row="0" Margin="0,0,0,12">
+            <TextBlock Text="Dashboard"
+                       AutomationProperties.AutomationId="Dashboard_HeaderTitle"
+                       FontSize="24"
+                       FontWeight="SemiBold"
+                       Foreground="#111111" />
+            <TextBlock Text="Live cross-module health summary and quick navigation across WinForge IT utilities"
+                       FontSize="13"
+                       Foreground="#555555"
+                       Margin="0,3,0,0" />
+        </StackPanel>
+
+        <!-- Toolbar -->
+        <WrapPanel Grid.Row="1" Margin="0,0,0,10" VerticalAlignment="Center">
+            <Button Content="Refresh All"
+                    AutomationProperties.AutomationId="Dashboard_RefreshButton"
+                    Command="{Binding RefreshAllCommand}"
+                    Padding="14,6"
+                    Margin="0,0,10,6"
+                    Background="#005FB8"
+                    Foreground="White"
+                    BorderThickness="0" />
+            <Button Content="Cancel"
+                    AutomationProperties.AutomationId="Dashboard_CancelButton"
+                    Command="{Binding CancelRefreshCommand}"
+                    Padding="12,6"
+                    Margin="0,0,12,6"
+                    Visibility="{Binding IsLoading, Converter={StaticResource BoolToVis}}" />
+            <TextBlock Text="{Binding LastRefreshedText}"
+                       AutomationProperties.AutomationId="Dashboard_LastRefreshedText"
+                       FontSize="12"
+                       Foreground="#555555"
+                       VerticalAlignment="Center"
+                       Margin="0,0,0,6" />
+        </WrapPanel>
+
+        <!-- Summary & Stale Banners -->
+        <StackPanel Grid.Row="2" Margin="0,0,0,12">
+            <ProgressBar IsIndeterminate="True" Height="3" Margin="0,0,0,6"
+                         Visibility="{Binding IsLoading, Converter={StaticResource BoolToVis}}" />
+            <TextBlock Text="{Binding OverallStatusText}"
+                       AutomationProperties.AutomationId="Dashboard_OverallStatusText"
+                       FontSize="12.5"
+                       Foreground="#005FB8"
+                       Margin="0,0,0,6" />
+            <Border Background="#FFF4CE" BorderBrush="#E5C86B" BorderThickness="1" Padding="8" Margin="0,0,0,6"
+                    Visibility="{Binding HasStaleCards, Converter={StaticResource BoolToVis}}">
+                <TextBlock Text="{Binding StaleBannerText}"
+                           AutomationProperties.AutomationId="Dashboard_StaleBanner"
+                           TextWrapping="Wrap" />
+            </Border>
+        </StackPanel>
+
+        <!-- Module Cards Grid -->
+        <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto">
+            <ItemsControl ItemsSource="{Binding ModuleCards}">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <UniformGrid Columns="2" />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Border Background="#FAFAFA"
+                                BorderBrush="#E0E0E0"
+                                BorderThickness="1"
+                                CornerRadius="4"
+                                Padding="16"
+                                Margin="0,0,12,12">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+
+                                <DockPanel Grid.Row="0" Margin="0,0,0,8">
+                                    <Border DockPanel.Dock="Right"
+                                            Background="#EAEAEA"
+                                            CornerRadius="3"
+                                            Padding="8,3"
+                                            VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding StateLabel}"
+                                                   AutomationProperties.AutomationId="{Binding StateAutomationId}"
+                                                   FontSize="11"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="#222222" />
+                                    </Border>
+                                    <TextBlock Text="{Binding Title}"
+                                               FontSize="16"
+                                               FontWeight="SemiBold"
+                                               Foreground="#111111"
+                                               VerticalAlignment="Center" />
+                                </DockPanel>
+
+                                <TextBlock Grid.Row="1"
+                                           Text="{Binding Headline}"
+                                           FontSize="13.5"
+                                           FontWeight="SemiBold"
+                                           Foreground="#005FB8"
+                                           TextWrapping="Wrap"
+                                           Margin="0,0,0,4" />
+
+                                <TextBlock Grid.Row="2"
+                                           Text="{Binding Detail}"
+                                           FontSize="12"
+                                           Foreground="#444444"
+                                           TextWrapping="Wrap"
+                                           Margin="0,0,0,12" />
+
+                                <DockPanel Grid.Row="3">
+                                    <Button DockPanel.Dock="Right"
+                                            Content="Open Module"
+                                            AutomationProperties.AutomationId="{Binding OpenButtonAutomationId}"
+                                            Command="{Binding OpenModuleCommand}"
+                                            Padding="12,5"
+                                            Background="#FFFFFF"
+                                            BorderBrush="#CCCCCC"
+                                            BorderThickness="1" />
+                                    <TextBlock Text="{Binding LastUpdatedDisplay}"
+                                               FontSize="11"
+                                               Foreground="#777777"
+                                               VerticalAlignment="Center" />
+                                </DockPanel>
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </ScrollViewer>
+    </Grid>
+</UserControl>

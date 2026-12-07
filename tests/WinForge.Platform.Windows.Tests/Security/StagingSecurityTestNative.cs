@@ -23,6 +23,12 @@ internal sealed record SecurityAceObservation(int Index, string Type, string Fla
 internal sealed record SecurityDescriptorObservation(string Path, StagingObjectIdentity Identity,
     string? OwnerSid, string? GroupSid, string Dacl, string ControlFlags, bool Protected, bool DaclPresent,
     bool NullDacl, IReadOnlyList<SecurityAceObservation> Aces);
+internal sealed record DaclAbArmResult(string Arm, uint DesiredAccess, bool OpenSucceeded, int OpenWin32Error,
+    uint? SetSecurityInfoDword, bool HandleDisposedCleanly, SecurityDescriptorObservation Before,
+    SecurityDescriptorObservation? After, bool DaclChanged, bool MatchesRequestedDacl, bool IdentityAndOwnerPreserved);
+internal sealed record LinkedTokenDiagnosticResult(TestTokenContext Runner, int SessionId, bool QuerySucceeded,
+    int Win32Error, bool ReturnedNonZeroHandle, bool HandleDisposedCleanly, TestTokenContext? LinkedContext,
+    string? ValidationFailure, string Diagnosis);
 
 // Test-only interop. No credentials, logon, account creation, elevation or process launch APIs.
 internal static class StagingSecurityTestNative
@@ -90,6 +96,132 @@ internal static class StagingSecurityTestNative
         string? failure = ValidateLinkedContext(Context(identity.AccessToken), Context(linked));
         if (failure is not null) throw new InvalidOperationException(failure);
         return DuplicateForImpersonation(linked);
+    }
+    internal static int SessionId(SafeAccessTokenHandle token) => ReadToken(token, 12, Marshal.ReadInt32);
+    internal static LinkedTokenDiagnosticResult DiagnoseLinkedTokenQuery()
+    {
+        using var identity = WindowsIdentity.GetCurrent(TokenAccessLevels.Query | TokenAccessLevels.Duplicate);
+        var runner = Context(identity.AccessToken);
+        int sessionId = SessionId(identity.AccessToken);
+        IntPtr buffer = Marshal.AllocHGlobal(IntPtr.Size);
+        try
+        {
+            if (!GetTokenInformation(identity.AccessToken, 19, buffer, IntPtr.Size, out _))
+            {
+                int win32 = Marshal.GetLastWin32Error();
+                string failureDiagnosis = DiagnoseLinkedTokenState(runner, sessionId, false, win32, null, null);
+                return new(runner, sessionId, false, win32, false, true, null, null, failureDiagnosis);
+            }
+
+            IntPtr rawHandle = Marshal.ReadIntPtr(buffer);
+            bool nonZero = rawHandle != IntPtr.Zero;
+            if (!nonZero)
+            {
+                const string zeroFailure = "TokenLinkedToken returned IntPtr.Zero.";
+                string zeroDiagnosis = DiagnoseLinkedTokenState(runner, sessionId, false, 0, null, zeroFailure);
+                return new(runner, sessionId, false, 0, false, true, null, zeroFailure, zeroDiagnosis);
+            }
+
+            TestTokenContext? linkedContext = null;
+            string? validationFailure = null;
+            int effectiveError = 0;
+            bool querySucceeded = true;
+            bool duplicatedDisposedCleanly = true;
+            var linked = new SafeAccessTokenHandle(rawHandle);
+            try
+            {
+                if (linked.IsInvalid)
+                {
+                    querySucceeded = false;
+                    validationFailure = "TokenLinkedToken returned an invalid handle.";
+                }
+                else
+                {
+                    linkedContext = Context(linked);
+                    validationFailure = ValidateLinkedContext(runner, linkedContext);
+                    if (validationFailure is null)
+                    {
+                        var duplicated = DuplicateForImpersonation(linked);
+                        try
+                        {
+                            // Confirm the linked token can actually be duplicated at SecurityImpersonation level.
+                            var impContext = Context(duplicated);
+                            if (impContext.TokenType != 2 || impContext.ImpersonationLevel != 2)
+                                validationFailure = "Duplicated linked token did not yield SecurityImpersonation level.";
+                        }
+                        finally
+                        {
+                            duplicated.Dispose();
+                            duplicatedDisposedCleanly = duplicated.IsClosed;
+                        }
+                    }
+                }
+            }
+            catch (Win32Exception ex)
+            {
+                querySucceeded = false;
+                effectiveError = ex.NativeErrorCode;
+                validationFailure = $"Linked token inspection or impersonation duplication failed with Win32 {ex.NativeErrorCode}.";
+            }
+            finally
+            {
+                linked.Dispose();
+            }
+
+            string diagnosis = DiagnoseLinkedTokenState(runner, sessionId, querySucceeded, effectiveError, linkedContext, validationFailure);
+            return new(runner, sessionId, querySucceeded, effectiveError, true, linked.IsClosed && duplicatedDisposedCleanly,
+                linkedContext, validationFailure, diagnosis);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
+        }
+    }
+    internal static string DiagnoseLinkedTokenState(TestTokenContext runner, int sessionId, bool querySucceeded,
+        int win32Error, TestTokenContext? linked, string? validationFailure)
+    {
+        if (!querySucceeded)
+        {
+            if (win32Error == 1312 && runner.ElevationType == 1)
+                return $"TokenLinkedToken returned Win32 1312 (ERROR_NO_SUCH_LOGON_SESSION) with TokenElevationTypeDefault (1) in session {sessionId}: current logon has no split UAC linked token (for example built-in Administrator with FilterAdministratorToken=0 or UAC disabled). Use a genuine split-token local administrator account; never substitute a synthetic restricted token.";
+            if (win32Error == 1312)
+                return $"TokenLinkedToken returned Win32 1312 (ERROR_NO_SUCH_LOGON_SESSION) with ElevationType={runner.ElevationType} in session {sessionId}: no linked logon session available for this token.";
+            return $"TokenLinkedToken query failed with Win32 {win32Error} (ElevationType={runner.ElevationType}, SessionId={sessionId}).";
+        }
+        if (validationFailure is not null || linked is null)
+            return $"TokenLinkedToken returned a handle, but validation rejected it: {validationFailure ?? "Missing linked token context."}";
+        return "Genuine split UAC linked token acquired and validated (owner handle closed cleanly).";
+    }
+    internal static string EvaluateDaclAbExperiment(DaclAbArmResult armA, DaclAbArmResult armB)
+    {
+        if (armA.DesiredAccess != 0x00040000u || armB.DesiredAccess != 0x00060000u ||
+            armA.Before.OwnerSid != armB.Before.OwnerSid || armA.Before.GroupSid != armB.Before.GroupSid ||
+            armA.Before.Protected != armB.Before.Protected || armA.Before.Dacl != armB.Before.Dacl)
+            return "InvalidExperimentSetup";
+
+        if (!IsArmConsistent(armA) || !IsArmConsistent(armB))
+            return "InconsistentObservation";
+
+        if (armA.OpenSucceeded && armA.SetSecurityInfoDword == 5 && armB.OpenSucceeded && armB.SetSecurityInfoDword == 0)
+            return "SupportsReadControlHypothesis";
+        if (armA.OpenSucceeded && armA.SetSecurityInfoDword == 0 && armB.OpenSucceeded && armB.SetSecurityInfoDword == 0)
+            return "RefutesReadControlHypothesis_BothSucceeded";
+        if ((!armA.OpenSucceeded && armA.OpenWin32Error == 5 || armA.SetSecurityInfoDword == 5) &&
+            (!armB.OpenSucceeded && armB.OpenWin32Error == 5 || armB.SetSecurityInfoDword == 5))
+            return "RefutesReadControlHypothesis_BothDenied";
+        return "Inconclusive_UnexpectedError";
+    }
+    private static bool IsArmConsistent(DaclAbArmResult arm)
+    {
+        if (!arm.HandleDisposedCleanly || !arm.IdentityAndOwnerPreserved || arm.After is null)
+            return false;
+        if (!arm.OpenSucceeded)
+            return arm.SetSecurityInfoDword is null && !arm.DaclChanged;
+        if (arm.SetSecurityInfoDword is null)
+            return false;
+        return arm.SetSecurityInfoDword == 0
+            ? arm.DaclChanged && arm.MatchesRequestedDacl
+            : !arm.DaclChanged;
     }
     private static SafeAccessTokenHandle DuplicateForImpersonation(SafeAccessTokenHandle token)
     {
@@ -273,41 +405,57 @@ internal static class StagingSecurityTestNative
             default: throw new ArgumentOutOfRangeException(nameof(operation));
         }
     }
+    internal static NativeAccessResult SetDaclWithAccessMask(string path, uint desiredAccess, string sddl,
+        Action<NativeSecurityStage>? trace)
+    {
+        if (desiredAccess is not (0x00040000u or 0x00060000u))
+            throw new ArgumentOutOfRangeException(nameof(desiredAccess), "Only WRITE_DAC (0x00040000) or READ_CONTROL | WRITE_DAC (0x00060000) are valid A/B masks.");
+        StagingSecurityVmEnvironment.RequireFixturePath(path);
+        return SetSecurity(path, desiredAccess, 4, sddl, trace);
+    }
     private static NativeAccessResult SetSecurity(string path, uint access, uint information, string sddl,
         Action<NativeSecurityStage>? trace)
     {
         var parameters = new SecurityOpenParameters(access);
         TraceSecurity(trace, "Mutation.Begin", "CreateFileW", path, open: parameters);
-        using var handle = CreateFileW(path, access, 7, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero);
-        int openError = handle.IsInvalid ? Marshal.GetLastWin32Error() : 0;
-        TraceSecurity(trace, "Mutation.End", "CreateFileW", path, handle.IsInvalid ? 0 : 1, openError, parameters);
-        if (handle.IsInvalid) return new(false, openError, "CreateFileW(security access)");
-        return WithDescriptor(sddl, p =>
+        var handle = CreateFileW(path, access, 7, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero);
+        try
         {
-            IntPtr owner = IntPtr.Zero, dacl = IntPtr.Zero;
-            if (information == 1)
+            int openError = handle.IsInvalid ? Marshal.GetLastWin32Error() : 0;
+            TraceSecurity(trace, "Mutation.End", "CreateFileW", path, handle.IsInvalid ? 0 : 1, openError, parameters);
+            if (handle.IsInvalid) return new(false, openError, "CreateFileW(security access)");
+            return WithDescriptor(sddl, p =>
             {
-                TraceSecurity(trace, "Descriptor.Begin", "GetSecurityDescriptorOwner", path);
-                bool read = GetSecurityDescriptorOwner(p, out owner, out _);
-                int readError = read ? 0 : Marshal.GetLastWin32Error();
-                TraceSecurity(trace, "Descriptor.End", "GetSecurityDescriptorOwner", path, read ? 1 : 0, readError);
-                if (!read || owner == IntPtr.Zero) throw new InvalidDataException("Missing fixture owner SID.");
-            }
-            if (information == 4)
-            {
-                TraceSecurity(trace, "Descriptor.Begin", "GetSecurityDescriptorDacl", path);
-                bool read = GetSecurityDescriptorDacl(p, out bool present, out dacl, out _);
-                int readError = read ? 0 : Marshal.GetLastWin32Error();
-                TraceSecurity(trace, "Descriptor.End", "GetSecurityDescriptorDacl", path, read ? 1 : 0, readError);
-                if (!read || !present || dacl == IntPtr.Zero)
-                    throw new InvalidDataException("A null/missing fixture DACL must never be applied.");
-            }
-            TraceSecurity(trace, "Mutation.Begin", "SetSecurityInfo", path, information: information);
-            uint error = SetSecurityInfo(handle, 1, information, owner, IntPtr.Zero, dacl, IntPtr.Zero);
-            // SetSecurityInfo returns the error directly; GetLastWin32Error is not its result.
-            TraceSecurity(trace, "Mutation.End", "SetSecurityInfo", path, error, (int)error, information: information);
-            return new NativeAccessResult(error == 0, (int)error, "SetSecurityInfo", error == 0, AccessGranted: true);
-        });
+                IntPtr owner = IntPtr.Zero, dacl = IntPtr.Zero;
+                if (information == 1)
+                {
+                    TraceSecurity(trace, "Descriptor.Begin", "GetSecurityDescriptorOwner", path);
+                    bool read = GetSecurityDescriptorOwner(p, out owner, out _);
+                    int readError = read ? 0 : Marshal.GetLastWin32Error();
+                    TraceSecurity(trace, "Descriptor.End", "GetSecurityDescriptorOwner", path, read ? 1 : 0, readError);
+                    if (!read || owner == IntPtr.Zero) throw new InvalidDataException("Missing fixture owner SID.");
+                }
+                if (information == 4)
+                {
+                    TraceSecurity(trace, "Descriptor.Begin", "GetSecurityDescriptorDacl", path);
+                    bool read = GetSecurityDescriptorDacl(p, out bool present, out dacl, out _);
+                    int readError = read ? 0 : Marshal.GetLastWin32Error();
+                    TraceSecurity(trace, "Descriptor.End", "GetSecurityDescriptorDacl", path, read ? 1 : 0, readError);
+                    if (!read || !present || dacl == IntPtr.Zero)
+                        throw new InvalidDataException("A null/missing fixture DACL must never be applied.");
+                }
+                TraceSecurity(trace, "Mutation.Begin", "SetSecurityInfo", path, information: information);
+                uint error = SetSecurityInfo(handle, 1, information, owner, IntPtr.Zero, dacl, IntPtr.Zero);
+                // SetSecurityInfo returns the error directly; GetLastWin32Error is not its result.
+                TraceSecurity(trace, "Mutation.End", "SetSecurityInfo", path, error, (int)error, information: information);
+                return new NativeAccessResult(error == 0, (int)error, "SetSecurityInfo", error == 0, AccessGranted: true);
+            });
+        }
+        finally
+        {
+            handle.Dispose();
+            TraceSecurity(trace, "Mutation.HandleDisposed", "SafeFileHandle.Dispose", path, handle.IsClosed ? 1 : 0, 0, open: parameters);
+        }
     }
     private static NativeAccessResult OpenAttempt(string path, uint access, bool write, bool truncate)
     {

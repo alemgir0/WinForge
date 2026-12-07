@@ -40,7 +40,7 @@ public sealed class OfflinePackageVerificationServiceTests : IDisposable
         var authenticode = new FakeAuthenticodeInspector(InstallerAuthenticodeStatus.ValidSignatureOfflineRevocationUnknown);
 
         string pkgDir = CreateValidDirectoryFixture("ValidSignedPkg", out byte[] installerBytes);
-        var service = new OfflinePackageVerificationService(policy, signer, authenticode, utcNowProvider: () => FixedNow);
+        var service = new OfflinePackageVerificationService(policy, signer, authenticode, utcNowProvider: () => FixedNow, verifiedFileSystem: new FixtureVerifiedPackageFileSystem());
 
         var signResult = await service.SignPreparedPackageAsync(pkgDir, signer.Identity.KeyId);
         Assert.True(signResult.IsSuccess);
@@ -80,7 +80,7 @@ public sealed class OfflinePackageVerificationServiceTests : IDisposable
 
         var policy = new FakeTrustedSignerPolicyProvider([trustedSigner.ToTrustedSignerEntry()]);
         string pkgDir = CreateValidDirectoryFixture("UntrustedKeyPkg", out _);
-        var service = new OfflinePackageVerificationService(policy, untrustedSigner, utcNowProvider: () => FixedNow);
+        var service = new OfflinePackageVerificationService(policy, untrustedSigner, utcNowProvider: () => FixedNow, verifiedFileSystem: new FixtureVerifiedPackageFileSystem());
 
         var signResult = await service.SignPreparedPackageAsync(pkgDir, untrustedSigner.Identity.KeyId);
         Assert.True(signResult.IsSuccess);
@@ -125,7 +125,7 @@ public sealed class OfflinePackageVerificationServiceTests : IDisposable
         var policy = new FakeTrustedSignerPolicyProvider([signer.ToTrustedSignerEntry()]);
 
         string pkgDir = CreateValidDirectoryFixture("TamperedManifestPkg", out _);
-        var service = new OfflinePackageVerificationService(policy, signer, utcNowProvider: () => FixedNow);
+        var service = new OfflinePackageVerificationService(policy, signer, utcNowProvider: () => FixedNow, verifiedFileSystem: new FixtureVerifiedPackageFileSystem());
 
         await service.SignPreparedPackageAsync(pkgDir, signer.Identity.KeyId);
 
@@ -150,7 +150,7 @@ public sealed class OfflinePackageVerificationServiceTests : IDisposable
         var policy = new FakeTrustedSignerPolicyProvider([signer.ToTrustedSignerEntry()]);
 
         string pkgDir = CreateValidDirectoryFixture("TamperedSigPkg", out _);
-        var service = new OfflinePackageVerificationService(policy, signer, utcNowProvider: () => FixedNow);
+        var service = new OfflinePackageVerificationService(policy, signer, utcNowProvider: () => FixedNow, verifiedFileSystem: new FixtureVerifiedPackageFileSystem());
 
         var signResult = await service.SignPreparedPackageAsync(pkgDir, signer.Identity.KeyId);
         Assert.NotNull(signResult.Envelope);
@@ -177,7 +177,7 @@ public sealed class OfflinePackageVerificationServiceTests : IDisposable
         var policy = new FakeTrustedSignerPolicyProvider([signer.ToTrustedSignerEntry()]);
 
         string pkgDir = CreateValidDirectoryFixture("UnsupportedAlgPkg", out _);
-        var service = new OfflinePackageVerificationService(policy, signer, utcNowProvider: () => FixedNow);
+        var service = new OfflinePackageVerificationService(policy, signer, utcNowProvider: () => FixedNow, verifiedFileSystem: new FixtureVerifiedPackageFileSystem());
 
         var signResult = await service.SignPreparedPackageAsync(pkgDir, signer.Identity.KeyId);
         var badAlgEnvelope = signResult.Envelope! with { Algorithm = "RSA-PKCS1-SHA1" };
@@ -200,7 +200,7 @@ public sealed class OfflinePackageVerificationServiceTests : IDisposable
         var policy = new FakeTrustedSignerPolicyProvider([signer.ToTrustedSignerEntry()]);
 
         string pkgDir = CreateValidDirectoryFixture("UnsupportedSchemaVerPkg", out _);
-        var service = new OfflinePackageVerificationService(policy, signer, utcNowProvider: () => FixedNow);
+        var service = new OfflinePackageVerificationService(policy, signer, utcNowProvider: () => FixedNow, verifiedFileSystem: new FixtureVerifiedPackageFileSystem());
 
         var signResult = await service.SignPreparedPackageAsync(pkgDir, signer.Identity.KeyId);
         var futureEnvelope = signResult.Envelope! with { SchemaVersion = 99 };
@@ -223,7 +223,7 @@ public sealed class OfflinePackageVerificationServiceTests : IDisposable
         var policy = new FakeTrustedSignerPolicyProvider([signer.ToTrustedSignerEntry()]);
 
         string pkgDir = CreateValidDirectoryFixture("MismatchedKeyIdPkg", out _);
-        var service = new OfflinePackageVerificationService(policy, signer, utcNowProvider: () => FixedNow);
+        var service = new OfflinePackageVerificationService(policy, signer, utcNowProvider: () => FixedNow, verifiedFileSystem: new FixtureVerifiedPackageFileSystem());
 
         var signResult = await service.SignPreparedPackageAsync(pkgDir, signer.Identity.KeyId);
         var wrongKeyIdEnvelope = signResult.Envelope! with { KeyId = new string('a', 64) };
@@ -246,7 +246,7 @@ public sealed class OfflinePackageVerificationServiceTests : IDisposable
         var emptyPolicy = new FakeTrustedSignerPolicyProvider([]);
 
         string pkgDir = CreateValidDirectoryFixture("EmptyPolicyPkg", out _);
-        var service = new OfflinePackageVerificationService(emptyPolicy, signer, utcNowProvider: () => FixedNow);
+        var service = new OfflinePackageVerificationService(emptyPolicy, signer, utcNowProvider: () => FixedNow, verifiedFileSystem: new FixtureVerifiedPackageFileSystem());
 
         await service.SignPreparedPackageAsync(pkgDir, signer.Identity.KeyId);
         var result = await service.VerifyPackageAsync(pkgDir);
@@ -302,7 +302,7 @@ public sealed class OfflinePackageVerificationServiceTests : IDisposable
         var emptyPolicy = new FakeTrustedSignerPolicyProvider([]);
 
         string pkgDir = CreateValidDirectoryFixture("NoPrivateKeyLeakPkg", out _);
-        var service = new OfflinePackageVerificationService(emptyPolicy, signer, utcNowProvider: () => FixedNow);
+        var service = new OfflinePackageVerificationService(emptyPolicy, signer, utcNowProvider: () => FixedNow, verifiedFileSystem: new FixtureVerifiedPackageFileSystem());
 
         var signResult = await service.SignPreparedPackageAsync(pkgDir, signer.Identity.KeyId);
         Assert.True(signResult.IsSuccess);
@@ -333,7 +333,7 @@ public sealed class OfflinePackageVerificationServiceTests : IDisposable
         var policy = new FakeTrustedSignerPolicyProvider([signer.ToTrustedSignerEntry()]);
 
         string pkgDir = CreateValidDirectoryFixture("ModifiedInstallerPkg", out _);
-        var service = new OfflinePackageVerificationService(policy, signer, utcNowProvider: () => FixedNow);
+        var service = new OfflinePackageVerificationService(policy, signer, utcNowProvider: () => FixedNow, verifiedFileSystem: new FixtureVerifiedPackageFileSystem());
         await service.SignPreparedPackageAsync(pkgDir, signer.Identity.KeyId);
 
         string installerPath = Path.Combine(pkgDir, "installers", "7zip.7zip", "26.05", "x64", "7z2605-x64.exe");
@@ -465,6 +465,9 @@ public sealed class OfflinePackageVerificationServiceTests : IDisposable
     [InlineData("C:\\Windows\\System32\\cmd.exe", "AbsolutePathRejected")]
     [InlineData("/etc/passwd", "AbsolutePathRejected")]
     [InlineData("installers/7z.exe:hidden.exe", "AlternateDataStreamRejected")]
+    [InlineData("installers/CON.exe", "UnsafeRelativePath")]
+    [InlineData("installers/7z.exe ", "UnsafeRelativePath")]
+    [InlineData("installers/7z.exe\n", "UnsafeRelativePath")]
     public async Task VerifyPackageAsync_UnsafeManifestPaths_RejectedAsCorrupted(string unsafePath, string expectedErrorCode)
     {
         string pkgDir = CreateValidDirectoryFixture($"UnsafePath_{Guid.NewGuid():N}", out byte[] installerBytes);
@@ -500,7 +503,7 @@ public sealed class OfflinePackageVerificationServiceTests : IDisposable
         var policy = new FakeTrustedSignerPolicyProvider([signer.ToTrustedSignerEntry()]);
 
         string pkgDir = CreateValidDirectoryFixture("ZipSourcePkg", out _);
-        var service = new OfflinePackageVerificationService(policy, signer, utcNowProvider: () => FixedNow);
+        var service = new OfflinePackageVerificationService(policy, signer, utcNowProvider: () => FixedNow, verifiedFileSystem: new FixtureVerifiedPackageFileSystem());
         await service.SignPreparedPackageAsync(pkgDir, signer.Identity.KeyId);
 
         string zipPath = Path.Combine(_tempRoot, "TrustedPackage.zip");
@@ -566,6 +569,8 @@ public sealed class OfflinePackageVerificationServiceTests : IDisposable
         Directory.CreateDirectory(targetOutsideDir);
 
         string junctionPath = Path.Combine(pkgDir, "installers", "junction_escape");
+        string stdout;
+        string stderr;
         using (var proc = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
         {
             FileName = "cmd.exe",
@@ -576,10 +581,20 @@ public sealed class OfflinePackageVerificationServiceTests : IDisposable
             RedirectStandardError = true
         }))
         {
-            proc?.WaitForExit(5000);
+            Assert.NotNull(proc);
+            Task<string> stdoutTask = proc.StandardOutput.ReadToEndAsync();
+            Task<string> stderrTask = proc.StandardError.ReadToEndAsync();
+            Assert.True(proc.WaitForExit(5000), "Fixture setup failed: mklink /J did not exit within 5000 ms.");
+            stdout = await stdoutTask;
+            stderr = await stderrTask;
+            Assert.True(
+                proc.ExitCode == 0,
+                $"Fixture setup failed: mklink /J exited with code {proc.ExitCode}. If running inside a restricted sandbox, NTFS junction creation may be blocked by the sandbox boundary. stdout='{stdout.Trim()}', stderr='{stderr.Trim()}'");
         }
 
         var dirInfo = new DirectoryInfo(junctionPath);
+        dirInfo.Refresh();
+        Assert.True(dirInfo.Exists, $"Fixture setup failed: expected junction directory '{junctionPath}' does not exist after mklink /J.");
         Assert.True((dirInfo.Attributes & FileAttributes.ReparsePoint) != 0);
 
         var service = new OfflinePackageVerificationService(new FakeTrustedSignerPolicyProvider([]), utcNowProvider: () => FixedNow);
@@ -770,7 +785,7 @@ public sealed class OfflinePackageVerificationServiceTests : IDisposable
             Path.Combine(pkgDir, OfflineDeploymentPackageSchema.ManifestFileName),
             OfflinePackageBuilderService.SerializeManifestToUtf8Bytes(manifest));
 
-        var service = new OfflinePackageVerificationService(policy, signer, authenticode, utcNowProvider: () => FixedNow);
+        var service = new OfflinePackageVerificationService(policy, signer, authenticode, utcNowProvider: () => FixedNow, verifiedFileSystem: new FixtureVerifiedPackageFileSystem());
         await service.SignPreparedPackageAsync(pkgDir, signer.Identity.KeyId);
 
         var result = await service.VerifyPackageAsync(pkgDir);
@@ -795,12 +810,12 @@ public sealed class OfflinePackageVerificationServiceTests : IDisposable
 
         string pkgDir = CreateValidDirectoryFixture("ExpiredCertPkg", out _);
         // Sign using a clock when the certificate was still valid
-        var signingService = new OfflinePackageVerificationService(policy, signer, utcNowProvider: () => FixedNow.AddDays(-10));
+        var signingService = new OfflinePackageVerificationService(policy, signer, utcNowProvider: () => FixedNow.AddDays(-10), verifiedFileSystem: new FixtureVerifiedPackageFileSystem());
         var signResult = await signingService.SignPreparedPackageAsync(pkgDir, signer.Identity.KeyId);
         Assert.True(signResult.IsSuccess);
 
         // Verify at FixedNow (after expiration)
-        var verifyService = new OfflinePackageVerificationService(policy, signer, utcNowProvider: () => FixedNow);
+        var verifyService = new OfflinePackageVerificationService(policy, signer, utcNowProvider: () => FixedNow, verifiedFileSystem: new FixtureVerifiedPackageFileSystem());
         var result = await verifyService.VerifyPackageAsync(pkgDir);
 
         Assert.Equal(PackageVerificationStatus.InvalidSignature, result.OverallStatus);
@@ -855,7 +870,7 @@ public sealed class OfflinePackageVerificationServiceTests : IDisposable
         using var rsa = RSA.Create(2048);
         var signer = new FakeEphemeralPackageSigner(rsa, "Trusted Signer", FixedNow);
         var policy = new FakeTrustedSignerPolicyProvider([signer.ToTrustedSignerEntry()]);
-        var service = new OfflinePackageVerificationService(policy, signer, utcNowProvider: () => FixedNow);
+        var service = new OfflinePackageVerificationService(policy, signer, utcNowProvider: () => FixedNow, verifiedFileSystem: new FixtureVerifiedPackageFileSystem());
 
         string pkgDir = CreateValidDirectoryFixture("OverwriteGuardPkg", out _);
         var firstSign = await service.SignPreparedPackageAsync(pkgDir, signer.Identity.KeyId);
@@ -886,7 +901,7 @@ public sealed class OfflinePackageVerificationServiceTests : IDisposable
         var invalidPolicy = new FakeTrustedSignerPolicyProvider([signer.ToTrustedSignerEntry()],
             [new("InvalidTrustedSignerPolicyEntry", "Another policy entry is invalid.")]);
         string path = CreateValidDirectoryFixture("InvalidPartialPolicy", out _);
-        var verifier = new OfflinePackageVerificationService(invalidPolicy, signer, utcNowProvider: () => FixedNow);
+        var verifier = new OfflinePackageVerificationService(invalidPolicy, signer, utcNowProvider: () => FixedNow, verifiedFileSystem: new FixtureVerifiedPackageFileSystem());
         Assert.True((await verifier.SignPreparedPackageAsync(path, signer.Identity.KeyId)).IsSuccess);
         var result = await verifier.VerifyPackageAsync(path);
         Assert.Equal(PackageVerificationStatus.UntrustedSigner, result.OverallStatus);
@@ -902,7 +917,7 @@ public sealed class OfflinePackageVerificationServiceTests : IDisposable
         var signer = new FakeEphemeralPackageSigner(rsa, "Test Signer", FixedNow);
         var policy = new FakeTrustedSignerPolicyProvider([signer.ToTrustedSignerEntry()]);
         string path = CreateValidDirectoryFixture("PreflightTrusted", out _);
-        var verifier = new OfflinePackageVerificationService(policy, signer, utcNowProvider: () => FixedNow);
+        var verifier = new OfflinePackageVerificationService(policy, signer, utcNowProvider: () => FixedNow, verifiedFileSystem: new FixtureVerifiedPackageFileSystem());
         await verifier.SignPreparedPackageAsync(path, signer.Identity.KeyId);
         var preflight = new OfflineDeploymentSecurityPreflight(verifier, new FakePolicySecurityInspector(true));
         var result = await preflight.AnalyzeAsync(path);
@@ -924,6 +939,37 @@ public sealed class OfflinePackageVerificationServiceTests : IDisposable
         Assert.Contains(result.Diagnostics, d => d.Code == "UnprivilegedTrustPolicyMutation");
     }
 
+    [Fact]
+    public async Task VerifyPackageAsync_UntrustedSignerOmittingSpkiMetadata_FailsAsInvalidWithMissingSignerPublicKey()
+    {
+        using var rsa = RSA.Create(2048);
+        var signer = new FakeEphemeralPackageSigner(rsa, "Test Signer", FixedNow);
+        var emptyPolicy = new FakeTrustedSignerPolicyProvider([]);
+        string pkgDir = CreateValidDirectoryFixture("MissingSpkiUntrustedPkg", out _);
+        var service = new OfflinePackageVerificationService(emptyPolicy, signer, utcNowProvider: () => FixedNow, verifiedFileSystem: new FixtureVerifiedPackageFileSystem());
+
+        await service.SignPreparedPackageAsync(pkgDir, signer.Identity.KeyId);
+        string sigPath = Path.Combine(pkgDir, OfflinePackageSignatureSchema.SignatureFileName);
+        byte[] manifestBytes = await File.ReadAllBytesAsync(Path.Combine(pkgDir, OfflineDeploymentPackageSchema.ManifestFileName));
+        string manifestSha = Convert.ToHexStringLower(SHA256.HashData(manifestBytes));
+
+        var strippedEnvelope = new OfflinePackageSignatureEnvelope(
+            OfflinePackageSignatureSchema.SchemaType,
+            OfflinePackageSignatureSchema.CurrentVersion,
+            OfflinePackageSignatureSchema.AlgorithmRsaPssSha256,
+            signer.Identity.KeyId,
+            manifestSha,
+            FixedNow,
+            Convert.ToBase64String(new byte[256]),
+            SignerMetadata: null);
+        await File.WriteAllBytesAsync(sigPath, OfflinePackageVerificationService.SerializeSignatureEnvelopeToUtf8Bytes(strippedEnvelope));
+
+        var result = await service.VerifyPackageAsync(pkgDir);
+        Assert.Equal(ManifestSignatureStatus.Invalid, result.SignatureStatus);
+        Assert.Equal(PackageVerificationStatus.InvalidSignature, result.OverallStatus);
+        Assert.Contains(result.Diagnostics, d => d.Code == "MissingSignerPublicKey");
+    }
+
     [Theory]
     [InlineData("unsigned")]
     [InlineData("untrusted")]
@@ -937,7 +983,7 @@ public sealed class OfflinePackageVerificationServiceTests : IDisposable
         var signer = new FakeEphemeralPackageSigner(rsa, "Test Signer", FixedNow);
         var policy = new FakeTrustedSignerPolicyProvider(failure == "untrusted" ? [] : [signer.ToTrustedSignerEntry()]);
         string path = CreateValidDirectoryFixture("PreflightFailure", out _);
-        var verifier = new OfflinePackageVerificationService(policy, signer, utcNowProvider: () => FixedNow);
+        var verifier = new OfflinePackageVerificationService(policy, signer, utcNowProvider: () => FixedNow, verifiedFileSystem: new FixtureVerifiedPackageFileSystem());
         if (failure != "unsigned")
             await verifier.SignPreparedPackageAsync(path, signer.Identity.KeyId);
         string installer = Path.Combine(path, "installers/7zip.7zip/26.05/x64/7z2605-x64.exe");
@@ -964,7 +1010,7 @@ public sealed class OfflinePackageVerificationServiceTests : IDisposable
         using var rsa = RSA.Create(2048);
         var signer = new FakeEphemeralPackageSigner(rsa, "Test Signer", FixedNow);
         var verifier = new OfflinePackageVerificationService(new FakeTrustedSignerPolicyProvider([signer.ToTrustedSignerEntry()]),
-            signer, utcNowProvider: () => FixedNow);
+            signer, utcNowProvider: () => FixedNow, verifiedFileSystem: new FixtureVerifiedPackageFileSystem());
         string path = CreateValidDirectoryFixture("PreflightFresh", out _);
         await verifier.SignPreparedPackageAsync(path, signer.Identity.KeyId);
         var security = new FakePolicySecurityInspector(true);
@@ -990,6 +1036,113 @@ public sealed class OfflinePackageVerificationServiceTests : IDisposable
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             new OfflineDeploymentSecurityPreflight(verifier, security).AnalyzeAsync("unused", cts.Token));
         Assert.Equal(0, security.CallCount);
+    }
+
+    [Fact]
+    public async Task VerifyPackageAsync_ManifestFileNameWithTrailingWhitespace_IsRejectedFailClosed()
+    {
+        using var rsa = RSA.Create(2048);
+        var signer = new FakeEphemeralPackageSigner(rsa, "WinForge Release Signer", FixedNow);
+        var policy = new FakeTrustedSignerPolicyProvider([signer.ToTrustedSignerEntry()]);
+        var authenticode = new FakeAuthenticodeInspector(InstallerAuthenticodeStatus.ValidSignatureOfflineRevocationUnknown);
+
+        string pkgDir = CreateValidDirectoryFixture("WhitespaceFileNamePkg", out _);
+        string manifestPath = Path.Combine(pkgDir, OfflineDeploymentPackageSchema.ManifestFileName);
+        string rawManifest = await File.ReadAllTextAsync(manifestPath);
+        string tamperedManifest = rawManifest.Replace("\"fileName\": \"7z2605-x64.exe\"", "\"fileName\": \"7z2605-x64.exe \"");
+        Assert.NotEqual(rawManifest, tamperedManifest);
+        await File.WriteAllTextAsync(manifestPath, tamperedManifest);
+
+        var service = new OfflinePackageVerificationService(policy, signer, authenticode, utcNowProvider: () => FixedNow, verifiedFileSystem: new FixtureVerifiedPackageFileSystem());
+        await service.SignPreparedPackageAsync(pkgDir, signer.Identity.KeyId);
+
+        var verifyResult = await service.VerifyPackageAsync(pkgDir);
+
+        Assert.Equal(PackageVerificationStatus.Corrupted, verifyResult.OverallStatus);
+        Assert.Contains(verifyResult.Diagnostics, d => d.Code == "MismatchedManifestFileName");
+        Assert.False(verifyResult.IsDeploymentAuthorized);
+    }
+
+    [Fact]
+    public async Task VerifyPackageAsync_MalformedContainerTypes_FailValidation()
+    {
+        using var rsa = RSA.Create(2048);
+        var signer = new FakeEphemeralPackageSigner(rsa, "WinForge Release Signer", FixedNow);
+        var policy = new FakeTrustedSignerPolicyProvider([signer.ToTrustedSignerEntry()]);
+        var authenticode = new FakeAuthenticodeInspector(InstallerAuthenticodeStatus.ValidSignatureOfflineRevocationUnknown);
+
+        string pkgDir = CreateValidDirectoryFixture("BadContainersPkg", out _);
+        string manifestPath = Path.Combine(pkgDir, OfflineDeploymentPackageSchema.ManifestFileName);
+        string rawManifest = await File.ReadAllTextAsync(manifestPath);
+
+        string tampered = rawManifest.Replace("\"bundledRuntime\": null", "\"bundledRuntime\": \"not-an-object\"");
+        Assert.NotEqual(rawManifest, tampered);
+        Assert.Contains("\"bundledRuntime\": \"not-an-object\"", tampered);
+        await File.WriteAllTextAsync(manifestPath, tampered);
+
+        var service = new OfflinePackageVerificationService(policy, signer, authenticode, utcNowProvider: () => FixedNow, verifiedFileSystem: new FixtureVerifiedPackageFileSystem());
+        await service.SignPreparedPackageAsync(pkgDir, signer.Identity.KeyId);
+
+        var verifyResult = await service.VerifyPackageAsync(pkgDir);
+        Assert.NotEqual(PackageVerificationStatus.TrustedAndIntact, verifyResult.OverallStatus);
+        Assert.Contains(verifyResult.Diagnostics, d => d.Code == "MalformedManifestField");
+
+        // Also test non-boolean "isBlocking": "true" in package limitations fails validation closed.
+        string badBlockingPkgDir = CreateValidDirectoryFixture("BadIsBlockingPkg", out _);
+        string badBlockingManifestPath = Path.Combine(badBlockingPkgDir, OfflineDeploymentPackageSchema.ManifestFileName);
+        string badBlockingRaw = await File.ReadAllTextAsync(badBlockingManifestPath);
+        string badBlockingTampered = badBlockingRaw.Replace("\"isBlocking\": false", "\"isBlocking\": \"true\"");
+        if (badBlockingTampered == badBlockingRaw)
+            badBlockingTampered = badBlockingRaw.Replace("\"isBlocking\": true", "\"isBlocking\": \"true\"");
+        Assert.NotEqual(badBlockingRaw, badBlockingTampered);
+        await File.WriteAllTextAsync(badBlockingManifestPath, badBlockingTampered);
+
+        await service.SignPreparedPackageAsync(badBlockingPkgDir, signer.Identity.KeyId);
+        var badBlockingResult = await service.VerifyPackageAsync(badBlockingPkgDir);
+        Assert.NotEqual(PackageVerificationStatus.TrustedAndIntact, badBlockingResult.OverallStatus);
+        Assert.Contains(badBlockingResult.Diagnostics, d => d.Code == "InvalidPackageLimitation");
+    }
+
+    [Theory]
+    [InlineData(@"\\attacker\share\pkg")]
+    [InlineData(@"\\?\C:\pkg")]
+    [InlineData(@"C:\temp\pkg:stream")]
+    public async Task VerifyAndSign_UncDeviceOrAlternateDataStreamPaths_RejectedFailClosedWithoutIo(string unsafePath)
+    {
+        var verifier = new OfflinePackageVerificationService(new FakeTrustedSignerPolicyProvider([]));
+        var verifyResult = await verifier.VerifyPackageAsync(unsafePath);
+        Assert.NotEqual(PackageVerificationStatus.TrustedAndIntact, verifyResult.OverallStatus);
+        Assert.Contains(verifyResult.Diagnostics, d => d.Code == "InvalidPackagePath");
+
+        var signResult = await verifier.SignPreparedPackageAsync(unsafePath, "key-1");
+        Assert.False(signResult.IsSuccess);
+        Assert.Contains(signResult.Diagnostics, d => d.Code == "InvalidPackagePath");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task VerifyPackageAsync_MalformedUnicodeUsesManifestAndSignatureDiagnostics(bool invalidPropertyName)
+    {
+        byte[] malformed = invalidPropertyName
+            ? [.. "{\""u8, 0xc3, .. "\":0}"u8]
+            : """{"schemaType":"\uD800"}"""u8.ToArray();
+        var verifier = new OfflinePackageVerificationService(new FakeTrustedSignerPolicyProvider([]));
+        string invalidManifest = CreateValidDirectoryFixture("InvalidUnicodeManifest", out _);
+        await File.WriteAllBytesAsync(Path.Combine(invalidManifest, OfflineDeploymentPackageSchema.ManifestFileName), malformed);
+
+        OfflinePackageVerificationResult manifestResult = await verifier.VerifyPackageAsync(invalidManifest);
+
+        Assert.Equal(PackageVerificationStatus.Corrupted, manifestResult.OverallStatus);
+        Assert.Contains(manifestResult.Diagnostics, d => d.Code == "MalformedManifestJson");
+
+        string invalidSignature = CreateValidDirectoryFixture("InvalidUnicodeSignature", out _);
+        await File.WriteAllBytesAsync(Path.Combine(invalidSignature, OfflinePackageSignatureSchema.SignatureFileName), malformed);
+
+        OfflinePackageVerificationResult signatureResult = await verifier.VerifyPackageAsync(invalidSignature);
+
+        Assert.Equal(ManifestSignatureStatus.Invalid, signatureResult.SignatureStatus);
+        Assert.Contains(signatureResult.Diagnostics, d => d.Code == "MalformedSignatureEnvelope");
     }
 
     private sealed class FakePolicySecurityInspector(bool passes) : ITrustedSignerPolicySecurityInspector
@@ -1156,10 +1309,86 @@ public sealed class OfflinePackageVerificationServiceTests : IDisposable
 
     private sealed class FakeAuthenticodeInspector(InstallerAuthenticodeStatus status) : IInstallerAuthenticodeInspector
     {
+        public Task<InstallerAuthenticodeInspectResult> InspectFileHandleAsync(
+            Microsoft.Win32.SafeHandles.SafeFileHandle fileHandle, string fullFilePath, CancellationToken cancellationToken = default) =>
+            InspectFileAsync(fullFilePath, cancellationToken);
+
         public Task<InstallerAuthenticodeInspectResult> InspectFileAsync(string fullFilePath, CancellationToken cancellationToken = default) =>
             Task.FromResult(new InstallerAuthenticodeInspectResult(
                 status,
                 PublisherDisplayName: status == InstallerAuthenticodeStatus.ValidSignatureOfflineRevocationUnknown ? "Igor Pavlov" : null,
                 RevocationStatus: OfflineRevocationStatus.RevocationUnknownOffline));
+    }
+
+    [Fact]
+    public async Task VerifyAsync_RejectsDuplicateJsonKeys_MalformedSignerDates_ConinDosName_AndZipHierarchyConflict()
+    {
+        // 1. Duplicate JSON property in signature envelope fails closed.
+        string dupSigJson = """{"schemaType":"WinForge.OfflinePackageSignature","schemaType":"WinForge.OfflinePackageSignature","schemaVersion":1,"algorithm":"RSA-PSS-SHA256","keyId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","manifestSha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","signedAtUtc":"2026-12-01T00:00:00Z","signatureBase64":"AAAA"}""";
+        Assert.False(OfflinePackageVerificationService.TryParseSignatureEnvelope(
+            Encoding.UTF8.GetBytes(dupSigJson),
+            32,
+            out _,
+            out _,
+            out OfflineInventoryDiagnostic? dupSigDiag));
+        Assert.Equal("MalformedSignatureEnvelope", dupSigDiag?.Code);
+
+        // 2. Malformed non-null signerMetadata.notBeforeUtc fails closed.
+        string badDateSigJson = """{"schemaType":"WinForge.OfflinePackageSignature","schemaVersion":1,"algorithm":"RSA-PSS-SHA256","keyId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","manifestSha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","signedAtUtc":"2026-12-01T00:00:00Z","signatureBase64":"AAAA","signerMetadata":{"notBeforeUtc":"not-a-date"}}""";
+        Assert.False(OfflinePackageVerificationService.TryParseSignatureEnvelope(
+            Encoding.UTF8.GetBytes(badDateSigJson),
+            32,
+            out _,
+            out _,
+            out OfflineInventoryDiagnostic? badDateDiag));
+        Assert.Equal("MalformedSignatureEnvelope", badDateDiag?.Code);
+
+        // 3. Duplicate JSON property in package.json fails closed.
+        string dupManifestDir = CreateValidDirectoryFixture("dup-manifest-json", out _);
+        string manifestPath = Path.Combine(dupManifestDir, OfflineDeploymentPackageSchema.ManifestFileName);
+        await File.WriteAllTextAsync(manifestPath, """{"schemaType":"WinForge.OfflineDeploymentPackage","schemaType":"WinForge.OfflineDeploymentPackage"}""");
+
+        var svc = new OfflinePackageVerificationService(
+            new FakeTrustedSignerPolicyProvider([]),
+            authenticodeInspector: new FakeAuthenticodeInspector(InstallerAuthenticodeStatus.ValidSignatureOfflineRevocationUnknown));
+
+        OfflinePackageVerificationResult dupManifestRes = await svc.VerifyPackageAsync(dupManifestDir);
+        Assert.Equal(PackageVerificationStatus.Corrupted, dupManifestRes.OverallStatus);
+        Assert.Contains(dupManifestRes.Diagnostics, d => d.Code == "MalformedManifestJson");
+
+        // 4. Reserved CONIN$ segment in ZIP archive is rejected.
+        string coninZipPath = Path.Combine(_tempRoot, "conin-reserved.zip");
+        using (var archive = ZipFile.Open(coninZipPath, ZipArchiveMode.Create))
+        {
+            var e1 = archive.CreateEntry("package.json");
+            using (var sw = new StreamWriter(e1.Open()))
+                sw.Write("{}");
+            var bad = archive.CreateEntry("installers/CONIN$.exe");
+            using (var sw = new StreamWriter(bad.Open()))
+                sw.Write("payload");
+        }
+
+        OfflinePackageVerificationResult coninZipRes = await svc.VerifyPackageAsync(coninZipPath);
+        Assert.Equal(PackageVerificationStatus.Corrupted, coninZipRes.OverallStatus);
+        Assert.Contains(coninZipRes.Diagnostics, d => d.Code == "UnsafeRelativePath");
+
+        // 5. Conflicting ZIP hierarchy ('foo' file alongside 'foo/bar') is rejected.
+        string zipPath = Path.Combine(_tempRoot, "hierarchy-conflict.zip");
+        using (var archive = ZipFile.Open(zipPath, ZipArchiveMode.Create))
+        {
+            var e1 = archive.CreateEntry("package.json");
+            using (var sw = new StreamWriter(e1.Open()))
+                sw.Write("{}");
+            var f = archive.CreateEntry("foo");
+            using (var sw = new StreamWriter(f.Open()))
+                sw.Write("file");
+            var nested = archive.CreateEntry("foo/bar");
+            using (var sw = new StreamWriter(nested.Open()))
+                sw.Write("nested");
+        }
+
+        OfflinePackageVerificationResult conflictZipRes = await svc.VerifyPackageAsync(zipPath);
+        Assert.Equal(PackageVerificationStatus.Corrupted, conflictZipRes.OverallStatus);
+        Assert.Contains(conflictZipRes.Diagnostics, d => d.Code == "CorruptedZipArchive");
     }
 }

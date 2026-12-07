@@ -150,4 +150,75 @@ public sealed class StagingSecurityHarnessDecisionTests(ITestOutputHelper output
         Assert.Equal("SecurityBoundaryBlocked", StagingAccessEvidence.Classify(true, new(false, 5, "NativeApi", AccessGranted: true), true));
         Assert.Equal("SecurityBoundaryBlocked", StagingAccessEvidence.Classify(true, new(false, 5, "NativeApi"), false));
     }
+
+    private static SecurityDescriptorObservation SampleObservation(string dacl, string path = @"C:\WinForgeSecurityLab\sample.bin") =>
+        new(path, new(1234, "0001000000000001"), "S-1-5-32-544", "S-1-5-32-544", dacl, "DiscretionaryAclProtected",
+            true, true, false, []);
+
+    [Fact]
+    public void DaclAbExperiment_SupportsReadControlHypothesis_WhenArmAIs5AndArmBSucceedsWithVerifiedDiff()
+    {
+        var preA = SampleObservation("D:P(A;ID;FA;;;SY)", @"C:\WinForgeSecurityLab\a.bin");
+        var preB = SampleObservation("D:P(A;ID;FA;;;SY)", @"C:\WinForgeSecurityLab\b.bin");
+        var postB = SampleObservation("D:P(A;;FA;;;S-1-5-21-1-2-3-1002)", @"C:\WinForgeSecurityLab\b.bin");
+        var armA = new DaclAbArmResult("ArmA", 0x00040000u, true, 0, 5u, true, preA, preA, false, false, true);
+        var armB = new DaclAbArmResult("ArmB", 0x00060000u, true, 0, 0u, true, preB, postB, true, true, true);
+
+        Assert.Equal("SupportsReadControlHypothesis", StagingSecurityTestNative.EvaluateDaclAbExperiment(armA, armB));
+    }
+
+    [Fact]
+    public void DaclAbExperiment_RefutesHypothesis_WhenBothSucceedOrBothDenied()
+    {
+        var preA = SampleObservation("D:P(A;ID;FA;;;SY)");
+        var preB = SampleObservation("D:P(A;ID;FA;;;SY)");
+        var post = SampleObservation("D:P(A;;FA;;;S-1-5-21-1-2-3-1002)");
+
+        var bothOkA = new DaclAbArmResult("ArmA", 0x00040000u, true, 0, 0u, true, preA, post, true, true, true);
+        var bothOkB = new DaclAbArmResult("ArmB", 0x00060000u, true, 0, 0u, true, preB, post, true, true, true);
+        Assert.Equal("RefutesReadControlHypothesis_BothSucceeded", StagingSecurityTestNative.EvaluateDaclAbExperiment(bothOkA, bothOkB));
+
+        var bothDeniedA = new DaclAbArmResult("ArmA", 0x00040000u, true, 0, 5u, true, preA, preA, false, false, true);
+        var bothDeniedB = new DaclAbArmResult("ArmB", 0x00060000u, false, 5, null, true, preB, preB, false, false, true);
+        Assert.Equal("RefutesReadControlHypothesis_BothDenied", StagingSecurityTestNative.EvaluateDaclAbExperiment(bothDeniedA, bothDeniedB));
+    }
+
+    [Fact]
+    public void DaclAbExperiment_RejectsInconsistentObservationAndInvalidSetup()
+    {
+        var preA = SampleObservation("D:P(A;ID;FA;;;SY)");
+        var preB = SampleObservation("D:P(A;ID;FA;;;SY)");
+        var post = SampleObservation("D:P(A;;FA;;;S-1-5-21-1-2-3-1002)");
+
+        var noDiffOnZeroA = new DaclAbArmResult("ArmA", 0x00040000u, true, 0, 0u, true, preA, preA, false, false, true);
+        var okB = new DaclAbArmResult("ArmB", 0x00060000u, true, 0, 0u, true, preB, post, true, true, true);
+        Assert.Equal("InconsistentObservation", StagingSecurityTestNative.EvaluateDaclAbExperiment(noDiffOnZeroA, okB));
+
+        var diffOnErrorA = new DaclAbArmResult("ArmA", 0x00040000u, true, 0, 5u, true, preA, post, true, true, true);
+        Assert.Equal("InconsistentObservation", StagingSecurityTestNative.EvaluateDaclAbExperiment(diffOnErrorA, okB));
+
+        var wrongMaskA = new DaclAbArmResult("ArmA", 0x00060000u, true, 0, 5u, true, preA, preA, false, false, true);
+        Assert.Equal("InvalidExperimentSetup", StagingSecurityTestNative.EvaluateDaclAbExperiment(wrongMaskA, okB));
+
+        var mismatchedPreB = SampleObservation("D:P(A;ID;RC;;;OW)");
+        var mismatchedB = new DaclAbArmResult("ArmB", 0x00060000u, true, 0, 0u, true, mismatchedPreB, post, true, true, true);
+        var validA = new DaclAbArmResult("ArmA", 0x00040000u, true, 0, 5u, true, preA, preA, false, false, true);
+        Assert.Equal("InvalidExperimentSetup", StagingSecurityTestNative.EvaluateDaclAbExperiment(validA, mismatchedB));
+    }
+
+    [Fact]
+    public void DiagnoseLinkedTokenState_Explains1312DefaultElevationValidAndRejectedTokens()
+    {
+        var defaultAdmin = new TestTokenContext(RunnerSid, true, 1, 0x3000, false, [new(StagingSecurityTestNative.AdminSid, 4)]);
+        string err1312 = StagingSecurityTestNative.DiagnoseLinkedTokenState(defaultAdmin, 2, false, 1312, null, null);
+        Assert.Contains("1312", err1312);
+        Assert.Contains("TokenElevationTypeDefault", err1312);
+        Assert.Contains("session 2", err1312);
+
+        string valid = StagingSecurityTestNative.DiagnoseLinkedTokenState(Runner, 1, true, 0, Linked, null);
+        Assert.Contains("Genuine split UAC linked token", valid);
+
+        string rejected = StagingSecurityTestNative.DiagnoseLinkedTokenState(Runner, 1, true, 0, Standard, "rejected");
+        Assert.Contains("validation rejected it: rejected", rejected);
+    }
 }

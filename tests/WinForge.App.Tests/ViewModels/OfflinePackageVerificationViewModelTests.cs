@@ -70,7 +70,8 @@ public sealed class OfflinePackageVerificationViewModelTests : IDisposable
             keyEntry.Identity.DisplayName,
             keyEntry.Identity.NotBeforeUtc,
             keyEntry.Identity.NotAfterUtc));
-        var verificationService = new OfflinePackageVerificationService(policy, signer, utcNowProvider: () => FixedNow);
+        var verificationService = new OfflinePackageVerificationService(
+            policy, signer, utcNowProvider: () => FixedNow, verifiedFileSystem: new WindowsVerifiedPackageFileSystem());
 
         string pkgDir = CreateValidUnsignedPackage("SignAndVerifyVmPkg");
         var vm = CreateViewModel(verificationService, selectVerifyPath: _ => pkgDir);

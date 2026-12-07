@@ -153,4 +153,21 @@ public sealed class WindowsTrustedSignerPolicySecurityTests(ITestOutputHelper ou
         var provider = new WindowsTrustedSignerPolicyProvider();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => provider.InspectPolicySecurityAsync(cts.Token));
     }
+
+    [Fact]
+    public void StrictPolicyDescriptor_RequiresProtectedDaclAndOwnerRightsForAdministrators()
+    {
+        var unprotected = new RawSecurityDescriptor("O:SYG:SYD:(A;;FA;;;SY)(A;;FA;;;BA)");
+        Assert.Equal(
+            "ProtectedTrustPolicyDaclRequired",
+            WindowsTrustedSignerPolicySecurityInspector.ValidateDescriptor(unprotected, true, requireProtectedDaclAndOwnerRights: true)?.Code);
+
+        var missingOwnerRights = new RawSecurityDescriptor("O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)");
+        Assert.Equal(
+            "TrustPolicyOwnerRightsRestrictionRequired",
+            WindowsTrustedSignerPolicySecurityInspector.ValidateDescriptor(missingOwnerRights, true, requireProtectedDaclAndOwnerRights: true)?.Code);
+
+        var strictValid = new RawSecurityDescriptor("O:BAG:BAD:P(A;;RC;;;OW)(A;;FA;;;SY)(A;;FA;;;BA)");
+        Assert.Null(WindowsTrustedSignerPolicySecurityInspector.ValidateDescriptor(strictValid, true, requireProtectedDaclAndOwnerRights: true));
+    }
 }

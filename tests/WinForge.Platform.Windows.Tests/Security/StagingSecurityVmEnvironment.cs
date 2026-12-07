@@ -64,7 +64,13 @@ internal static class StagingSecurityVmEnvironment
                     return "NotExecuted: independently provisioned standard-user process PID and expected distinct user SID are required; no account/password will be created or requested.";
                 using var token = GetSeparateToken();
             }
-            if (linked) { phase = "genuine-UAC-linked-token"; using var token = StagingSecurityTestNative.LinkedToken(); }
+            if (linked)
+            {
+                phase = "genuine-UAC-linked-token";
+                var diag = StagingSecurityTestNative.DiagnoseLinkedTokenQuery();
+                if (!diag.QuerySucceeded || diag.ValidationFailure is not null)
+                    return $"NotExecuted: genuine-UAC-linked-token unavailable (ElevationType={diag.Runner.ElevationType}, SessionId={diag.SessionId}, Win32={diag.Win32Error}). {diag.Diagnosis} No test mutation was attempted.";
+            }
             return null;
         }
         catch (FixturePrerequisiteException ex) { return "NotExecuted: " + ex.Message; }

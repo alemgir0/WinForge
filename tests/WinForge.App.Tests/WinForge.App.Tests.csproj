@@ -23,7 +23,12 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\WinForge.App\WinForge.App.csproj" />
     <ProjectReference Include="..\..\src\WinForge.Core\WinForge.Core.csproj" />
+    <ProjectReference Include="..\..\src\WinForge.Modules.Apps\WinForge.Modules.Apps.csproj" />
     <ProjectReference Include="..\..\src\WinForge.Modules.Printers\WinForge.Modules.Printers.csproj" />
+    <ProjectReference Include="..\..\src\WinForge.Modules.Network\WinForge.Modules.Network.csproj" />
+    <ProjectReference Include="..\..\src\WinForge.Modules.SystemHealth\WinForge.Modules.SystemHealth.csproj" />
+    <ProjectReference Include="..\..\src\WinForge.Modules.Windows\WinForge.Modules.Windows.csproj" />
+    <ProjectReference Include="..\..\src\WinForge.Modules.Logs\WinForge.Modules.Logs.csproj" />
   </ItemGroup>
 
 </Project>

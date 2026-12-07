@@ -165,6 +165,7 @@
         <StackPanel Grid.Row="0" Margin="0,0,0,12">
             <!-- Back button -->
             <Button Command="{Binding BackCommand}"
+                    AutomationProperties.AutomationId="PrinterDetails_BackButton"
                     Style="{StaticResource BackButtonStyle}"
                     Margin="0,0,0,6">
                 <TextBlock Text="← Back to Printers" />
@@ -173,6 +174,7 @@
             <DockPanel LastChildFill="False">
                 <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock Text="{Binding PrinterName}"
+                               AutomationProperties.AutomationId="PrinterDetails_Title"
                                FontSize="20"
                                FontWeight="SemiBold"
                                Foreground="#1A1A1A"
@@ -208,6 +210,7 @@
 
                 <Button DockPanel.Dock="Right"
                         Content="Refresh"
+                        AutomationProperties.AutomationId="PrinterDetails_RefreshButton"
                         Command="{Binding RefreshCommand}"
                         Style="{StaticResource PrimaryActionButtonStyle}"
                         VerticalAlignment="Center" />
@@ -219,6 +222,7 @@
                     Margin="0,0,0,10"
                     Visibility="{Binding IsLoading, Converter={StaticResource BoolToVis}}">
             <ProgressBar IsIndeterminate="True"
+                         AutomationProperties.AutomationId="PrinterDetails_LoadingProgress"
                          Height="2.5"
                          Foreground="#005FB8"
                          Background="#E5E5E5"
@@ -240,6 +244,7 @@
                 Padding="10,8"
                 Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}">
             <TextBlock Text="{Binding ErrorMessage}"
+                       AutomationProperties.AutomationId="PrinterDetails_ErrorText"
                        FontSize="12"
                        Foreground="#A80000"
                        TextWrapping="Wrap" />
@@ -471,11 +476,13 @@
                         <!-- Action Buttons Row -->
                         <WrapPanel Orientation="Horizontal" Margin="0,0,0,10">
                             <Button Content="Validate A4 Job"
+                                    AutomationProperties.AutomationId="PrinterDetails_ValidateA4Button"
                                     Command="{Binding ValidateA4Command}"
                                     Style="{StaticResource SecondaryActionButtonStyle}"
                                     Margin="0,0,10,6" />
 
                             <Button Content="Print Diagnostic Page"
+                                    AutomationProperties.AutomationId="PrinterDetails_PrintDiagnosticButton"
                                     Command="{Binding PrintDiagnosticPageCommand}"
                                     IsEnabled="{Binding CanPrint}"
                                     Style="{StaticResource PrimaryActionButtonStyle}"

@@ -1,8 +1,12 @@
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Security;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using Microsoft.Win32.SafeHandles;
 using WinForge.Core.Apps;
+using WinForge.Core.Security;
+using WinForge.Platform.Windows.SystemHealth;
 
 namespace WinForge.Platform.Windows.Apps;
 
@@ -27,21 +31,115 @@ public sealed class WindowsAuthenticodeInspector : IInstallerAuthenticodeInspect
     private const int CertEUntrustedTestRoot = unchecked((int)0x800B0112);
     private const int CertEChaining = unchecked((int)0x800B010A);
 
-    public Task<InstallerAuthenticodeInspectResult> InspectFileAsync(
+    public async Task<InstallerAuthenticodeInspectResult> InspectFileAsync(
         string fullFilePath,
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (string.IsNullOrWhiteSpace(fullFilePath) || !File.Exists(fullFilePath))
+        if (!LocalPathSecurityGuard.TryValidateLocalPath(fullFilePath, "Installer path", out string validatedPath, out _))
+        {
+            return new InstallerAuthenticodeInspectResult(
+                Status: InstallerAuthenticodeStatus.NotEvaluated,
+                RevocationStatus: OfflineRevocationStatus.NotApplicable,
+                DiagnosticMessage: "Target file path is invalid for Authenticode inspection.");
+        }
+
+        string extension = Path.GetExtension(validatedPath);
+        if (!string.Equals(extension, ".exe", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(extension, ".msi", StringComparison.OrdinalIgnoreCase))
+        {
+            return new InstallerAuthenticodeInspectResult(
+                Status: InstallerAuthenticodeStatus.NotApplicable,
+                RevocationStatus: OfflineRevocationStatus.NotApplicable,
+                DiagnosticMessage: $"Authenticode inspection is not applicable to '{extension}' files.");
+        }
+
+        string? parentDir = Path.GetDirectoryName(validatedPath);
+        if (string.IsNullOrWhiteSpace(parentDir))
+        {
+            return new InstallerAuthenticodeInspectResult(
+                Status: InstallerAuthenticodeStatus.NotEvaluated,
+                RevocationStatus: OfflineRevocationStatus.NotApplicable,
+                DiagnosticMessage: "Target file was not found for Authenticode inspection.");
+        }
+
+        return await Task.Run(() =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!WindowsSystemHealthNative.TryOpenPinnedDirectory(
+                    parentDir,
+                    out SafeFileHandle? pinnedParent,
+                    out string canonicalParent,
+                    out bool dirUnsafe,
+                    out int dirErr))
+            {
+                string msg = dirUnsafe
+                    ? "Target file parent directory contains a symlink or reparse point and was refused."
+                    : dirErr is 2 or 3
+                        ? "Target file was not found for Authenticode inspection."
+                        : $"Failed to open target parent directory for Authenticode inspection (Win32 {dirErr}).";
+                return new InstallerAuthenticodeInspectResult(
+                    Status: InstallerAuthenticodeStatus.NotEvaluated,
+                    RevocationStatus: OfflineRevocationStatus.NotApplicable,
+                    DiagnosticMessage: msg);
+            }
+
+            using (pinnedParent)
+            {
+                string canonicalPrefix = canonicalParent.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                string targetInPinnedDir = Path.Combine(canonicalParent, Path.GetFileName(validatedPath));
+                if (!WindowsSystemHealthNative.TryOpenVerifiedFileForRead(
+                        targetInPinnedDir,
+                        canonicalPrefix,
+                        canonicalPrefix,
+                        out SafeFileHandle? verifiedHandle,
+                        out _,
+                        out _,
+                        out bool fileUnsafe,
+                        out int fileErr))
+                {
+                    string msg = fileUnsafe
+                        ? "Target file is a symlink, reparse point, or hardlinked alias and was refused for Authenticode inspection."
+                        : fileErr is 2 or 3
+                            ? "Target file was not found for Authenticode inspection."
+                            : $"Failed to open target file safely for Authenticode inspection (Win32 {fileErr}).";
+                    return new InstallerAuthenticodeInspectResult(
+                        Status: InstallerAuthenticodeStatus.NotEvaluated,
+                        RevocationStatus: OfflineRevocationStatus.NotApplicable,
+                        DiagnosticMessage: msg);
+                }
+
+                using (verifiedHandle)
+                    return InspectOnWindows(verifiedHandle!, targetInPinnedDir);
+            }
+        }, cancellationToken).ConfigureAwait(false);
+    }
+
+    public Task<InstallerAuthenticodeInspectResult> InspectFileHandleAsync(
+        SafeFileHandle fileHandle,
+        string fullFilePath,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (fileHandle is null || fileHandle.IsInvalid || fileHandle.IsClosed)
         {
             return Task.FromResult(new InstallerAuthenticodeInspectResult(
                 Status: InstallerAuthenticodeStatus.NotEvaluated,
                 RevocationStatus: OfflineRevocationStatus.NotApplicable,
-                DiagnosticMessage: "Target file was not found for Authenticode inspection."));
+                DiagnosticMessage: "Verified file handle is invalid or closed for Authenticode inspection."));
         }
 
-        string extension = Path.GetExtension(fullFilePath);
+        if (!LocalPathSecurityGuard.TryValidateLocalPath(fullFilePath, "Installer path", out string validatedPath, out _))
+        {
+            return Task.FromResult(new InstallerAuthenticodeInspectResult(
+                Status: InstallerAuthenticodeStatus.NotEvaluated,
+                RevocationStatus: OfflineRevocationStatus.NotApplicable,
+                DiagnosticMessage: "Target file path is invalid for Authenticode inspection."));
+        }
+
+        string extension = Path.GetExtension(validatedPath);
         if (!string.Equals(extension, ".exe", StringComparison.OrdinalIgnoreCase) &&
             !string.Equals(extension, ".msi", StringComparison.OrdinalIgnoreCase))
         {
@@ -51,13 +149,36 @@ public sealed class WindowsAuthenticodeInspector : IInstallerAuthenticodeInspect
                 DiagnosticMessage: $"Authenticode inspection is not applicable to '{extension}' files."));
         }
 
-        return Task.FromResult(InspectOnWindows(fullFilePath));
+        return Task.Run(() =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (!WindowsSystemHealthNative.TryGetCanonicalPath(fileHandle, out string canonicalHandlePath, out int pathErr))
+            {
+                return new InstallerAuthenticodeInspectResult(
+                    Status: InstallerAuthenticodeStatus.NotEvaluated,
+                    RevocationStatus: OfflineRevocationStatus.NotApplicable,
+                    DiagnosticMessage: $"Failed to verify Authenticode file handle identity (Win32 {pathErr}).");
+            }
+
+            string expectedLongPath = Path.TrimEndingDirectorySeparator(WindowsSystemHealthNative.TryResolveLongPath(validatedPath));
+            string normalizedHandlePath = Path.TrimEndingDirectorySeparator(canonicalHandlePath);
+            if (!string.Equals(normalizedHandlePath, expectedLongPath, StringComparison.OrdinalIgnoreCase))
+            {
+                return new InstallerAuthenticodeInspectResult(
+                    Status: InstallerAuthenticodeStatus.NotEvaluated,
+                    RevocationStatus: OfflineRevocationStatus.NotApplicable,
+                    DiagnosticMessage: "Verified file handle path does not match target file path.");
+            }
+
+            return InspectOnWindows(fileHandle, normalizedHandlePath);
+        }, cancellationToken);
     }
 
-    private static InstallerAuthenticodeInspectResult InspectOnWindows(string fullFilePath)
+    private static InstallerAuthenticodeInspectResult InspectOnWindows(SafeFileHandle fileHandle, string fullFilePath)
     {
-        int nativeStatus = VerifyEmbeddedSignatureOffline(fullFilePath);
-        TryExtractSignerCertificateMetadata(
+        int nativeStatus = VerifyEmbeddedSignatureOffline(
+            fileHandle,
             fullFilePath,
             out string? publisherName,
             out string? thumbprint,
@@ -113,26 +234,41 @@ public sealed class WindowsAuthenticodeInspector : IInstallerAuthenticodeInspect
         };
     }
 
-    private static int VerifyEmbeddedSignatureOffline(string fullFilePath)
+    private static int VerifyEmbeddedSignatureOffline(
+        SafeFileHandle fileHandle,
+        string fullFilePath,
+        out string? publisherName,
+        out string? thumbprint,
+        out DateTimeOffset? notBeforeUtc,
+        out DateTimeOffset? notAfterUtc)
     {
+        publisherName = null;
+        thumbprint = null;
+        notBeforeUtc = null;
+        notAfterUtc = null;
+
         IntPtr pFilePath = IntPtr.Zero;
         IntPtr pFileInfo = IntPtr.Zero;
+        bool addedRef = false;
+        Guid action = WinTrustActionGenericVerifyV2;
+        var trustData = default(WinTrustData);
 
         try
         {
+            fileHandle.DangerousAddRef(ref addedRef);
             pFilePath = Marshal.StringToCoTaskMemUni(fullFilePath);
             var fileInfo = new WinTrustFileInfo
             {
                 cbStruct = (uint)Marshal.SizeOf<WinTrustFileInfo>(),
                 pcwszFilePath = pFilePath,
-                hFile = IntPtr.Zero,
+                hFile = fileHandle.DangerousGetHandle(),
                 pgKnownSubject = IntPtr.Zero
             };
 
             pFileInfo = Marshal.AllocCoTaskMem(Marshal.SizeOf<WinTrustFileInfo>());
             Marshal.StructureToPtr(fileInfo, pFileInfo, fDeleteOld: false);
 
-            var trustData = new WinTrustData
+            trustData = new WinTrustData
             {
                 cbStruct = (uint)Marshal.SizeOf<WinTrustData>(),
                 pPolicyCallbackData = IntPtr.Zero,
@@ -141,7 +277,7 @@ public sealed class WindowsAuthenticodeInspector : IInstallerAuthenticodeInspect
                 fdwRevocationChecks = 0, // WTD_REVOKE_NONE
                 dwUnionChoice = 1, // WTD_CHOICE_FILE
                 pFile = pFileInfo,
-                dwStateAction = 0, // WTD_STATEACTION_IGNORE
+                dwStateAction = 1, // WTD_STATEACTION_VERIFY
                 hWVTStateData = IntPtr.Zero,
                 pwszURLReference = IntPtr.Zero,
                 // WTD_REVOCATION_CHECK_NONE (0x10) | WTD_CACHE_ONLY_URL_RETRIEVAL (0x1000)
@@ -149,20 +285,38 @@ public sealed class WindowsAuthenticodeInspector : IInstallerAuthenticodeInspect
                 dwUIContext = 0
             };
 
-            Guid action = WinTrustActionGenericVerifyV2;
-            return WinVerifyTrust(IntPtr.Zero, ref action, ref trustData);
+            int nativeStatus = WinVerifyTrust(IntPtr.Zero, ref action, ref trustData);
+            if (trustData.hWVTStateData != IntPtr.Zero)
+            {
+                TryExtractSignerCertificateFromStateData(
+                    trustData.hWVTStateData,
+                    out publisherName,
+                    out thumbprint,
+                    out notBeforeUtc,
+                    out notAfterUtc);
+            }
+
+            return nativeStatus;
         }
         finally
         {
+            if (trustData.hWVTStateData != IntPtr.Zero)
+            {
+                trustData.dwStateAction = 2; // WTD_STATEACTION_CLOSE
+                _ = WinVerifyTrust(IntPtr.Zero, ref action, ref trustData);
+            }
+
             if (pFileInfo != IntPtr.Zero)
                 Marshal.FreeCoTaskMem(pFileInfo);
             if (pFilePath != IntPtr.Zero)
                 Marshal.FreeCoTaskMem(pFilePath);
+            if (addedRef)
+                fileHandle.DangerousRelease();
         }
     }
 
-    private static void TryExtractSignerCertificateMetadata(
-        string fullFilePath,
+    private static void TryExtractSignerCertificateFromStateData(
+        IntPtr hWvtStateData,
         out string? publisherName,
         out string? thumbprint,
         out DateTimeOffset? notBeforeUtc,
@@ -175,11 +329,23 @@ public sealed class WindowsAuthenticodeInspector : IInstallerAuthenticodeInspect
 
         try
         {
-#pragma warning disable SYSLIB0057
-            using X509Certificate basicCert = X509Certificate.CreateFromSignedFile(fullFilePath);
-            using var cert2 = new X509Certificate2(basicCert);
-#pragma warning restore SYSLIB0057
+            IntPtr pProvData = WTHelperProvDataFromStateData(hWvtStateData);
+            if (pProvData == IntPtr.Zero)
+                return;
 
+            IntPtr pSigner = WTHelperGetProvSignerFromChain(pProvData, 0, fCounterSigner: false, 0);
+            if (pSigner == IntPtr.Zero)
+                return;
+
+            IntPtr pProvCert = WTHelperGetProvCertFromChain(pSigner, 0);
+            if (pProvCert == IntPtr.Zero)
+                return;
+
+            var certHeader = Marshal.PtrToStructure<CryptProviderCertHeader>(pProvCert);
+            if (certHeader.pCert == IntPtr.Zero)
+                return;
+
+            using var cert2 = new X509Certificate2(certHeader.pCert);
             publisherName = cert2.GetNameInfo(X509NameType.SimpleName, forIssuer: false);
             if (string.IsNullOrWhiteSpace(publisherName))
                 publisherName = cert2.Subject;
@@ -192,6 +358,13 @@ public sealed class WindowsAuthenticodeInspector : IInstallerAuthenticodeInspect
         {
             // Unsigned or unreadable certificate metadata; WinVerifyTrust result governs status.
         }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CryptProviderCertHeader
+    {
+        public uint cbStruct;
+        public IntPtr pCert;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -225,4 +398,19 @@ public sealed class WindowsAuthenticodeInspector : IInstallerAuthenticodeInspect
         IntPtr hwnd,
         [In] ref Guid pgActionID,
         [In] ref WinTrustData pWVTData);
+
+    [DllImport("wintrust.dll", ExactSpelling = true)]
+    private static extern IntPtr WTHelperProvDataFromStateData(IntPtr hStateData);
+
+    [DllImport("wintrust.dll", ExactSpelling = true)]
+    private static extern IntPtr WTHelperGetProvSignerFromChain(
+        IntPtr pProvData,
+        uint idxSigner,
+        [MarshalAs(UnmanagedType.Bool)] bool fCounterSigner,
+        uint idxCounterSigner);
+
+    [DllImport("wintrust.dll", ExactSpelling = true)]
+    private static extern IntPtr WTHelperGetProvCertFromChain(
+        IntPtr pSgnr,
+        uint idxCert);
 }

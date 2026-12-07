@@ -369,6 +369,47 @@ public sealed class WindowsSecureStagingSecurityIntegrationTests(ITestOutputHelp
         Assert.True((await provider.InspectPolicySecurityAsync()).PassedReadOnlyChecks);
     }
 
+    [StagingSecurityFact(requiresSeparateUser: true)]
+    [Trait("Category", "StagingSecurityDiagnostic")]
+    public void DiagnosticDaclPositiveControl_MaskAB_IndependentStandardUser()
+    {
+        using var token = StagingSecurityVmEnvironment.GetSeparateToken();
+        StagingAccessEvidence.RunDaclMaskAbExperiment(
+            nameof(DiagnosticDaclPositiveControl_MaskAB_IndependentStandardUser),
+            StagingSecurityVmEnvironment.ScratchParent,
+            token,
+            "IndependentStandardUser",
+            output);
+    }
+
+    [StagingSecurityFact(requiresAdministrator: true)]
+    [Trait("Category", "StagingSecurityDiagnostic")]
+    public void DiagnosticLinkedTokenQuery_CurrentSessionContext()
+    {
+        using var lab = StagingSecurityVmEnvironment.GuardLab();
+        var result = StagingSecurityTestNative.DiagnoseLinkedTokenQuery();
+        output.WriteLine(JsonSerializer.Serialize(new
+        {
+            Schema = "WinForge.LinkedTokenDiagnostic.v1",
+            TestName = nameof(DiagnosticLinkedTokenQuery_CurrentSessionContext),
+            WindowsVersion = Environment.OSVersion.Version.ToString(),
+            DeploymentExecution = "Disabled",
+            Diagnostic = result
+        }));
+
+        Assert.True(result.HandleDisposedCleanly, "Linked token handle was not disposed cleanly.");
+        if (result.QuerySucceeded && result.ValidationFailure is null)
+        {
+            Assert.Equal(0, result.Win32Error);
+            Assert.True(result.ReturnedNonZeroHandle);
+            Assert.NotNull(result.LinkedContext);
+        }
+        else
+        {
+            Assert.True(result.Win32Error != 0 || result.ValidationFailure is not null);
+        }
+    }
+
     private sealed record DirectoryObservation(StagingObjectIdentity Identity, uint Links, FileAttributes Attributes,
         bool DeletePending, string Security);
     private static DirectoryObservation ObserveDirectory(string path)

@@ -1,11 +1,14 @@
 using System.Globalization;
 using System.IO;
 using System.IO.Compression;
+using System.Security;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using Microsoft.Win32.SafeHandles;
 using WinForge.Core.Apps;
+using WinForge.Core.Security;
 
 namespace WinForge.Modules.Apps;
 
@@ -26,21 +29,45 @@ public sealed class OfflinePackageVerificationService
     private static readonly HashSet<string> ExecutableExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
         ".exe", ".msi", ".msix", ".msixbundle", ".appx", ".appxbundle",
-        ".bat", ".cmd", ".ps1", ".vbs", ".js", ".wsf", ".scr", ".com", ".dll", ".sys"
+        ".mst", ".msp", ".bat", ".cmd", ".ps1", ".psm1", ".psd1", ".ps1xml",
+        ".vbs", ".vbe", ".js", ".jse", ".wsf", ".hta", ".scr", ".com", ".dll",
+        ".sys", ".cpl", ".ocx", ".msc", ".pif", ".lnk", ".reg", ".inf"
     };
+
+    internal static bool IsExecutableExtension(string? pathOrFileName)
+    {
+        if (string.IsNullOrWhiteSpace(pathOrFileName))
+            return false;
+
+        string leaf = Path.GetFileName(pathOrFileName.Replace('/', Path.DirectorySeparatorChar));
+        string ext = Path.GetExtension(leaf);
+        return ExecutableExtensions.Contains(ext);
+    }
+
+    internal static bool TryValidateLocalPackageSourcePath(
+        string? rawPath,
+        out string fullPath,
+        out string? errorMessage) =>
+        LocalPathSecurityGuard.TryValidateLocalPath(rawPath, "Package path", out fullPath, out errorMessage);
 
     private readonly ITrustedSignerPolicyProvider _policyProvider;
     private readonly IOfflinePackageSigner? _packageSigner;
     private readonly IInstallerAuthenticodeInspector? _authenticodeInspector;
     private readonly OfflinePackageVerificationLimits _limits;
     private readonly Func<DateTimeOffset> _utcNowProvider;
+    private readonly IVerifiedPackageFileSystem? _verifiedFileSystem;
 
+    /// <summary>
+    /// Production Windows callers must provide a handle-pinned <see cref="IVerifiedPackageFileSystem"/>;
+    /// omitting <paramref name="verifiedFileSystem"/> is reserved for non-OS unit test doubles.
+    /// </summary>
     public OfflinePackageVerificationService(
         ITrustedSignerPolicyProvider policyProvider,
         IOfflinePackageSigner? packageSigner = null,
         IInstallerAuthenticodeInspector? authenticodeInspector = null,
         OfflinePackageVerificationLimits? limits = null,
-        Func<DateTimeOffset>? utcNowProvider = null)
+        Func<DateTimeOffset>? utcNowProvider = null,
+        IVerifiedPackageFileSystem? verifiedFileSystem = null)
     {
         ArgumentNullException.ThrowIfNull(policyProvider);
         _policyProvider = policyProvider;
@@ -48,7 +75,10 @@ public sealed class OfflinePackageVerificationService
         _authenticodeInspector = authenticodeInspector;
         _limits = limits ?? OfflinePackageVerificationLimits.Default;
         _utcNowProvider = utcNowProvider ?? (() => DateTimeOffset.UtcNow);
+        _verifiedFileSystem = verifiedFileSystem;
     }
+
+    public ITrustedSignerPolicyProvider TrustedSignerPolicyProvider => _policyProvider;
 
     public async Task<IReadOnlyList<SigningKeyIdentity>> GetAvailableSigningIdentitiesAsync(
         CancellationToken cancellationToken = default)
@@ -66,30 +96,14 @@ public sealed class OfflinePackageVerificationService
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (string.IsNullOrWhiteSpace(packagePath))
+        if (!TryValidateLocalPackageSourcePath(packagePath, out string fullPath, out string? pathError))
         {
             return CreateEarlyFailureResult(
                 packagePath ?? "",
-                PackageVerificationStatus.Incomplete,
-                ManifestSignatureStatus.Missing,
-                FileIntegrityStatus.Unavailable,
-                [new("InvalidPackagePath", "Package path is required.", "packagePath")]);
-        }
-
-        string trimmedPath = packagePath.Trim();
-        string fullPath;
-        try
-        {
-            fullPath = Path.GetFullPath(trimmedPath);
-        }
-        catch (Exception ex)
-        {
-            return CreateEarlyFailureResult(
-                trimmedPath,
                 PackageVerificationStatus.Corrupted,
                 ManifestSignatureStatus.Missing,
                 FileIntegrityStatus.Failed,
-                [new("InvalidPackagePath", $"Package path is malformed: {ex.Message}", "packagePath", ex.HResult)]);
+                [new("InvalidPackagePath", pathError ?? "Package path is invalid.", "packagePath")]);
         }
 
         if (File.Exists(fullPath) &&
@@ -126,9 +140,9 @@ public sealed class OfflinePackageVerificationService
         cancellationToken.ThrowIfCancellationRequested();
         var diagnostics = new List<OfflineInventoryDiagnostic>();
 
-        if (string.IsNullOrWhiteSpace(packageDirectoryPath))
+        if (!TryValidateLocalPackageSourcePath(packageDirectoryPath, out string fullDirPath, out string? dirPathError))
         {
-            diagnostics.Add(new("InvalidPackagePath", "Package directory path is required for signing.", "packageDirectoryPath"));
+            diagnostics.Add(new("InvalidPackagePath", dirPathError ?? "Package directory path is invalid.", "packageDirectoryPath"));
             return new OfflinePackageSigningResult(false, null, null, null, diagnostics, _utcNowProvider());
         }
 
@@ -141,17 +155,6 @@ public sealed class OfflinePackageVerificationService
         if (_packageSigner is null)
         {
             diagnostics.Add(new("SigningIdentityUnavailable", "No package signing provider is configured.", "selectedKeyId"));
-            return new OfflinePackageSigningResult(false, null, null, null, diagnostics, _utcNowProvider());
-        }
-
-        string fullDirPath;
-        try
-        {
-            fullDirPath = Path.GetFullPath(packageDirectoryPath.Trim());
-        }
-        catch (Exception ex)
-        {
-            diagnostics.Add(new("InvalidPackagePath", $"Package directory path is invalid: {ex.Message}", "packageDirectoryPath", ex.HResult));
             return new OfflinePackageSigningResult(false, null, null, null, diagnostics, _utcNowProvider());
         }
 
@@ -174,6 +177,12 @@ public sealed class OfflinePackageVerificationService
             return new OfflinePackageSigningResult(false, null, null, null, diagnostics, _utcNowProvider());
         }
 
+        if (_verifiedFileSystem is null)
+        {
+            diagnostics.Add(new("SignatureWriteFailed", "Signing requires a filesystem adapter that preserves file ownership.", sigPath));
+            return new OfflinePackageSigningResult(false, null, null, null, diagnostics, _utcNowProvider());
+        }
+
         OfflinePackageVerificationResult preVerification = await VerifyDirectoryPackageAsync(fullDirPath, cancellationToken).ConfigureAwait(false);
         if (preVerification.IntegrityStatus != FileIntegrityStatus.Verified ||
             preVerification.OverallStatus != PackageVerificationStatus.IntegrityOnly)
@@ -187,92 +196,241 @@ public sealed class OfflinePackageVerificationService
         }
 
         string manifestPath = Path.Combine(fullDirPath, OfflineDeploymentPackageSchema.ManifestFileName);
-        byte[] exactManifestBytes = await File.ReadAllBytesAsync(manifestPath, cancellationToken).ConfigureAwait(false);
-
-        OfflinePackageSignatureEnvelope envelope;
-        try
+        if (LocalPathSecurityGuard.HasReparsePointAncestor(manifestPath, includeSelf: true, requireExistingAncestors: false))
         {
-            envelope = await _packageSigner.SignManifestBytesAsync(
-                exactManifestBytes,
-                selectedKeyId.Trim(),
-                cancellationToken).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            diagnostics.Add(new("SigningFailed", $"Failed to sign manifest with key '{selectedKeyId}': {ex.Message}", "selectedKeyId", ex.HResult));
+            diagnostics.Add(new("ReparsePointRejected", "Package manifest or one of its parent directories is a symlink or reparse point.", manifestPath));
             return new OfflinePackageSigningResult(false, null, null, preVerification, diagnostics, _utcNowProvider());
         }
 
-        byte[] signatureFileBytes = SerializeSignatureEnvelopeToUtf8Bytes(envelope);
-        string tempSigPath = Path.Combine(fullDirPath, $"{OfflinePackageSignatureSchema.SignatureFileName}.{Guid.NewGuid():N}.tmp");
+        byte[] exactManifestBytes;
+        string canonicalSigningDir;
+        IDisposable? signRootPin = null;
 
         try
         {
-            await using (var fs = new FileStream(tempSigPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, useAsync: true))
+            try
             {
-                await fs.WriteAsync(signatureFileBytes, cancellationToken).ConfigureAwait(false);
-                await fs.FlushAsync(cancellationToken).ConfigureAwait(false);
-                fs.Flush(flushToDisk: true);
+                if (!_verifiedFileSystem.TryPinDirectory(fullDirPath, out signRootPin, out canonicalSigningDir, out bool pinUnsafe, out int pinErr) || signRootPin is null)
+                {
+                    diagnostics.Add(new(
+                        pinUnsafe ? "ReparsePointRejected" : "ManifestReadFailed",
+                        pinUnsafe
+                            ? "Package root directory or an ancestor directory is a symlink or reparse point."
+                            : $"Failed to pin package directory for signing (Win32 {pinErr}).",
+                        fullDirPath));
+                    return new OfflinePackageSigningResult(false, null, null, preVerification, diagnostics, _utcNowProvider());
+                }
+
+                string canonicalPrefix = canonicalSigningDir.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                string canonicalManifestPath = Path.Combine(canonicalSigningDir, OfflineDeploymentPackageSchema.ManifestFileName);
+                if (!_verifiedFileSystem.TryOpenVerifiedFileForRead(
+                        canonicalManifestPath,
+                        canonicalPrefix,
+                        canonicalPrefix,
+                        out SafeFileHandle? verifiedManifestHandle,
+                        out long manifestLength,
+                        out bool manifestUnsafe,
+                        out int manifestErr))
+                {
+                    diagnostics.Add(new(
+                        manifestUnsafe ? "ReparsePointRejected" : "ManifestReadFailed",
+                        manifestUnsafe
+                            ? "Package manifest is a symlink, reparse point, or hardlinked alias."
+                            : $"Failed to open verified manifest for signing (Win32 {manifestErr}).",
+                        canonicalManifestPath));
+                    return new OfflinePackageSigningResult(false, null, null, preVerification, diagnostics, _utcNowProvider());
+                }
+
+                using (verifiedManifestHandle)
+                {
+                    byte[]? boundedBytes = ReadBoundedFileBytesFromHandle(
+                        verifiedManifestHandle!,
+                        manifestLength,
+                        _limits.MaxManifestBytes,
+                        canonicalManifestPath,
+                        "ManifestFileSizeOutOfBounds",
+                        diagnostics,
+                        cancellationToken);
+                    if (boundedBytes is null)
+                        return new OfflinePackageSigningResult(false, null, null, preVerification, diagnostics, _utcNowProvider());
+
+                    exactManifestBytes = boundedBytes;
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
+            {
+                diagnostics.Add(new("ManifestReadFailed", $"Failed to read manifest for signing: {ex.Message}", manifestPath, ex.HResult));
+                return new OfflinePackageSigningResult(false, null, null, preVerification, diagnostics, _utcNowProvider());
             }
 
-            File.Move(tempSigPath, sigPath, overwrite: false);
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            diagnostics.Add(new("SignatureWriteFailed", $"Failed to write '{OfflinePackageSignatureSchema.SignatureFileName}' atomically: {ex.Message}", sigPath, ex.HResult));
-            return new OfflinePackageSigningResult(false, null, envelope, preVerification, diagnostics, _utcNowProvider());
+            string rereadSha256 = Convert.ToHexStringLower(SHA256.HashData(exactManifestBytes));
+            if (string.IsNullOrWhiteSpace(preVerification.ManifestSha256) ||
+                !string.Equals(rereadSha256, preVerification.ManifestSha256, StringComparison.OrdinalIgnoreCase))
+            {
+                diagnostics.Add(new(
+                    "ManifestModifiedBeforeSigning",
+                    "Package manifest bytes changed between verification and signing.",
+                    manifestPath));
+                return new OfflinePackageSigningResult(false, null, null, preVerification, diagnostics, _utcNowProvider());
+            }
+
+            OfflinePackageSignatureEnvelope envelope;
+            try
+            {
+                envelope = await _packageSigner.SignManifestBytesAsync(
+                    exactManifestBytes,
+                    selectedKeyId.Trim(),
+                    cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                diagnostics.Add(new("SigningFailed", $"Failed to sign manifest with key '{selectedKeyId}': {ex.Message}", "selectedKeyId", ex.HResult));
+                return new OfflinePackageSigningResult(false, null, null, preVerification, diagnostics, _utcNowProvider());
+            }
+
+            byte[] signatureFileBytes = SerializeSignatureEnvelopeToUtf8Bytes(envelope);
+            string signatureName = OfflinePackageSignatureSchema.SignatureFileName;
+            SafeFileHandle? publishedFile;
+            try
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!_verifiedFileSystem.TryWriteNewFileAtomically(
+                        signRootPin,
+                        canonicalSigningDir,
+                        signatureName,
+                        signatureFileBytes,
+                        out publishedFile,
+                        out bool writeUnsafe,
+                        out int writeError,
+                        out int cleanupError))
+                {
+                    diagnostics.Add(new(
+                        writeUnsafe ? "ReparsePointRejected" : "SignatureWriteFailed",
+                        writeUnsafe
+                            ? $"Destination '{signatureName}' resolved to an unsafe or reparse target."
+                            : $"Failed to write '{signatureName}' atomically via verified handle (Windows error {writeError}).",
+                        sigPath));
+                    if (cleanupError != 0)
+                        AddSignatureRollbackFailure(diagnostics, sigPath, cleanupError);
+
+                    return new OfflinePackageSigningResult(false, null, envelope, preVerification, diagnostics, _utcNowProvider());
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
+            {
+                diagnostics.Add(new("SignatureWriteFailed", $"Failed to write '{signatureName}' atomically: {ex.Message}", sigPath, ex.HResult));
+                return new OfflinePackageSigningResult(false, null, envelope, preVerification, diagnostics, _utcNowProvider());
+            }
+
+            using SafeFileHandle? ownedSignature = publishedFile;
+            if (ownedSignature is null || ownedSignature.IsClosed || ownedSignature.IsInvalid)
+            {
+                diagnostics.Add(new("SignatureOwnershipUnverified", "The newly published signature could not be identified for verification or rollback.", sigPath));
+                return new OfflinePackageSigningResult(false, null, envelope, preVerification, diagnostics, _utcNowProvider());
+            }
+
+            OfflinePackageVerificationResult? postVerification = null;
+            try
+            {
+                postVerification = await VerifyDirectoryPackageAsync(fullDirPath, cancellationToken, ownedSignature).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+
+                bool ownsPublishedName = _verifiedFileSystem.TryVerifyPublishedFile(signRootPin, signatureName, ownedSignature, out int identityError);
+                bool packageVerified = postVerification.IntegrityStatus == FileIntegrityStatus.Verified &&
+                    postVerification.SignatureStatus is ManifestSignatureStatus.ValidTrusted or ManifestSignatureStatus.ValidUntrusted;
+
+                cancellationToken.ThrowIfCancellationRequested();
+                if (packageVerified && ownsPublishedName)
+                {
+                    return new OfflinePackageSigningResult(
+                        IsSuccess: true,
+                        SignatureFilePath: sigPath,
+                        Envelope: envelope,
+                        PostSignVerification: postVerification,
+                        Diagnostics: postVerification.Diagnostics,
+                        CompletedAtUtc: _utcNowProvider());
+                }
+
+                if (!packageVerified)
+                {
+                    diagnostics.Add(new(
+                        "PostSignVerificationFailed",
+                        $"Post-signing verification failed with signature status '{postVerification.SignatureStatus}'.",
+                        sigPath));
+                }
+
+                if (!ownsPublishedName)
+                {
+                    diagnostics.Add(new(
+                        "SignatureOwnershipUnverified",
+                        "The signature path could not be verified as the file created by this operation.",
+                        sigPath, identityError));
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                if (TryRollbackSignature(_verifiedFileSystem, ownedSignature, sigPath, diagnostics))
+                    throw;
+
+                diagnostics.Insert(0, new("SigningCanceled", "Signing was canceled during final verification.", sigPath));
+                return new OfflinePackageSigningResult(false, null, envelope, postVerification, diagnostics, _utcNowProvider());
+            }
+            catch (Exception ex)
+            {
+                bool removed = TryRollbackSignature(_verifiedFileSystem, ownedSignature, sigPath, diagnostics);
+                if (removed && ex is not (IOException or UnauthorizedAccessException or SecurityException or CryptographicException))
+                    throw;
+
+                diagnostics.Insert(0, new("PostSignVerificationFailed", $"Post-signing verification failed: {ex.Message}", sigPath, ex.HResult));
+                if (postVerification is not null)
+                    diagnostics.AddRange(postVerification.Diagnostics);
+
+                return new OfflinePackageSigningResult(false, null, envelope, postVerification, diagnostics, _utcNowProvider());
+            }
+
+            TryRollbackSignature(_verifiedFileSystem, ownedSignature, sigPath, diagnostics);
+            if (postVerification is not null)
+                diagnostics.AddRange(postVerification.Diagnostics);
+
+            return new OfflinePackageSigningResult(false, null, envelope, postVerification, diagnostics, _utcNowProvider());
         }
         finally
         {
-            try
-            {
-                if (File.Exists(tempSigPath))
-                    File.Delete(tempSigPath);
-            }
-            catch
-            {
-                // Best-effort temp cleanup.
-            }
+            signRootPin?.Dispose();
         }
-
-        OfflinePackageVerificationResult postVerification = await VerifyDirectoryPackageAsync(fullDirPath, cancellationToken).ConfigureAwait(false);
-        if (postVerification.IntegrityStatus != FileIntegrityStatus.Verified ||
-            postVerification.SignatureStatus is not (ManifestSignatureStatus.ValidTrusted or ManifestSignatureStatus.ValidUntrusted))
-        {
-            try
-            {
-                if (File.Exists(sigPath))
-                    File.Delete(sigPath);
-            }
-            catch
-            {
-                // Best-effort rollback of invalid signature file.
-            }
-
-            diagnostics.Add(new(
-                "PostSignVerificationFailed",
-                $"Post-signing verification failed with signature status '{postVerification.SignatureStatus}'.",
-                sigPath));
-            diagnostics.AddRange(postVerification.Diagnostics);
-            return new OfflinePackageSigningResult(false, null, envelope, postVerification, diagnostics, _utcNowProvider());
-        }
-
-        return new OfflinePackageSigningResult(
-            IsSuccess: true,
-            SignatureFilePath: sigPath,
-            Envelope: envelope,
-            PostSignVerification: postVerification,
-            Diagnostics: postVerification.Diagnostics,
-            CompletedAtUtc: _utcNowProvider());
     }
+
+    private static bool TryRollbackSignature(
+        IVerifiedPackageFileSystem fileSystem,
+        SafeFileHandle ownedSignature,
+        string signaturePath,
+        List<OfflineInventoryDiagnostic> diagnostics)
+    {
+        int error;
+        try
+        {
+            if (fileSystem.TryDeleteOwnedFile(ownedSignature, out error))
+                return true;
+        }
+        catch (Exception ex)
+        {
+            error = ex.HResult;
+        }
+
+        AddSignatureRollbackFailure(diagnostics, signaturePath, error);
+        return false;
+    }
+
+    private static void AddSignatureRollbackFailure(List<OfflineInventoryDiagnostic> diagnostics, string signaturePath, int error) =>
+        diagnostics.Add(new("SignatureRollbackFailed", "Cleanup of the signature file owned by this operation could not be confirmed.", signaturePath, error));
 
     public static byte[] SerializeSignatureEnvelopeToUtf8Bytes(OfflinePackageSignatureEnvelope envelope)
     {
@@ -316,59 +474,221 @@ public sealed class OfflinePackageVerificationService
 
     private async Task<OfflinePackageVerificationResult> VerifyDirectoryPackageAsync(
         string directoryPath,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        SafeFileHandle? ownedSignature = null)
     {
         var diagnostics = new List<OfflineInventoryDiagnostic>();
         string packageName = Path.GetFileName(directoryPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
 
         var rootDirInfo = new DirectoryInfo(directoryPath);
-        if ((rootDirInfo.Attributes & FileAttributes.ReparsePoint) != 0)
-        {
-            diagnostics.Add(new("ReparsePointRejected", "Package root directory is a symlink or reparse point.", directoryPath));
-            return CreateEarlyFailureResult(directoryPath, PackageVerificationStatus.Corrupted, ManifestSignatureStatus.Missing, FileIntegrityStatus.Failed, diagnostics, packageName);
-        }
-
-        string manifestPath = Path.Combine(directoryPath, OfflineDeploymentPackageSchema.ManifestFileName);
-        if (!File.Exists(manifestPath))
-        {
-            diagnostics.Add(new("MissingPackageManifest", $"Required '{OfflineDeploymentPackageSchema.ManifestFileName}' was not found in package directory.", directoryPath));
-            return CreateEarlyFailureResult(directoryPath, PackageVerificationStatus.Incomplete, ManifestSignatureStatus.Missing, FileIntegrityStatus.Incomplete, diagnostics, packageName);
-        }
-
-        var manifestFileInfo = new FileInfo(manifestPath);
-        if ((manifestFileInfo.Attributes & FileAttributes.ReparsePoint) != 0)
-        {
-            diagnostics.Add(new("ReparsePointRejected", $"Manifest '{OfflineDeploymentPackageSchema.ManifestFileName}' is a symlink or reparse point.", manifestPath));
-            return CreateEarlyFailureResult(directoryPath, PackageVerificationStatus.Corrupted, ManifestSignatureStatus.Missing, FileIntegrityStatus.Failed, diagnostics, packageName);
-        }
-
-        if (manifestFileInfo.Length <= 0 || manifestFileInfo.Length > _limits.MaxManifestBytes)
-        {
-            diagnostics.Add(new("ManifestFileSizeOutOfBounds", $"Manifest '{OfflineDeploymentPackageSchema.ManifestFileName}' size ({manifestFileInfo.Length} bytes) is outside allowed bounds.", manifestPath));
-            return CreateEarlyFailureResult(directoryPath, PackageVerificationStatus.Corrupted, ManifestSignatureStatus.Missing, FileIntegrityStatus.Failed, diagnostics, packageName);
-        }
-
-        byte[] exactManifestBytes = await File.ReadAllBytesAsync(manifestPath, cancellationToken).ConfigureAwait(false);
-        string manifestSha256 = Convert.ToHexStringLower(SHA256.HashData(exactManifestBytes));
-
+        byte[] exactManifestBytes;
+        string manifestSha256;
         byte[]? rawSignatureBytes = null;
-        string sigPath = Path.Combine(directoryPath, OfflinePackageSignatureSchema.SignatureFileName);
-        if (File.Exists(sigPath))
+        IDisposable? rootPin = null;
+        string canonicalRootDir = directoryPath;
+
+        try
         {
-            var sigInfo = new FileInfo(sigPath);
-            if ((sigInfo.Attributes & FileAttributes.ReparsePoint) != 0)
+            try
             {
-                diagnostics.Add(new("ReparsePointRejected", $"Signature file '{OfflinePackageSignatureSchema.SignatureFileName}' is a symlink or reparse point.", sigPath));
-                return CreateEarlyFailureResult(directoryPath, PackageVerificationStatus.Corrupted, ManifestSignatureStatus.Invalid, FileIntegrityStatus.Failed, diagnostics, packageName, manifestSha256);
+                if (LocalPathSecurityGuard.HasReparsePointAncestor(directoryPath, includeSelf: true, requireExistingAncestors: false))
+                {
+                    diagnostics.Add(new("ReparsePointRejected", "Package root directory or an ancestor directory is a symlink or reparse point.", directoryPath));
+                    return CreateEarlyFailureResult(directoryPath, PackageVerificationStatus.Corrupted, ManifestSignatureStatus.Missing, FileIntegrityStatus.Failed, diagnostics, packageName);
+                }
+
+                if (!rootDirInfo.Exists)
+                {
+                    diagnostics.Add(new("PackageRootMissing", "Package directory no longer exists.", directoryPath));
+                    return CreateEarlyFailureResult(directoryPath, PackageVerificationStatus.Incomplete, ManifestSignatureStatus.Missing, FileIntegrityStatus.Incomplete, diagnostics, packageName);
+                }
+
+                if (_verifiedFileSystem is not null)
+                {
+                    if (!_verifiedFileSystem.TryPinDirectory(directoryPath, out rootPin, out canonicalRootDir, out bool rootUnsafe, out int rootErr))
+                    {
+                        diagnostics.Add(new(
+                            rootUnsafe ? "ReparsePointRejected" : "PackageIoFailed",
+                            rootUnsafe
+                                ? "Package root directory or an ancestor directory is a symlink or reparse point."
+                                : $"Failed to pin package directory safely (Win32 {rootErr}).",
+                            directoryPath));
+                        return CreateEarlyFailureResult(directoryPath, PackageVerificationStatus.Corrupted, ManifestSignatureStatus.Missing, FileIntegrityStatus.Failed, diagnostics, packageName);
+                    }
+
+                    string canonicalRootPrefix = canonicalRootDir.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                    string pinnedManifestPath = Path.Combine(canonicalRootDir, OfflineDeploymentPackageSchema.ManifestFileName);
+                    if (!_verifiedFileSystem.TryOpenVerifiedFileForRead(
+                            pinnedManifestPath,
+                            canonicalRootPrefix,
+                            canonicalRootPrefix,
+                            out SafeFileHandle? manifestHandle,
+                            out long manifestLength,
+                            out bool manifestUnsafe,
+                            out int manifestErr))
+                    {
+                        if (manifestUnsafe)
+                        {
+                            diagnostics.Add(new("ReparsePointRejected", $"Manifest '{OfflineDeploymentPackageSchema.ManifestFileName}' is a symlink, reparse point, or hardlinked alias.", pinnedManifestPath));
+                            return CreateEarlyFailureResult(directoryPath, PackageVerificationStatus.Corrupted, ManifestSignatureStatus.Missing, FileIntegrityStatus.Failed, diagnostics, packageName);
+                        }
+
+                        if (manifestErr is 2 or 3)
+                        {
+                            diagnostics.Add(new("MissingPackageManifest", $"Required '{OfflineDeploymentPackageSchema.ManifestFileName}' was not found in package directory.", directoryPath));
+                            return CreateEarlyFailureResult(directoryPath, PackageVerificationStatus.Incomplete, ManifestSignatureStatus.Missing, FileIntegrityStatus.Incomplete, diagnostics, packageName);
+                        }
+
+                        diagnostics.Add(new("PackageIoFailed", $"Failed to open manifest safely (Win32 {manifestErr}).", pinnedManifestPath));
+                        return CreateEarlyFailureResult(directoryPath, PackageVerificationStatus.Corrupted, ManifestSignatureStatus.Missing, FileIntegrityStatus.Failed, diagnostics, packageName);
+                    }
+
+                    using (manifestHandle)
+                    {
+                        byte[]? readPinnedManifest = ReadBoundedFileBytesFromHandle(
+                            manifestHandle!,
+                            manifestLength,
+                            _limits.MaxManifestBytes,
+                            pinnedManifestPath,
+                            "ManifestFileSizeOutOfBounds",
+                            diagnostics,
+                            cancellationToken);
+                        if (readPinnedManifest is null)
+                            return CreateEarlyFailureResult(directoryPath, PackageVerificationStatus.Corrupted, ManifestSignatureStatus.Missing, FileIntegrityStatus.Failed, diagnostics, packageName);
+
+                        exactManifestBytes = readPinnedManifest;
+                    }
+
+                    manifestSha256 = Convert.ToHexStringLower(SHA256.HashData(exactManifestBytes));
+
+                    string pinnedSigPath = Path.Combine(canonicalRootDir, OfflinePackageSignatureSchema.SignatureFileName);
+                    if (ownedSignature is not null)
+                    {
+                        rawSignatureBytes = ReadBoundedFileBytesFromHandle(
+                            ownedSignature,
+                            RandomAccess.GetLength(ownedSignature),
+                            _limits.MaxSignatureBytes,
+                            pinnedSigPath,
+                            "SignatureFileSizeOutOfBounds",
+                            diagnostics,
+                            cancellationToken);
+                        if (rawSignatureBytes is null)
+                            return CreateEarlyFailureResult(directoryPath, PackageVerificationStatus.InvalidSignature, ManifestSignatureStatus.Invalid, FileIntegrityStatus.Failed, diagnostics, packageName, manifestSha256);
+                    }
+                    else if (_verifiedFileSystem.TryOpenVerifiedFileForRead(
+                            pinnedSigPath,
+                            canonicalRootPrefix,
+                            canonicalRootPrefix,
+                            out SafeFileHandle? sigHandle,
+                            out long sigLength,
+                            out bool sigUnsafe,
+                            out int sigErr))
+                    {
+                        using (sigHandle)
+                        {
+                            rawSignatureBytes = ReadBoundedFileBytesFromHandle(
+                                sigHandle!,
+                                sigLength,
+                                _limits.MaxSignatureBytes,
+                                pinnedSigPath,
+                                "SignatureFileSizeOutOfBounds",
+                                diagnostics,
+                                cancellationToken);
+                            if (rawSignatureBytes is null)
+                                return CreateEarlyFailureResult(directoryPath, PackageVerificationStatus.InvalidSignature, ManifestSignatureStatus.Invalid, FileIntegrityStatus.Failed, diagnostics, packageName, manifestSha256);
+                        }
+                    }
+                    else if (sigUnsafe)
+                    {
+                        diagnostics.Add(new("ReparsePointRejected", $"Signature file '{OfflinePackageSignatureSchema.SignatureFileName}' is a symlink, reparse point, or hardlinked alias.", pinnedSigPath));
+                        return CreateEarlyFailureResult(directoryPath, PackageVerificationStatus.Corrupted, ManifestSignatureStatus.Invalid, FileIntegrityStatus.Failed, diagnostics, packageName, manifestSha256);
+                    }
+                    else if (sigErr is not (0 or 2 or 3))
+                    {
+                        diagnostics.Add(new("PackageIoFailed", $"Failed to open signature file safely (Win32 {sigErr}).", pinnedSigPath));
+                        return CreateEarlyFailureResult(directoryPath, PackageVerificationStatus.InvalidSignature, ManifestSignatureStatus.Invalid, FileIntegrityStatus.Failed, diagnostics, packageName, manifestSha256);
+                    }
+                }
+                else
+                {
+
+            string manifestPath = Path.Combine(directoryPath, OfflineDeploymentPackageSchema.ManifestFileName);
+            if (!File.Exists(manifestPath))
+            {
+                diagnostics.Add(new("MissingPackageManifest", $"Required '{OfflineDeploymentPackageSchema.ManifestFileName}' was not found in package directory.", directoryPath));
+                return CreateEarlyFailureResult(directoryPath, PackageVerificationStatus.Incomplete, ManifestSignatureStatus.Missing, FileIntegrityStatus.Incomplete, diagnostics, packageName);
             }
 
-            if (sigInfo.Length <= 0 || sigInfo.Length > _limits.MaxSignatureBytes)
+            var manifestFileInfo = new FileInfo(manifestPath);
+            if (!manifestFileInfo.Exists)
             {
-                diagnostics.Add(new("SignatureFileSizeOutOfBounds", $"Signature file '{OfflinePackageSignatureSchema.SignatureFileName}' size ({sigInfo.Length} bytes) exceeds limit.", sigPath));
-                return CreateEarlyFailureResult(directoryPath, PackageVerificationStatus.InvalidSignature, ManifestSignatureStatus.Invalid, FileIntegrityStatus.Failed, diagnostics, packageName, manifestSha256);
+                diagnostics.Add(new("MissingPackageManifest", $"Required '{OfflineDeploymentPackageSchema.ManifestFileName}' was not found in package directory.", directoryPath));
+                return CreateEarlyFailureResult(directoryPath, PackageVerificationStatus.Incomplete, ManifestSignatureStatus.Missing, FileIntegrityStatus.Incomplete, diagnostics, packageName);
             }
 
-            rawSignatureBytes = await File.ReadAllBytesAsync(sigPath, cancellationToken).ConfigureAwait(false);
+            if ((manifestFileInfo.Attributes & FileAttributes.ReparsePoint) != 0)
+            {
+                diagnostics.Add(new("ReparsePointRejected", $"Manifest '{OfflineDeploymentPackageSchema.ManifestFileName}' is a symlink or reparse point.", manifestPath));
+                return CreateEarlyFailureResult(directoryPath, PackageVerificationStatus.Corrupted, ManifestSignatureStatus.Missing, FileIntegrityStatus.Failed, diagnostics, packageName);
+            }
+
+            if (manifestFileInfo.Length <= 0 || manifestFileInfo.Length > _limits.MaxManifestBytes)
+            {
+                diagnostics.Add(new("ManifestFileSizeOutOfBounds", $"Manifest '{OfflineDeploymentPackageSchema.ManifestFileName}' size ({manifestFileInfo.Length} bytes) is outside allowed bounds.", manifestPath));
+                return CreateEarlyFailureResult(directoryPath, PackageVerificationStatus.Corrupted, ManifestSignatureStatus.Missing, FileIntegrityStatus.Failed, diagnostics, packageName);
+            }
+
+            byte[]? readManifestBytes = await ReadBoundedLocalFileBytesAsync(
+                manifestPath,
+                _limits.MaxManifestBytes,
+                "ManifestFileSizeOutOfBounds",
+                diagnostics,
+                cancellationToken).ConfigureAwait(false);
+            if (readManifestBytes is null)
+                return CreateEarlyFailureResult(directoryPath, PackageVerificationStatus.Corrupted, ManifestSignatureStatus.Missing, FileIntegrityStatus.Failed, diagnostics, packageName);
+
+            exactManifestBytes = readManifestBytes;
+
+            manifestSha256 = Convert.ToHexStringLower(SHA256.HashData(exactManifestBytes));
+
+            string sigPath = Path.Combine(directoryPath, OfflinePackageSignatureSchema.SignatureFileName);
+            if (File.Exists(sigPath))
+            {
+                var sigInfo = new FileInfo(sigPath);
+                if (sigInfo.Exists)
+                {
+                    if ((sigInfo.Attributes & FileAttributes.ReparsePoint) != 0)
+                    {
+                        diagnostics.Add(new("ReparsePointRejected", $"Signature file '{OfflinePackageSignatureSchema.SignatureFileName}' is a symlink or reparse point.", sigPath));
+                        return CreateEarlyFailureResult(directoryPath, PackageVerificationStatus.Corrupted, ManifestSignatureStatus.Invalid, FileIntegrityStatus.Failed, diagnostics, packageName, manifestSha256);
+                    }
+
+                    if (sigInfo.Length <= 0 || sigInfo.Length > _limits.MaxSignatureBytes)
+                    {
+                        diagnostics.Add(new("SignatureFileSizeOutOfBounds", $"Signature file '{OfflinePackageSignatureSchema.SignatureFileName}' size ({sigInfo.Length} bytes) exceeds limit.", sigPath));
+                        return CreateEarlyFailureResult(directoryPath, PackageVerificationStatus.InvalidSignature, ManifestSignatureStatus.Invalid, FileIntegrityStatus.Failed, diagnostics, packageName, manifestSha256);
+                    }
+
+                    rawSignatureBytes = await ReadBoundedLocalFileBytesAsync(
+                        sigPath,
+                        _limits.MaxSignatureBytes,
+                        "SignatureFileSizeOutOfBounds",
+                        diagnostics,
+                        cancellationToken).ConfigureAwait(false);
+                    if (rawSignatureBytes is null)
+                        return CreateEarlyFailureResult(directoryPath, PackageVerificationStatus.InvalidSignature, ManifestSignatureStatus.Invalid, FileIntegrityStatus.Failed, diagnostics, packageName, manifestSha256);
+                }
+            }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
+        {
+            diagnostics.Add(new("PackageIoFailed", $"Failed to read package directory metadata/manifest safely: {ex.Message}", directoryPath, ex.HResult));
+            return CreateEarlyFailureResult(directoryPath, PackageVerificationStatus.Corrupted, ManifestSignatureStatus.Missing, FileIntegrityStatus.Failed, diagnostics, packageName);
         }
 
         SignatureEvaluationResult sigEval = await EvaluateDetachedSignatureAsync(
@@ -408,7 +728,8 @@ public sealed class OfflinePackageVerificationService
                 diagnostics);
         }
 
-        bool hasReparsePointSubdir = CheckSubdirectoriesForReparsePoints(rootDirInfo, diagnostics);
+        string effectiveRootDir = _verifiedFileSystem is not null ? canonicalRootDir : directoryPath;
+        bool hasReparsePointSubdir = CheckSubdirectoriesForReparsePoints(new DirectoryInfo(effectiveRootDir), diagnostics);
         var fileResults = new List<VerifiedPackageFileEntry>();
         bool anyFileFailed = hasReparsePointSubdir || manifestParse.HasInvalidFileSpecification;
         bool anyFileMissing = manifestParse.HasMissingBundledDependency;
@@ -425,10 +746,10 @@ public sealed class OfflinePackageVerificationService
             string normalizedRel = NormalizeRelativePath(expected.RelativePath);
             expectedRelativePaths.Add(normalizedRel);
 
-            string fullCandidatePath = Path.GetFullPath(Path.Combine(directoryPath, normalizedRel));
-            string rootWithSep = directoryPath.EndsWith(Path.DirectorySeparatorChar)
-                ? directoryPath
-                : directoryPath + Path.DirectorySeparatorChar;
+            string fullCandidatePath = Path.GetFullPath(Path.Combine(effectiveRootDir, normalizedRel));
+            string rootWithSep = effectiveRootDir.EndsWith(Path.DirectorySeparatorChar)
+                ? effectiveRootDir
+                : effectiveRootDir + Path.DirectorySeparatorChar;
 
             if (!fullCandidatePath.StartsWith(rootWithSep, StringComparison.OrdinalIgnoreCase))
             {
@@ -438,7 +759,28 @@ public sealed class OfflinePackageVerificationService
                 continue;
             }
 
-            if (!File.Exists(fullCandidatePath))
+            if (TryFindIntermediateDirectoryIssue(effectiveRootDir, fullCandidatePath, out bool intermediateReparse))
+            {
+                if (intermediateReparse)
+                {
+                    anyFileFailed = true;
+                    diagnostics.Add(new("ReparsePointRejected", $"Parent directory for '{expected.RelativePath}' is a symlink or reparse point.", expected.RelativePath));
+                    fileResults.Add(CreateFailedFileEntry(expected, null, null, "ReparsePointRejected", "Parent directory symlink or reparse point rejected."));
+                }
+                else
+                {
+                    anyFileMissing = true;
+                    string missingCode = expected.IsDependency ? "MissingDependencyFile" : "MissingInstallerFile";
+                    string missingMsg = expected.IsDependency
+                        ? $"Required dependency file '{expected.RelativePath}' is missing."
+                        : $"Required installer file '{expected.RelativePath}' is missing.";
+                    diagnostics.Add(new(missingCode, missingMsg, expected.RelativePath));
+                    fileResults.Add(CreateFailedFileEntry(expected, null, null, missingCode, missingMsg));
+                }
+                continue;
+            }
+
+            if (_verifiedFileSystem is null && !File.Exists(fullCandidatePath))
             {
                 anyFileMissing = true;
                 string missingCode = expected.IsDependency ? "MissingDependencyFile" : "MissingInstallerFile";
@@ -450,35 +792,200 @@ public sealed class OfflinePackageVerificationService
                 continue;
             }
 
-            var fileInfo = new FileInfo(fullCandidatePath);
-            if ((fileInfo.Attributes & FileAttributes.ReparsePoint) != 0)
-            {
-                anyFileFailed = true;
-                diagnostics.Add(new("ReparsePointRejected", $"Packaged file '{expected.RelativePath}' is a symlink or reparse point.", expected.RelativePath));
-                fileResults.Add(CreateFailedFileEntry(expected, null, null, "ReparsePointRejected", "Symlinks and reparse points are forbidden."));
-                continue;
-            }
-
-            long actualSize = fileInfo.Length;
-            if (actualSize > _limits.MaxSingleFileSizeBytes)
-            {
-                anyFileFailed = true;
-                diagnostics.Add(new("FileSizeExceedsLimit", $"File '{expected.RelativePath}' ({actualSize} bytes) exceeds maximum allowed size.", expected.RelativePath));
-                fileResults.Add(CreateFailedFileEntry(expected, actualSize, null, "FileSizeExceedsLimit", "File exceeds maximum allowed size."));
-                continue;
-            }
-
+            long actualSize;
             string actualSha256;
-            await using (var fs = new FileStream(fullCandidatePath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true))
+            InstallerAuthenticodeInspectResult authResult;
+            try
             {
-                byte[] hashBytes = await SHA256.HashDataAsync(fs, cancellationToken).ConfigureAwait(false);
-                actualSha256 = Convert.ToHexStringLower(hashBytes);
-            }
+                if (_verifiedFileSystem is not null)
+                {
+                    string canonicalRootPrefix = canonicalRootDir.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                    string canonicalParentDir = canonicalRootDir;
+                    IDisposable? parentPin = null;
 
-            InstallerAuthenticodeInspectResult authResult = await InspectAuthenticodeIfSupportedAsync(
-                fullCandidatePath,
-                expected.FileName,
-                cancellationToken).ConfigureAwait(false);
+                    string targetParentDir = Path.GetDirectoryName(fullCandidatePath) ?? canonicalRootDir;
+                    if (!string.Equals(
+                            Path.TrimEndingDirectorySeparator(targetParentDir),
+                            Path.TrimEndingDirectorySeparator(canonicalRootDir),
+                            StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (!_verifiedFileSystem.TryPinDirectory(
+                                targetParentDir,
+                                out parentPin,
+                                out canonicalParentDir,
+                                out bool parentUnsafe,
+                                out int parentErr))
+                        {
+                            if (parentUnsafe)
+                            {
+                                anyFileFailed = true;
+                                diagnostics.Add(new("ReparsePointRejected", $"Parent directory for '{expected.RelativePath}' is a symlink or reparse point.", expected.RelativePath));
+                                fileResults.Add(CreateFailedFileEntry(expected, null, null, "ReparsePointRejected", "Parent directory symlink or reparse point rejected."));
+                                continue;
+                            }
+
+                            if (parentErr is 2 or 3)
+                            {
+                                bool anyMissingIssue = TryFindIntermediateDirectoryIssue(canonicalRootDir, fullCandidatePath, out bool interReparse);
+                                if (interReparse || !anyMissingIssue)
+                                {
+                                    anyFileFailed = true;
+                                    diagnostics.Add(new("ReparsePointRejected", $"Parent directory for '{expected.RelativePath}' is a symlink or reparse point.", expected.RelativePath));
+                                    fileResults.Add(CreateFailedFileEntry(expected, null, null, "ReparsePointRejected", "Parent directory symlink or reparse point rejected."));
+                                }
+                                else
+                                {
+                                    anyFileMissing = true;
+                                    string missingCode = expected.IsDependency ? "MissingDependencyFile" : "MissingInstallerFile";
+                                    string missingMsg = expected.IsDependency
+                                        ? $"Required dependency file '{expected.RelativePath}' is missing."
+                                        : $"Required installer file '{expected.RelativePath}' is missing.";
+                                    diagnostics.Add(new(missingCode, missingMsg, expected.RelativePath));
+                                    fileResults.Add(CreateFailedFileEntry(expected, null, null, missingCode, missingMsg));
+                                }
+                                continue;
+                            }
+
+                            anyFileFailed = true;
+                            diagnostics.Add(new("FileReadFailed", $"Failed to pin parent directory for '{expected.RelativePath}' (Win32 {parentErr}).", expected.RelativePath));
+                            fileResults.Add(CreateFailedFileEntry(expected, null, null, "FileReadFailed", $"Win32 error {parentErr}."));
+                            continue;
+                        }
+                    }
+
+                    using (parentPin)
+                    {
+                        string canonicalParentPrefix = canonicalParentDir.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                        string canonicalCandidatePath = Path.Combine(canonicalParentDir, Path.GetFileName(fullCandidatePath));
+
+                        if (!_verifiedFileSystem.TryOpenVerifiedFileForRead(
+                                canonicalCandidatePath,
+                                canonicalRootPrefix,
+                                canonicalParentPrefix,
+                                out SafeFileHandle? verifiedFileHandle,
+                                out long verifiedLength,
+                                out bool fileUnsafe,
+                                out int fileErr))
+                        {
+                            if (fileUnsafe)
+                            {
+                                anyFileFailed = true;
+                                diagnostics.Add(new("ReparsePointRejected", $"Packaged file '{expected.RelativePath}' is a symlink, reparse point, or hardlinked alias.", expected.RelativePath));
+                                fileResults.Add(CreateFailedFileEntry(expected, null, null, "ReparsePointRejected", "Symlinks, reparse points, and hardlinks are forbidden."));
+                                continue;
+                            }
+
+                            if (fileErr is 2 or 3)
+                            {
+                                anyFileMissing = true;
+                                string missingCode = expected.IsDependency ? "MissingDependencyFile" : "MissingInstallerFile";
+                                string missingMsg = expected.IsDependency
+                                    ? $"Required dependency file '{expected.RelativePath}' is missing."
+                                    : $"Required installer file '{expected.RelativePath}' is missing.";
+                                diagnostics.Add(new(missingCode, missingMsg, expected.RelativePath));
+                                fileResults.Add(CreateFailedFileEntry(expected, null, null, missingCode, missingMsg));
+                                continue;
+                            }
+
+                            anyFileFailed = true;
+                            diagnostics.Add(new("FileReadFailed", $"Failed to open packaged file '{expected.RelativePath}' safely (Win32 {fileErr}).", expected.RelativePath));
+                            fileResults.Add(CreateFailedFileEntry(expected, null, null, "FileReadFailed", $"Win32 error {fileErr}."));
+                            continue;
+                        }
+
+                        using (verifiedFileHandle)
+                        {
+                            actualSize = verifiedLength;
+                            if (actualSize > _limits.MaxSingleFileSizeBytes)
+                            {
+                                anyFileFailed = true;
+                                diagnostics.Add(new("FileSizeExceedsLimit", $"File '{expected.RelativePath}' ({actualSize} bytes) exceeds maximum allowed size.", expected.RelativePath));
+                                fileResults.Add(CreateFailedFileEntry(expected, actualSize, null, "FileSizeExceedsLimit", "File exceeds maximum allowed size."));
+                                continue;
+                            }
+
+                            (bool withinLimit, long hashedBytes, string? computedHex) = await Task.Run(
+                                () => TryHashBoundedFileHandle(verifiedFileHandle!, _limits.MaxSingleFileSizeBytes, cancellationToken),
+                                cancellationToken).ConfigureAwait(false);
+                            actualSize = hashedBytes;
+                            if (!withinLimit)
+                            {
+                                anyFileFailed = true;
+                                diagnostics.Add(new("FileSizeExceedsLimit", $"File '{expected.RelativePath}' ({actualSize} bytes) exceeds maximum allowed size.", expected.RelativePath));
+                                fileResults.Add(CreateFailedFileEntry(expected, actualSize, null, "FileSizeExceedsLimit", "File exceeds maximum allowed size."));
+                                continue;
+                            }
+
+                            actualSha256 = computedHex!;
+                            authResult = await InspectAuthenticodeHandleIfSupportedAsync(
+                                verifiedFileHandle!,
+                                canonicalCandidatePath,
+                                expected.RelativePath,
+                                cancellationToken).ConfigureAwait(false);
+                        }
+                    }
+                }
+                else
+                {
+                    var fileInfo = new FileInfo(fullCandidatePath);
+                    if (!fileInfo.Exists)
+                    {
+                        anyFileFailed = true;
+                        string missingMsg = $"Declared packaged file '{expected.RelativePath}' is missing.";
+                        diagnostics.Add(new("MissingPackagedFile", missingMsg, expected.RelativePath));
+                        fileResults.Add(CreateFailedFileEntry(expected, null, null, "MissingPackagedFile", missingMsg));
+                        continue;
+                    }
+
+                    if ((fileInfo.Attributes & FileAttributes.ReparsePoint) != 0)
+                    {
+                        anyFileFailed = true;
+                        diagnostics.Add(new("ReparsePointRejected", $"Packaged file '{expected.RelativePath}' is a symlink or reparse point.", expected.RelativePath));
+                        fileResults.Add(CreateFailedFileEntry(expected, null, null, "ReparsePointRejected", "Symlinks and reparse points are forbidden."));
+                        continue;
+                    }
+
+                    actualSize = fileInfo.Length;
+                    if (actualSize > _limits.MaxSingleFileSizeBytes)
+                    {
+                        anyFileFailed = true;
+                        diagnostics.Add(new("FileSizeExceedsLimit", $"File '{expected.RelativePath}' ({actualSize} bytes) exceeds maximum allowed size.", expected.RelativePath));
+                        fileResults.Add(CreateFailedFileEntry(expected, actualSize, null, "FileSizeExceedsLimit", "File exceeds maximum allowed size."));
+                        continue;
+                    }
+
+                    // Keep FileShare.Read handle pinned open across both SHA-256 hashing and WinVerifyTrust
+                    // Authenticode inspection so writers/deleters/renamers cannot swap bytes between checks.
+                    await using var fs = new FileStream(fullCandidatePath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true);
+                    actualSize = fs.Length;
+                    if (actualSize > _limits.MaxSingleFileSizeBytes)
+                    {
+                        anyFileFailed = true;
+                        diagnostics.Add(new("FileSizeExceedsLimit", $"File '{expected.RelativePath}' ({actualSize} bytes) exceeds maximum allowed size.", expected.RelativePath));
+                        fileResults.Add(CreateFailedFileEntry(expected, actualSize, null, "FileSizeExceedsLimit", "File exceeds maximum allowed size."));
+                        continue;
+                    }
+
+                    byte[] hashBytes = await SHA256.HashDataAsync(fs, cancellationToken).ConfigureAwait(false);
+                    actualSha256 = Convert.ToHexStringLower(hashBytes);
+
+                    authResult = await InspectAuthenticodeIfSupportedAsync(
+                        fullCandidatePath,
+                        expected.RelativePath,
+                        cancellationToken).ConfigureAwait(false);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
+            {
+                anyFileFailed = true;
+                diagnostics.Add(new("FileReadFailed", $"Failed to read packaged file '{expected.RelativePath}': {ex.Message}", expected.RelativePath, ex.HResult));
+                fileResults.Add(CreateFailedFileEntry(expected, null, null, "FileReadFailed", ex.Message));
+                continue;
+            }
 
             if (actualSize != expected.ExpectedSizeBytes)
             {
@@ -541,7 +1048,7 @@ public sealed class OfflinePackageVerificationService
                 authResult));
         }
 
-        if (ScanDirectoryForUnmanifestedFiles(directoryPath, expectedRelativePaths, diagnostics))
+        if (ScanDirectoryForUnmanifestedFiles(effectiveRootDir, expectedRelativePaths, diagnostics))
         {
             anyFileFailed = true;
         }
@@ -563,6 +1070,11 @@ public sealed class OfflinePackageVerificationService
             provenanceSummary,
             fileResults,
             diagnostics);
+        }
+        finally
+        {
+            rootPin?.Dispose();
+        }
     }
 
     private async Task<OfflinePackageVerificationResult> VerifyZipPackageAsync(
@@ -572,15 +1084,110 @@ public sealed class OfflinePackageVerificationService
         var diagnostics = new List<OfflineInventoryDiagnostic>();
         string packageName = Path.GetFileNameWithoutExtension(zipFilePath);
 
-        var zipInfo = new FileInfo(zipFilePath);
-        if ((zipInfo.Attributes & FileAttributes.ReparsePoint) != 0)
+        IDisposable? zipParentPin = null;
+        SafeFileHandle? verifiedZipHandle = null;
+        try
         {
-            diagnostics.Add(new("ReparsePointRejected", "ZIP archive is a symlink or reparse point.", zipFilePath));
-            return CreateEarlyFailureResult(zipFilePath, PackageVerificationStatus.Corrupted, ManifestSignatureStatus.Missing, FileIntegrityStatus.Failed, diagnostics, packageName);
-        }
+            FileStream fileStream;
+            try
+            {
+                if (_verifiedFileSystem is not null)
+                {
+                    if (LocalPathSecurityGuard.HasReparsePointAncestor(zipFilePath, includeSelf: true, requireExistingAncestors: false))
+                    {
+                        diagnostics.Add(new("ReparsePointRejected", "ZIP archive or one of its parent directories is a symlink or reparse point.", zipFilePath));
+                        return CreateEarlyFailureResult(zipFilePath, PackageVerificationStatus.Corrupted, ManifestSignatureStatus.Missing, FileIntegrityStatus.Failed, diagnostics, packageName);
+                    }
 
-        await using var fileStream = new FileStream(zipFilePath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true);
-        using ZipArchive archive = TryOpenZipArchive(fileStream, zipFilePath, diagnostics, out bool zipCorrupted);
+                    string? zipParentDir = Path.GetDirectoryName(zipFilePath);
+                    if (string.IsNullOrWhiteSpace(zipParentDir))
+                    {
+                        diagnostics.Add(new("ZipReadFailed", "ZIP archive parent directory is invalid.", zipFilePath));
+                        return CreateEarlyFailureResult(zipFilePath, PackageVerificationStatus.Corrupted, ManifestSignatureStatus.Missing, FileIntegrityStatus.Failed, diagnostics, packageName);
+                    }
+
+                    if (!_verifiedFileSystem.TryPinDirectory(
+                            zipParentDir,
+                            out zipParentPin,
+                            out string canonicalZipParent,
+                            out bool parentUnsafe,
+                            out int parentErr))
+                    {
+                        if (parentUnsafe)
+                        {
+                            diagnostics.Add(new("ReparsePointRejected", "ZIP archive parent directory is a symlink or reparse point.", zipFilePath));
+                            return CreateEarlyFailureResult(zipFilePath, PackageVerificationStatus.Corrupted, ManifestSignatureStatus.Missing, FileIntegrityStatus.Failed, diagnostics, packageName);
+                        }
+
+                        if (parentErr is 2 or 3)
+                        {
+                            diagnostics.Add(new("MissingPackageArchive", "ZIP archive does not exist.", zipFilePath));
+                            return CreateEarlyFailureResult(zipFilePath, PackageVerificationStatus.Incomplete, ManifestSignatureStatus.Missing, FileIntegrityStatus.Incomplete, diagnostics, packageName);
+                        }
+
+                        diagnostics.Add(new("ZipReadFailed", $"Failed to pin ZIP parent directory (Win32 {parentErr}).", zipFilePath));
+                        return CreateEarlyFailureResult(zipFilePath, PackageVerificationStatus.Corrupted, ManifestSignatureStatus.Missing, FileIntegrityStatus.Failed, diagnostics, packageName);
+                    }
+
+                    string canonicalParentPrefix = canonicalZipParent.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                    string canonicalZipPath = Path.Combine(canonicalZipParent, Path.GetFileName(zipFilePath));
+                    if (!_verifiedFileSystem.TryOpenVerifiedFileForRead(
+                            canonicalZipPath,
+                            canonicalParentPrefix,
+                            canonicalParentPrefix,
+                            out verifiedZipHandle,
+                            out _,
+                            out bool zipUnsafe,
+                            out int zipErr))
+                    {
+                        if (zipUnsafe)
+                        {
+                            diagnostics.Add(new("ReparsePointRejected", "ZIP archive is a symlink, reparse point, or hardlinked alias.", zipFilePath));
+                            return CreateEarlyFailureResult(zipFilePath, PackageVerificationStatus.Corrupted, ManifestSignatureStatus.Missing, FileIntegrityStatus.Failed, diagnostics, packageName);
+                        }
+
+                        if (zipErr is 2 or 3)
+                        {
+                            diagnostics.Add(new("MissingPackageArchive", "ZIP archive does not exist.", zipFilePath));
+                            return CreateEarlyFailureResult(zipFilePath, PackageVerificationStatus.Incomplete, ManifestSignatureStatus.Missing, FileIntegrityStatus.Incomplete, diagnostics, packageName);
+                        }
+
+                        diagnostics.Add(new("ZipReadFailed", $"Failed to open ZIP archive safely (Win32 {zipErr}).", zipFilePath));
+                        return CreateEarlyFailureResult(zipFilePath, PackageVerificationStatus.Corrupted, ManifestSignatureStatus.Missing, FileIntegrityStatus.Failed, diagnostics, packageName);
+                    }
+
+                    fileStream = new FileStream(verifiedZipHandle!, FileAccess.Read, 81920, isAsync: false);
+                }
+                else
+                {
+                    var zipInfo = new FileInfo(zipFilePath);
+                    if (!zipInfo.Exists)
+                    {
+                        diagnostics.Add(new("MissingPackageArchive", "ZIP archive does not exist.", zipFilePath));
+                        return CreateEarlyFailureResult(zipFilePath, PackageVerificationStatus.Incomplete, ManifestSignatureStatus.Missing, FileIntegrityStatus.Incomplete, diagnostics, packageName);
+                    }
+
+                    if (LocalPathSecurityGuard.HasReparsePointAncestor(zipFilePath, includeSelf: true))
+                    {
+                        diagnostics.Add(new("ReparsePointRejected", "ZIP archive or one of its parent directories is a symlink or reparse point.", zipFilePath));
+                        return CreateEarlyFailureResult(zipFilePath, PackageVerificationStatus.Corrupted, ManifestSignatureStatus.Missing, FileIntegrityStatus.Failed, diagnostics, packageName);
+                    }
+
+                    fileStream = new FileStream(zipFilePath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
+            {
+                diagnostics.Add(new("ZipReadFailed", $"Failed to open ZIP archive '{zipFilePath}': {ex.Message}", zipFilePath, ex.HResult));
+                return CreateEarlyFailureResult(zipFilePath, PackageVerificationStatus.Corrupted, ManifestSignatureStatus.Missing, FileIntegrityStatus.Failed, diagnostics, packageName);
+            }
+
+            await using var ownedStream = fileStream;
+        using ZipArchive archive = TryOpenZipArchive(ownedStream, zipFilePath, diagnostics, out bool zipCorrupted);
         if (zipCorrupted)
         {
             return CreateEarlyFailureResult(zipFilePath, PackageVerificationStatus.Corrupted, ManifestSignatureStatus.Missing, FileIntegrityStatus.Failed, diagnostics, packageName);
@@ -593,6 +1200,7 @@ public sealed class OfflinePackageVerificationService
         }
 
         var entriesByNormalizedPath = new Dictionary<string, ZipArchiveEntry>(StringComparer.OrdinalIgnoreCase);
+        var zipDirectoryPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         long declaredTotalUncompressed = 0;
 
         foreach (var entry in archive.Entries)
@@ -602,6 +1210,12 @@ public sealed class OfflinePackageVerificationService
             if (!TryValidateZipEntrySafety(entry, _limits, out string normalizedEntryPath, out bool isDirectoryEntry, out OfflineInventoryDiagnostic? entryDiagnostic))
             {
                 diagnostics.Add(entryDiagnostic!);
+                return CreateEarlyFailureResult(zipFilePath, PackageVerificationStatus.Corrupted, ManifestSignatureStatus.Missing, FileIntegrityStatus.Failed, diagnostics, packageName);
+            }
+
+            if (!TryRegisterZipHierarchy(normalizedEntryPath, isDirectoryEntry, entriesByNormalizedPath, zipDirectoryPaths, out string? conflictReason))
+            {
+                diagnostics.Add(new("CorruptedZipArchive", $"ZIP archive contains conflicting file/directory hierarchy around '{entry.FullName}': {conflictReason}", entry.FullName));
                 return CreateEarlyFailureResult(zipFilePath, PackageVerificationStatus.Corrupted, ManifestSignatureStatus.Missing, FileIntegrityStatus.Failed, diagnostics, packageName);
             }
 
@@ -747,12 +1361,13 @@ public sealed class OfflinePackageVerificationService
 
             cumulativeActualDecompressedBytes += actualBytes;
 
+            bool isAuthCandidate = IsAuthenticodeCandidateExtension(expected.RelativePath);
             var authResult = new InstallerAuthenticodeInspectResult(
-                Status: IsAuthenticodeCandidateExtension(expected.FileName)
+                Status: isAuthCandidate
                     ? InstallerAuthenticodeStatus.NotEvaluated
                     : InstallerAuthenticodeStatus.NotApplicable,
                 RevocationStatus: OfflineRevocationStatus.NotApplicable,
-                DiagnosticMessage: IsAuthenticodeCandidateExtension(expected.FileName)
+                DiagnosticMessage: isAuthCandidate
                     ? "Installer is inside a ZIP archive; WinVerifyTrust requires an unpacked file on disk."
                     : "Authenticode inspection is not applicable to this file type.");
 
@@ -857,6 +1472,12 @@ public sealed class OfflinePackageVerificationService
             provenanceSummary,
             fileResults,
             diagnostics);
+        }
+        finally
+        {
+            verifiedZipHandle?.Dispose();
+            zipParentPin?.Dispose();
+        }
     }
 
     private async Task<SignatureEvaluationResult> EvaluateDetachedSignatureAsync(
@@ -1081,6 +1702,21 @@ public sealed class OfflinePackageVerificationService
         }
 
         // Signer is NOT in the local trusted-signer policy.
+        if (envelopeSpkiBytes is null)
+        {
+            diagnostics.Add(new(
+                "MissingSignerPublicKey",
+                $"Signer keyId '{normalizedKeyId}' is not in the local trusted-signer policy and signature envelope omitted 'signerMetadata.publicKeySpkiBase64'.",
+                "signerMetadata.publicKeySpkiBase64"));
+            return new SignatureEvaluationResult(
+                ManifestSignatureStatus.Invalid,
+                SignerCertificateValidityStatus.Unknown,
+                OfflineRevocationStatus.NotApplicable,
+                normalizedKeyId,
+                envelopeDisplayName,
+                diagnostics);
+        }
+
         if (envelopeSpkiBytes is not null)
         {
             bool untrustedSigValid = VerifyRsaPssSha256(envelopeSpkiBytes, exactManifestBytes, signatureBytes);
@@ -1268,6 +1904,12 @@ public sealed class OfflinePackageVerificationService
 
         using (doc)
         {
+            if (JsonSecurityValidator.HasDuplicatePropertyNames(utf8Bytes, maxDepth))
+            {
+                diagnostic = new("MalformedSignatureEnvelope", "Signature file package.sig contains duplicate property names or invalid JSON text.", "$");
+                return false;
+            }
+
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
             {
@@ -1338,7 +1980,7 @@ public sealed class OfflinePackageVerificationService
 
             if (!root.TryGetProperty("signedAtUtc", out var sProp) ||
                 sProp.ValueKind != JsonValueKind.String ||
-                !DateTimeOffset.TryParse(sProp.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset signedAt))
+                !DateTimeOffset.TryParse(sProp.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind | DateTimeStyles.AssumeUniversal, out DateTimeOffset signedAt))
             {
                 diagnostic = new("MalformedSignatureEnvelope", "Field 'signedAtUtc' is missing or not a valid timestamp.", "signedAtUtc");
                 return false;
@@ -1354,8 +1996,14 @@ public sealed class OfflinePackageVerificationService
             }
 
             OfflinePackageSignerMetadata? metadata = null;
-            if (root.TryGetProperty("signerMetadata", out var metaProp) && metaProp.ValueKind == JsonValueKind.Object)
+            if (root.TryGetProperty("signerMetadata", out var metaProp) && metaProp.ValueKind != JsonValueKind.Null)
             {
+                if (metaProp.ValueKind != JsonValueKind.Object)
+                {
+                    diagnostic = new("MalformedSignatureEnvelope", "Field 'signerMetadata' must be a JSON object when present.", "signerMetadata");
+                    return false;
+                }
+
                 string? displayName = metaProp.TryGetProperty("displayName", out var dProp) && dProp.ValueKind == JsonValueKind.String
                     ? dProp.GetString()
                     : null;
@@ -1363,16 +2011,28 @@ public sealed class OfflinePackageVerificationService
                     ? tProp.GetString()
                     : null;
                 DateTimeOffset? notBefore = null;
-                if (metaProp.TryGetProperty("notBeforeUtc", out var nbProp) && nbProp.ValueKind == JsonValueKind.String &&
-                    DateTimeOffset.TryParse(nbProp.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsedNb))
+                if (metaProp.TryGetProperty("notBeforeUtc", out var nbProp) && nbProp.ValueKind != JsonValueKind.Null)
                 {
+                    if (nbProp.ValueKind != JsonValueKind.String ||
+                        !DateTimeOffset.TryParse(nbProp.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind | DateTimeStyles.AssumeUniversal, out var parsedNb))
+                    {
+                        diagnostic = new("MalformedSignatureEnvelope", "Field 'signerMetadata.notBeforeUtc' is not a valid timestamp.", "signerMetadata.notBeforeUtc");
+                        return false;
+                    }
+
                     notBefore = parsedNb.ToUniversalTime();
                 }
 
                 DateTimeOffset? notAfter = null;
-                if (metaProp.TryGetProperty("notAfterUtc", out var naProp) && naProp.ValueKind == JsonValueKind.String &&
-                    DateTimeOffset.TryParse(naProp.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsedNa))
+                if (metaProp.TryGetProperty("notAfterUtc", out var naProp) && naProp.ValueKind != JsonValueKind.Null)
                 {
+                    if (naProp.ValueKind != JsonValueKind.String ||
+                        !DateTimeOffset.TryParse(naProp.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind | DateTimeStyles.AssumeUniversal, out var parsedNa))
+                    {
+                        diagnostic = new("MalformedSignatureEnvelope", "Field 'signerMetadata.notAfterUtc' is not a valid timestamp.", "signerMetadata.notAfterUtc");
+                        return false;
+                    }
+
                     notAfter = parsedNa.ToUniversalTime();
                 }
 
@@ -1400,16 +2060,17 @@ public sealed class OfflinePackageVerificationService
     {
         var diagnostics = new List<OfflineInventoryDiagnostic>();
         var expectedFiles = new List<ExpectedPackageFileSpec>();
+        var packageDescriptors = new List<VerifiedPackageDescriptor>();
         var limitations = new List<PackageLimitation>();
         var packageProvenances = new List<ChecksumVerificationStatus>();
 
         JsonDocument doc;
+        ReadOnlyMemory<byte> jsonSlice = exactManifestBytes.AsSpan().StartsWith(Encoding.UTF8.Preamble)
+            ? exactManifestBytes.AsMemory(3)
+            : exactManifestBytes;
+
         try
         {
-            ReadOnlyMemory<byte> jsonSlice = exactManifestBytes.AsSpan().StartsWith(Encoding.UTF8.Preamble)
-                ? exactManifestBytes.AsMemory(3)
-                : exactManifestBytes;
-
             doc = JsonDocument.Parse(jsonSlice, new JsonDocumentOptions
             {
                 AllowTrailingCommas = false,
@@ -1425,6 +2086,12 @@ public sealed class OfflinePackageVerificationService
 
         using (doc)
         {
+            if (JsonSecurityValidator.HasDuplicatePropertyNames(jsonSlice.Span, _limits.MaxJsonDepth))
+            {
+                diagnostics.Add(new("MalformedManifestJson", "Package manifest package.json contains duplicate property names or invalid JSON text.", "$"));
+                return ManifestParseResult.Invalid(fallbackPackageName, diagnostics);
+            }
+
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
             {
@@ -1463,18 +2130,19 @@ public sealed class OfflinePackageVerificationService
 
             if (!root.TryGetProperty("createdAtUtc", out var createdProp) ||
                 createdProp.ValueKind != JsonValueKind.String ||
-                !DateTimeOffset.TryParse(createdProp.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset createdAtUtc))
+                !DateTimeOffset.TryParse(createdProp.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind | DateTimeStyles.AssumeUniversal, out DateTimeOffset createdAtUtc))
             {
                 diagnostics.Add(new("MissingRequiredManifestField", "Field 'createdAtUtc' is missing or invalid in package.json.", "createdAtUtc"));
                 return ManifestParseResult.Invalid(fallbackPackageName, diagnostics, formattedSchema);
             }
 
             PackageTrustStatus manifestTrustStatus = PackageTrustStatus.UnsignedManifestNotTrusted;
-            if (root.TryGetProperty("trustStatus", out var trustProp) && trustProp.ValueKind == JsonValueKind.String)
+            if (root.TryGetProperty("trustStatus", out var trustProp) && trustProp.ValueKind != JsonValueKind.Null)
             {
-                if (!Enum.TryParse(trustProp.GetString(), ignoreCase: false, out manifestTrustStatus))
+                if (trustProp.ValueKind != JsonValueKind.String ||
+                    !TryParseNamedEnum(trustProp.GetString(), out manifestTrustStatus))
                 {
-                    diagnostics.Add(new("InvalidManifestTrustStatus", $"Unrecognized manifest trustStatus '{trustProp.GetString()}'.", "trustStatus"));
+                    diagnostics.Add(new("InvalidManifestTrustStatus", $"Unrecognized manifest trustStatus '{trustProp}'.", "trustStatus"));
                     return ManifestParseResult.Invalid(fallbackPackageName, diagnostics, formattedSchema, createdAtUtc);
                 }
             }
@@ -1493,36 +2161,44 @@ public sealed class OfflinePackageVerificationService
             int installerCount = 0;
             int dependencyCount = 0;
 
-            if (root.TryGetProperty("bundledRuntime", out var runtimeProp) && runtimeProp.ValueKind == JsonValueKind.Object)
+            if (root.TryGetProperty("bundledRuntime", out var runtimeProp) && runtimeProp.ValueKind != JsonValueKind.Null)
             {
-                string? rtRelPath = runtimeProp.TryGetProperty("relativePath", out var rp) && rp.ValueKind == JsonValueKind.String ? rp.GetString() : null;
-                string? rtFileName = runtimeProp.TryGetProperty("fileName", out var fn) && fn.ValueKind == JsonValueKind.String ? fn.GetString() : null;
-                string? rtSha256 = runtimeProp.TryGetProperty("sha256", out var sh) && sh.ValueKind == JsonValueKind.String ? sh.GetString()?.Trim().ToLowerInvariant() : null;
-                long rtSize = runtimeProp.TryGetProperty("fileSizeBytes", out var sz) && sz.ValueKind == JsonValueKind.Number && sz.TryGetInt64(out long sVal) ? sVal : -1;
-
-                if (!TryValidateManifestFileSpec(
-                        rtRelPath,
-                        rtFileName,
-                        rtSize,
-                        rtSha256,
-                        "bundledRuntime",
-                        seenNormalizedPaths,
-                        _limits,
-                        diagnostics))
+                if (runtimeProp.ValueKind != JsonValueKind.Object)
                 {
+                    diagnostics.Add(new("MalformedManifestField", "'bundledRuntime' must be a JSON object when present.", "bundledRuntime"));
                     hasInvalidSpec = true;
                 }
                 else
                 {
-                    expectedFiles.Add(new ExpectedPackageFileSpec(
-                        rtRelPath!,
-                        rtFileName!,
-                        PackageId: null,
-                        IsDependency: false,
-                        IsBundledRuntime: true,
-                        rtSize,
-                        rtSha256!,
-                        ChecksumVerificationStatus.HashRecordedOnly));
+                    string? rtRelPath = runtimeProp.TryGetProperty("relativePath", out var rp) && rp.ValueKind == JsonValueKind.String ? rp.GetString() : null;
+                    string? rtFileName = runtimeProp.TryGetProperty("fileName", out var fn) && fn.ValueKind == JsonValueKind.String ? fn.GetString() : null;
+                    string? rtSha256 = runtimeProp.TryGetProperty("sha256", out var sh) && sh.ValueKind == JsonValueKind.String ? sh.GetString()?.Trim().ToLowerInvariant() : null;
+                    long rtSize = runtimeProp.TryGetProperty("fileSizeBytes", out var sz) && sz.ValueKind == JsonValueKind.Number && sz.TryGetInt64(out long sVal) ? sVal : -1;
+
+                    if (!TryValidateManifestFileSpec(
+                            rtRelPath,
+                            rtFileName,
+                            rtSize,
+                            rtSha256,
+                            "bundledRuntime",
+                            seenNormalizedPaths,
+                            _limits,
+                            diagnostics))
+                    {
+                        hasInvalidSpec = true;
+                    }
+                    else
+                    {
+                        expectedFiles.Add(new ExpectedPackageFileSpec(
+                            rtRelPath!,
+                            rtFileName!,
+                            PackageId: null,
+                            IsDependency: false,
+                            IsBundledRuntime: true,
+                            rtSize,
+                            rtSha256!,
+                            ChecksumVerificationStatus.HashRecordedOnly));
+                    }
                 }
             }
 
@@ -1547,6 +2223,12 @@ public sealed class OfflinePackageVerificationService
                 string? pkgName = pkgElem.TryGetProperty("packageName", out var nameProp) && nameProp.ValueKind == JsonValueKind.String
                     ? nameProp.GetString()?.Trim()
                     : null;
+                string? pinnedVersion = pkgElem.TryGetProperty("pinnedVersion", out var pkgVerProp) && pkgVerProp.ValueKind == JsonValueKind.String
+                    ? pkgVerProp.GetString()?.Trim()
+                    : null;
+                string? installerType = pkgElem.TryGetProperty("installerType", out var pkgTypeProp) && pkgTypeProp.ValueKind == JsonValueKind.String
+                    ? pkgTypeProp.GetString()?.Trim()
+                    : null;
 
                 if (string.IsNullOrWhiteSpace(packageId) || string.IsNullOrWhiteSpace(pkgName))
                 {
@@ -1564,29 +2246,64 @@ public sealed class OfflinePackageVerificationService
                 ChecksumVerificationStatus pkgProvenance = ChecksumVerificationStatus.VerificationUnavailable;
                 if (pkgElem.TryGetProperty("checksumVerificationStatus", out var csProp) && csProp.ValueKind == JsonValueKind.String)
                 {
-                    if (!Enum.TryParse(csProp.GetString(), ignoreCase: false, out pkgProvenance))
+                    if (!TryParseNamedEnum(csProp.GetString(), out pkgProvenance))
                         pkgProvenance = ChecksumVerificationStatus.VerificationUnavailable;
                 }
                 packageProvenances.Add(pkgProvenance);
 
-                if (pkgElem.TryGetProperty("limitations", out var limArray) && limArray.ValueKind == JsonValueKind.Array)
+                if (pkgElem.TryGetProperty("limitations", out var limArray) && limArray.ValueKind != JsonValueKind.Null)
                 {
-                    foreach (var limElem in limArray.EnumerateArray())
+                    if (limArray.ValueKind != JsonValueKind.Array)
                     {
-                        if (limElem.ValueKind != JsonValueKind.Object)
-                            continue;
-
-                        string? kindStr = limElem.TryGetProperty("kind", out var kP) && kP.ValueKind == JsonValueKind.String ? kP.GetString() : null;
-                        string? msgStr = limElem.TryGetProperty("message", out var mP) && mP.ValueKind == JsonValueKind.String ? mP.GetString() : null;
-                        bool isBlocking = limElem.TryGetProperty("isBlocking", out var bP) && bP.ValueKind is JsonValueKind.True or JsonValueKind.False && bP.GetBoolean();
-
-                        if (Enum.TryParse(kindStr, ignoreCase: false, out PackageLimitationKind kind) && !string.IsNullOrWhiteSpace(msgStr))
+                        diagnostics.Add(new("InvalidPackageLimitation", $"'{pkgField}.limitations' must be a JSON array when present.", $"{pkgField}.limitations"));
+                        hasInvalidSpec = true;
+                    }
+                    else
+                    {
+                        int limIdx = 0;
+                        foreach (var limElem in limArray.EnumerateArray())
                         {
-                            limitations.Add(new PackageLimitation(kind, msgStr, isBlocking));
+                            string limField = $"{pkgField}.limitations[{limIdx}]";
+                            limIdx++;
+                            if (limElem.ValueKind != JsonValueKind.Object)
+                            {
+                                diagnostics.Add(new("InvalidPackageLimitation", $"Limitation entry at '{limField}' must be an object.", limField));
+                                hasInvalidSpec = true;
+                                continue;
+                            }
+
+                            string? kindStr = limElem.TryGetProperty("kind", out var kP) && kP.ValueKind == JsonValueKind.String ? kP.GetString() : null;
+                            string? msgStr = limElem.TryGetProperty("message", out var mP) && mP.ValueKind == JsonValueKind.String ? mP.GetString() : null;
+                            bool isBlocking = false;
+                            if (limElem.TryGetProperty("isBlocking", out var bP))
+                            {
+                                if (bP.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                                {
+                                    diagnostics.Add(new("InvalidPackageLimitation", $"Limitation entry at '{limField}' has non-boolean 'isBlocking'.", $"{limField}.isBlocking"));
+                                    hasInvalidSpec = true;
+                                    continue;
+                                }
+
+                                isBlocking = bP.GetBoolean();
+                            }
+
+                            if (TryParseNamedEnum(kindStr, out PackageLimitationKind kind) &&
+                                !string.IsNullOrWhiteSpace(msgStr))
+                            {
+                                limitations.Add(new PackageLimitation(kind, msgStr, isBlocking));
+                            }
+                            else
+                            {
+                                diagnostics.Add(new("InvalidPackageLimitation", $"Limitation entry at '{limField}' has unrecognized kind '{kindStr}' or missing message.", limField));
+                                hasInvalidSpec = true;
+                            }
                         }
                     }
                 }
 
+                string? primaryRelativePath = null;
+                string? primaryExpectedSha256 = null;
+                int pkgFileCount = 0;
                 if (!pkgElem.TryGetProperty("files", out var filesProp) ||
                     filesProp.ValueKind != JsonValueKind.Array ||
                     filesProp.GetArrayLength() == 0)
@@ -1601,6 +2318,7 @@ public sealed class OfflinePackageVerificationService
                     {
                         string fileField = $"{pkgField}.files[{fileIdx}]";
                         fileIdx++;
+                        pkgFileCount++;
                         installerCount++;
 
                         if (fileElem.ValueKind != JsonValueKind.Object)
@@ -1618,7 +2336,7 @@ public sealed class OfflinePackageVerificationService
                         ChecksumVerificationStatus fileProvenance = ChecksumVerificationStatus.VerificationUnavailable;
                         if (fileElem.TryGetProperty("checksumVerificationStatus", out var fcs) && fcs.ValueKind == JsonValueKind.String)
                         {
-                            if (!Enum.TryParse(fcs.GetString(), ignoreCase: false, out fileProvenance))
+                            if (!TryParseNamedEnum(fcs.GetString(), out fileProvenance))
                                 fileProvenance = ChecksumVerificationStatus.VerificationUnavailable;
                         }
 
@@ -1638,6 +2356,9 @@ public sealed class OfflinePackageVerificationService
                             continue;
                         }
 
+                        primaryRelativePath ??= relPath!;
+                        primaryExpectedSha256 ??= sha256!;
+
                         expectedFiles.Add(new ExpectedPackageFileSpec(
                             relPath!,
                             fileName!,
@@ -1650,56 +2371,91 @@ public sealed class OfflinePackageVerificationService
                     }
                 }
 
-                if (pkgElem.TryGetProperty("dependencies", out var depsProp) && depsProp.ValueKind == JsonValueKind.Array)
+                bool pkgHasUnbundledDependency = false;
+                if (pkgElem.TryGetProperty("dependencies", out var depsProp) && depsProp.ValueKind != JsonValueKind.Null)
                 {
-                    int depIdx = 0;
-                    foreach (var depElem in depsProp.EnumerateArray())
+                    if (depsProp.ValueKind != JsonValueKind.Array)
                     {
-                        string depField = $"{pkgField}.dependencies[{depIdx}]";
-                        depIdx++;
-                        dependencyCount++;
-
-                        if (depElem.ValueKind != JsonValueKind.Object)
+                        diagnostics.Add(new("MalformedManifestDependency", $"'{pkgField}.dependencies' must be a JSON array when present.", $"{pkgField}.dependencies"));
+                        hasInvalidSpec = true;
+                    }
+                    else
+                    {
+                        int depIdx = 0;
+                        foreach (var depElem in depsProp.EnumerateArray())
                         {
-                            diagnostics.Add(new("MalformedManifestDependency", $"Dependency entry at '{depField}' must be an object.", depField));
-                            hasInvalidSpec = true;
-                            continue;
-                        }
+                            string depField = $"{pkgField}.dependencies[{depIdx}]";
+                            depIdx++;
+                            dependencyCount++;
 
-                        string? depId = depElem.TryGetProperty("id", out var dId) && dId.ValueKind == JsonValueKind.String ? dId.GetString()?.Trim() : null;
-                        bool isIncluded = depElem.TryGetProperty("isIncludedInPackage", out var incProp) && incProp.ValueKind is JsonValueKind.True or JsonValueKind.False && incProp.GetBoolean();
-                        string? depRelPath = depElem.TryGetProperty("relativeFilePath", out var drp) && drp.ValueKind == JsonValueKind.String ? drp.GetString() : null;
-                        string? depSha256 = depElem.TryGetProperty("sha256", out var dsh) && dsh.ValueKind == JsonValueKind.String ? dsh.GetString()?.Trim().ToLowerInvariant() : null;
-                        long depSize = depElem.TryGetProperty("fileSizeBytes", out var dsz) && dsz.ValueKind == JsonValueKind.Number && dsz.TryGetInt64(out long dsVal) ? dsVal : -1;
-
-                        if (isIncluded || !string.IsNullOrWhiteSpace(depRelPath))
-                        {
-                            if (string.IsNullOrWhiteSpace(depRelPath))
+                            if (depElem.ValueKind != JsonValueKind.Object)
                             {
-                                hasMissingDependency = true;
-                                diagnostics.Add(new("MissingDependencyFile", $"Dependency '{depId ?? depField}' is marked included but has no relativeFilePath.", depField));
-                                continue;
-                            }
-
-                            string depFileName = Path.GetFileName(depRelPath.Replace('/', Path.DirectorySeparatorChar));
-                            if (!TryValidateManifestFileSpec(depRelPath, depFileName, depSize, depSha256, depField, seenNormalizedPaths, _limits, diagnostics))
-                            {
+                                diagnostics.Add(new("MalformedManifestDependency", $"Dependency entry at '{depField}' must be an object.", depField));
                                 hasInvalidSpec = true;
                                 continue;
                             }
 
-                            expectedFiles.Add(new ExpectedPackageFileSpec(
-                                depRelPath,
-                                depFileName,
-                                packageId,
-                                IsDependency: true,
-                                IsBundledRuntime: false,
-                                depSize,
-                                depSha256!,
-                                ChecksumVerificationStatus.HashRecordedOnly));
+                            string? depId = depElem.TryGetProperty("id", out var dId) && dId.ValueKind == JsonValueKind.String ? dId.GetString()?.Trim() : null;
+                            bool isIncluded = false;
+                            if (depElem.TryGetProperty("isIncludedInPackage", out var incProp) && incProp.ValueKind != JsonValueKind.Null)
+                            {
+                                if (incProp.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                                {
+                                    diagnostics.Add(new("MalformedManifestDependency", $"Dependency entry at '{depField}' has non-boolean 'isIncludedInPackage'.", $"{depField}.isIncludedInPackage"));
+                                    hasInvalidSpec = true;
+                                    continue;
+                                }
+
+                                isIncluded = incProp.GetBoolean();
+                            }
+                            string? depRelPath = depElem.TryGetProperty("relativeFilePath", out var drp) && drp.ValueKind == JsonValueKind.String ? drp.GetString() : null;
+                            string? depSha256 = depElem.TryGetProperty("sha256", out var dsh) && dsh.ValueKind == JsonValueKind.String ? dsh.GetString()?.Trim().ToLowerInvariant() : null;
+                            long depSize = depElem.TryGetProperty("fileSizeBytes", out var dsz) && dsz.ValueKind == JsonValueKind.Number && dsz.TryGetInt64(out long dsVal) ? dsVal : -1;
+
+                            if (!isIncluded || string.IsNullOrWhiteSpace(depRelPath))
+                            {
+                                pkgHasUnbundledDependency = true;
+                            }
+
+                            if (isIncluded || !string.IsNullOrWhiteSpace(depRelPath))
+                            {
+                                if (string.IsNullOrWhiteSpace(depRelPath))
+                                {
+                                    hasMissingDependency = true;
+                                    diagnostics.Add(new("MissingDependencyFile", $"Dependency '{depId ?? depField}' is marked included but has no relativeFilePath.", depField));
+                                    continue;
+                                }
+
+                                string depFileName = Path.GetFileName(depRelPath.Replace('/', Path.DirectorySeparatorChar));
+                                if (!TryValidateManifestFileSpec(depRelPath, depFileName, depSize, depSha256, depField, seenNormalizedPaths, _limits, diagnostics))
+                                {
+                                    hasInvalidSpec = true;
+                                    continue;
+                                }
+
+                                expectedFiles.Add(new ExpectedPackageFileSpec(
+                                    depRelPath,
+                                    depFileName,
+                                    packageId,
+                                    IsDependency: true,
+                                    IsBundledRuntime: false,
+                                    depSize,
+                                    depSha256!,
+                                    ChecksumVerificationStatus.HashRecordedOnly));
+                            }
                         }
                     }
                 }
+
+                packageDescriptors.Add(new VerifiedPackageDescriptor(
+                    packageId,
+                    pkgName,
+                    pinnedVersion,
+                    installerType,
+                    primaryRelativePath,
+                    primaryExpectedSha256,
+                    pkgFileCount,
+                    HasUnbundledDependency: pkgHasUnbundledDependency));
             }
 
             return new ManifestParseResult(
@@ -1716,7 +2472,8 @@ public sealed class OfflinePackageVerificationService
                 ExpectedFiles: expectedFiles,
                 Limitations: limitations,
                 PackageLevelProvenance: packageProvenances,
-                Diagnostics: diagnostics);
+                Diagnostics: diagnostics,
+                PackageDescriptors: packageDescriptors);
         }
     }
 
@@ -1770,7 +2527,7 @@ public sealed class OfflinePackageVerificationService
         }
 
         string leafName = Path.GetFileName(normalizedPath);
-        if (!string.Equals(leafName, fileName.Trim(), StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(leafName, fileName, StringComparison.OrdinalIgnoreCase))
         {
             diagnostics.Add(new("MismatchedManifestFileName", $"File entry at '{fieldPath}' has fileName '{fileName}' that does not match path leaf '{leafName}'.", $"{fieldPath}.fileName"));
             return false;
@@ -1809,7 +2566,14 @@ public sealed class OfflinePackageVerificationService
             return false;
         }
 
-        string trimmed = rawPath.Trim();
+        if (!string.Equals(rawPath, rawPath.Trim(), StringComparison.Ordinal) || rawPath.Any(char.IsControl))
+        {
+            errorCode = "UnsafeRelativePath";
+            errorMessage = $"Path '{rawPath}' contains leading/trailing whitespace or control characters.";
+            return false;
+        }
+
+        string trimmed = rawPath;
         if (trimmed.Length > maxRelativePathLength)
         {
             errorCode = "RelativePathTooLong";
@@ -1865,10 +2629,10 @@ public sealed class OfflinePackageVerificationService
                 return false;
             }
 
-            if (seg.EndsWith('.') || seg.EndsWith(' ') || seg.IndexOfAny(invalidFileChars) >= 0)
+            if (seg.EndsWith('.') || seg.EndsWith(' ') || seg.IndexOfAny(invalidFileChars) >= 0 || IsReservedDosDeviceName(seg))
             {
                 errorCode = "UnsafeRelativePath";
-                errorMessage = $"Path segment '{seg}' in '{rawPath}' contains invalid Windows filename characters.";
+                errorMessage = $"Path segment '{seg}' in '{rawPath}' contains invalid Windows filename characters or reserved device names.";
                 return false;
             }
 
@@ -1877,6 +2641,18 @@ public sealed class OfflinePackageVerificationService
 
         normalizedPath = string.Join(Path.DirectorySeparatorChar, cleanSegments);
         return true;
+    }
+
+    private static bool IsReservedDosDeviceName(string segment)
+    {
+        int dotIdx = segment.IndexOf('.');
+        string stem = dotIdx >= 0 ? segment[..dotIdx] : segment;
+        return stem.ToUpperInvariant() is
+            "CON" or "PRN" or "AUX" or "NUL" or "CONIN$" or "CONOUT$" or
+            "COM1" or "COM2" or "COM3" or "COM4" or "COM5" or "COM6" or "COM7" or "COM8" or "COM9" or
+            "COM\u00B9" or "COM\u00B2" or "COM\u00B3" or
+            "LPT1" or "LPT2" or "LPT3" or "LPT4" or "LPT5" or "LPT6" or "LPT7" or "LPT8" or "LPT9" or
+            "LPT\u00B9" or "LPT\u00B2" or "LPT\u00B3";
     }
 
     private static bool TryValidateZipEntrySafety(
@@ -1948,6 +2724,162 @@ public sealed class OfflinePackageVerificationService
                 diagnostic = new("ZipCompressionRatioExceeded", $"ZIP entry '{rawEntryName}' compression ratio ({ratio:F1}:1) exceeds maximum allowed {limits.MaxZipCompressionRatio}:1.", rawEntryName);
                 return false;
             }
+        }
+
+        return true;
+    }
+
+    private static async Task<byte[]?> ReadBoundedLocalFileBytesAsync(
+        string filePath,
+        long maxAllowedBytes,
+        string errorCode,
+        List<OfflineInventoryDiagnostic> diagnostics,
+        CancellationToken cancellationToken)
+    {
+        await using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, 8192, useAsync: true);
+        if (fs.Length <= 0 || fs.Length > maxAllowedBytes)
+        {
+            diagnostics.Add(new(errorCode, $"File '{filePath}' size ({fs.Length} bytes) is outside allowed limit ({maxAllowedBytes} bytes).", filePath));
+            return null;
+        }
+
+        using var ms = new MemoryStream((int)Math.Min(fs.Length, 65536));
+        byte[] buffer = new byte[8192];
+        long totalRead = 0;
+
+        while (true)
+        {
+            int read = await fs.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+            if (read == 0)
+                break;
+
+            totalRead += read;
+            if (totalRead > maxAllowedBytes)
+            {
+                diagnostics.Add(new(errorCode, $"File '{filePath}' stream exceeded {maxAllowedBytes} bytes while reading.", filePath));
+                return null;
+            }
+
+            ms.Write(buffer, 0, read);
+        }
+
+        if (totalRead == 0)
+        {
+            diagnostics.Add(new(errorCode, $"File '{filePath}' is empty.", filePath));
+            return null;
+        }
+
+        return ms.ToArray();
+    }
+
+    private static byte[]? ReadBoundedFileBytesFromHandle(
+        SafeFileHandle handle,
+        long declaredLength,
+        long maxAllowedBytes,
+        string pathLabel,
+        string errorCode,
+        List<OfflineInventoryDiagnostic> diagnostics,
+        CancellationToken cancellationToken)
+    {
+        if (declaredLength <= 0 || declaredLength > maxAllowedBytes)
+        {
+            diagnostics.Add(new(errorCode, $"File '{pathLabel}' size ({declaredLength} bytes) is outside allowed limit ({maxAllowedBytes} bytes).", pathLabel));
+            return null;
+        }
+
+        using var ms = new MemoryStream((int)Math.Min(declaredLength, 65536));
+        byte[] buffer = new byte[8192];
+        long totalRead = 0;
+
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            int read = RandomAccess.Read(handle, buffer, totalRead);
+            if (read == 0)
+                break;
+
+            totalRead += read;
+            if (totalRead > maxAllowedBytes)
+            {
+                diagnostics.Add(new(errorCode, $"File '{pathLabel}' stream exceeded {maxAllowedBytes} bytes while reading.", pathLabel));
+                return null;
+            }
+
+            ms.Write(buffer, 0, read);
+        }
+
+        if (totalRead == 0)
+        {
+            diagnostics.Add(new(errorCode, $"File '{pathLabel}' is empty.", pathLabel));
+            return null;
+        }
+
+        return ms.ToArray();
+    }
+
+    private static (bool WithinLimit, long TotalBytes, string? Sha256Hex) TryHashBoundedFileHandle(
+        SafeFileHandle handle,
+        long maxAllowedBytes,
+        CancellationToken cancellationToken)
+    {
+        long totalBytes = 0;
+
+        using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        byte[] buffer = new byte[81920];
+
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            int read = RandomAccess.Read(handle, buffer, totalBytes);
+            if (read == 0)
+                break;
+
+            totalBytes += read;
+            if (totalBytes > maxAllowedBytes)
+                return (false, totalBytes, null);
+
+            hasher.AppendData(buffer, 0, read);
+        }
+
+        return (true, totalBytes, Convert.ToHexStringLower(hasher.GetHashAndReset()));
+    }
+
+    private static bool TryRegisterZipHierarchy(
+        string normalizedEntryPath,
+        bool isDirectoryEntry,
+        Dictionary<string, ZipArchiveEntry> entriesByNormalizedPath,
+        HashSet<string> zipDirectoryPaths,
+        out string? conflictReason)
+    {
+        conflictReason = null;
+
+        for (string? ancestor = Path.GetDirectoryName(normalizedEntryPath);
+             !string.IsNullOrEmpty(ancestor);
+             ancestor = Path.GetDirectoryName(ancestor))
+        {
+            if (entriesByNormalizedPath.ContainsKey(ancestor))
+            {
+                conflictReason = $"ancestor '{ancestor}' is already declared as a file.";
+                return false;
+            }
+
+            zipDirectoryPaths.Add(ancestor);
+        }
+
+        if (isDirectoryEntry)
+        {
+            if (entriesByNormalizedPath.ContainsKey(normalizedEntryPath))
+            {
+                conflictReason = $"directory '{normalizedEntryPath}' collides with an existing file entry.";
+                return false;
+            }
+
+            zipDirectoryPaths.Add(normalizedEntryPath);
+        }
+        else if (zipDirectoryPaths.Contains(normalizedEntryPath))
+        {
+            conflictReason = $"file '{normalizedEntryPath}' collides with an existing directory path.";
+            return false;
         }
 
         return true;
@@ -2124,6 +3056,47 @@ public sealed class OfflinePackageVerificationService
         return foundReparse;
     }
 
+    private static bool TryFindIntermediateDirectoryIssue(
+        string rootDirectoryPath,
+        string fullCandidatePath,
+        out bool isReparsePoint)
+    {
+        isReparsePoint = false;
+        bool anyMissing = false;
+        string normalizedRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(rootDirectoryPath));
+
+        for (string? current = Path.GetDirectoryName(fullCandidatePath);
+             !string.IsNullOrEmpty(current) &&
+             !string.Equals(Path.TrimEndingDirectorySeparator(current), normalizedRoot, StringComparison.OrdinalIgnoreCase);
+             current = Path.GetDirectoryName(current))
+        {
+            try
+            {
+                FileAttributes attrs = File.GetAttributes(current);
+                if ((attrs & FileAttributes.ReparsePoint) != 0 ||
+                    (attrs & FileAttributes.Directory) == 0)
+                {
+                    isReparsePoint = true;
+                    return true;
+                }
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+            {
+                anyMissing = true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
+            {
+                isReparsePoint = true;
+                return true;
+            }
+        }
+
+        return anyMissing;
+    }
+
+    private static bool HasReparsePointAncestor(string directoryPath) =>
+        LocalPathSecurityGuard.HasReparsePointAncestor(directoryPath);
+
     private static bool ScanDirectoryForUnmanifestedFiles(
         string rootDirectoryPath,
         HashSet<string> expectedRelativePaths,
@@ -2137,13 +3110,33 @@ public sealed class OfflinePackageVerificationService
         while (stack.Count > 0)
         {
             DirectoryInfo current = stack.Pop();
-            foreach (var sub in current.GetDirectories())
+            DirectoryInfo[] subDirs;
+            FileInfo[] files;
+            try
             {
-                if ((sub.Attributes & FileAttributes.ReparsePoint) == 0)
-                    stack.Push(sub);
+                subDirs = current.GetDirectories();
+                files = current.GetFiles();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
+            {
+                diagnostics.Add(new("DirectoryEnumerationFailed", $"Failed to scan directory '{current.FullName}' for unmanifested files: {ex.Message}", current.FullName, ex.HResult));
+                return true;
             }
 
-            foreach (var file in current.GetFiles())
+            foreach (var sub in subDirs)
+            {
+                if ((sub.Attributes & FileAttributes.ReparsePoint) != 0)
+                {
+                    string relSub = NormalizeRelativePath(Path.GetRelativePath(rootDirectoryPath, sub.FullName));
+                    diagnostics.Add(new("ReparsePointRejected", $"Unmanifested subdirectory '{relSub}' is a symlink or reparse point.", relSub));
+                    foundUnmanifested = true;
+                    continue;
+                }
+
+                stack.Push(sub);
+            }
+
+            foreach (var file in files)
             {
                 string relPath = NormalizeRelativePath(Path.GetRelativePath(rootDirectoryPath, file.FullName));
                 if (expectedRelativePaths.Contains(relPath))
@@ -2170,10 +3163,10 @@ public sealed class OfflinePackageVerificationService
 
     private async Task<InstallerAuthenticodeInspectResult> InspectAuthenticodeIfSupportedAsync(
         string fullFilePath,
-        string fileName,
+        string relativePathOrFileName,
         CancellationToken cancellationToken)
     {
-        if (!IsAuthenticodeCandidateExtension(fileName))
+        if (!IsAuthenticodeCandidateExtension(relativePathOrFileName))
         {
             return new InstallerAuthenticodeInspectResult(
                 Status: InstallerAuthenticodeStatus.NotApplicable,
@@ -2192,9 +3185,35 @@ public sealed class OfflinePackageVerificationService
         return await _authenticodeInspector.InspectFileAsync(fullFilePath, cancellationToken).ConfigureAwait(false);
     }
 
-    private static bool IsAuthenticodeCandidateExtension(string fileName)
+    private async Task<InstallerAuthenticodeInspectResult> InspectAuthenticodeHandleIfSupportedAsync(
+        SafeFileHandle fileHandle,
+        string fullFilePath,
+        string relativePathOrFileName,
+        CancellationToken cancellationToken)
     {
-        string ext = Path.GetExtension(fileName);
+        if (!IsAuthenticodeCandidateExtension(relativePathOrFileName))
+        {
+            return new InstallerAuthenticodeInspectResult(
+                Status: InstallerAuthenticodeStatus.NotApplicable,
+                RevocationStatus: OfflineRevocationStatus.NotApplicable,
+                DiagnosticMessage: "Authenticode inspection is only applicable to .exe and .msi files.");
+        }
+
+        if (_authenticodeInspector is null)
+        {
+            return new InstallerAuthenticodeInspectResult(
+                Status: InstallerAuthenticodeStatus.NotEvaluated,
+                RevocationStatus: OfflineRevocationStatus.NotApplicable,
+                DiagnosticMessage: "No Authenticode inspector is configured.");
+        }
+
+        return await _authenticodeInspector.InspectFileHandleAsync(fileHandle, fullFilePath, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static bool IsAuthenticodeCandidateExtension(string relativePathOrFileName)
+    {
+        string leaf = Path.GetFileName(relativePathOrFileName.Replace('/', Path.DirectorySeparatorChar));
+        string ext = Path.GetExtension(leaf);
         return string.Equals(ext, ".exe", StringComparison.OrdinalIgnoreCase) ||
                string.Equals(ext, ".msi", StringComparison.OrdinalIgnoreCase);
     }
@@ -2292,7 +3311,8 @@ public sealed class OfflinePackageVerificationService
             Diagnostics: diagnostics,
             Receipt: receipt,
             VerifiedAtUtc: verifiedAtUtc,
-            IsDeploymentAuthorized: false);
+            IsDeploymentAuthorized: false,
+            PackageDescriptors: manifestParse.PackageDescriptors);
     }
 
     internal static PackageVerificationStatus ClassifyOverallStatus(
@@ -2441,7 +3461,8 @@ public sealed class OfflinePackageVerificationService
         IReadOnlyList<ExpectedPackageFileSpec> ExpectedFiles,
         IReadOnlyList<PackageLimitation> Limitations,
         IReadOnlyList<ChecksumVerificationStatus> PackageLevelProvenance,
-        IReadOnlyList<OfflineInventoryDiagnostic> Diagnostics)
+        IReadOnlyList<OfflineInventoryDiagnostic> Diagnostics,
+        IReadOnlyList<VerifiedPackageDescriptor>? PackageDescriptors = null)
     {
         public static ManifestParseResult Invalid(
             string packageName,
@@ -2449,12 +3470,24 @@ public sealed class OfflinePackageVerificationService
             string? schemaDisplay = null,
             DateTimeOffset? createdAtUtc = null,
             PackageTrustStatus? trustStatus = null) =>
-            new(false, false, packageName, createdAtUtc, schemaDisplay, trustStatus, 0, 0, true, false, [], [], [], diagnostics);
+            new(false, false, packageName, createdAtUtc, schemaDisplay, trustStatus, 0, 0, true, false, [], [], [], diagnostics, []);
 
         public static ManifestParseResult Unsupported(
             string packageName,
             string? schemaDisplay,
             IReadOnlyList<OfflineInventoryDiagnostic> diagnostics) =>
-            new(false, true, packageName, null, schemaDisplay, null, 0, 0, false, false, [], [], [], diagnostics);
+            new(false, true, packageName, null, schemaDisplay, null, 0, 0, false, false, [], [], [], diagnostics, []);
+    }
+
+    private static bool TryParseNamedEnum<TEnum>(string? raw, out TEnum value)
+        where TEnum : struct, Enum
+    {
+        if (string.IsNullOrWhiteSpace(raw) || !char.IsLetter(raw[0]))
+        {
+            value = default;
+            return false;
+        }
+
+        return Enum.TryParse(raw, ignoreCase: false, out value) && Enum.IsDefined(value);
     }
 }

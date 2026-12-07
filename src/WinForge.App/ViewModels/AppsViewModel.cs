@@ -53,7 +53,8 @@ public sealed class AppsViewModel : ObservableObject
         OfflinePackageBuilderService? offlinePackageBuilderService = null,
         Func<OfflinePackageOutputFormat, string?>? selectPackageDestinationPath = null,
         OfflinePackageVerificationService? offlinePackageVerificationService = null,
-        Func<bool, string?>? selectVerificationPackagePath = null)
+        Func<bool, string?>? selectVerificationPackagePath = null,
+        OfflineDeploymentPlanningService? offlineDeploymentPlanningService = null)
     {
         _service = service ?? throw new ArgumentNullException(nameof(service));
         _offlineInventoryService = offlineInventoryService ?? new OfflineInventoryService(new WindowsOfflineInventoryStore());
@@ -102,7 +103,8 @@ public sealed class AppsViewModel : ObservableObject
             () => Catalog?.CurrentResult,
             selectPackageDestinationPath,
             offlinePackageVerificationService,
-            selectVerificationPackagePath);
+            selectVerificationPackagePath,
+            offlineDeploymentPlanningService);
 
         ShowPackageBuilderCommand = new RelayCommand(
             _ =>

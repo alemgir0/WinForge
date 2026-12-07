@@ -16,6 +16,7 @@ public sealed class NavigationItemViewModel : ObservableObject
     }
 
     public string Title { get; }
+    public string AutomationId => $"Nav_{Title}";
     public object TargetViewModel { get; }
 
     public bool IsSelected

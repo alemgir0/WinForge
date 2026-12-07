@@ -316,6 +316,7 @@
             <StackPanel DockPanel.Dock="Left" VerticalAlignment="Center">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock Text="Printers"
+                               AutomationProperties.AutomationId="Printers_HeaderTitle"
                                FontSize="20"
                                FontWeight="SemiBold"
                                Foreground="#1A1A1A" />
@@ -327,6 +328,7 @@
                             Margin="10,0,0,0"
                             VerticalAlignment="Center">
                         <TextBlock Text="{Binding PrinterCount, StringFormat='{}{0} installed'}"
+                                   AutomationProperties.AutomationId="Printers_CountBadge"
                                    FontSize="11"
                                    FontWeight="Medium"
                                    Foreground="#555555" />
@@ -340,26 +342,31 @@
 
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                 <Button Content="+ Add Network Printer"
+                        AutomationProperties.AutomationId="Printers_AddNetworkPrinterButton"
                         Command="{Binding OpenAddNetworkPrinterCommand}"
                         Style="{StaticResource AddPrinterHeaderButtonStyle}"
                         Margin="0,0,8,0"
                         VerticalAlignment="Center" />
                 <Button Content="+ Add TCP/IP Port"
+                        AutomationProperties.AutomationId="Printers_AddPortButton"
                         Command="{Binding OpenAddPortCommand}"
                         Style="{StaticResource AddPrinterHeaderButtonStyle}"
                         Margin="0,0,8,0"
                         VerticalAlignment="Center" />
                 <Button Content="Remove TCP/IP Port"
+                        AutomationProperties.AutomationId="Printers_RemovePortButton"
                         Command="{Binding OpenRemovePortCommand}"
                         Style="{StaticResource AddPrinterHeaderButtonStyle}"
                         Margin="0,0,8,0"
                         VerticalAlignment="Center" />
                 <Button Content="+ Add Printer"
+                        AutomationProperties.AutomationId="Printers_AddPrinterButton"
                         Command="{Binding OpenAddPrinterCommand}"
                         Style="{StaticResource AddPrinterHeaderButtonStyle}"
                         Margin="0,0,8,0"
                         VerticalAlignment="Center" />
                 <Button Content="Refresh"
+                        AutomationProperties.AutomationId="Printers_RefreshButton"
                         Command="{Binding RefreshCommand}"
                         Style="{StaticResource RefreshButtonStyle}"
                         VerticalAlignment="Center" />
@@ -371,6 +378,7 @@
                     Margin="0,0,0,10"
                     Visibility="{Binding IsLoading, Converter={StaticResource BoolToVis}}">
             <ProgressBar IsIndeterminate="True"
+                         AutomationProperties.AutomationId="Printers_LoadingProgress"
                          Height="2.5"
                          Foreground="#005FB8"
                          Background="#E5E5E5"
@@ -413,6 +421,7 @@
                     </StackPanel>
                     <StackPanel VerticalAlignment="Center">
                         <TextBlock Text="{Binding NotificationMessage}"
+                                   AutomationProperties.AutomationId="Printers_NotificationText"
                                    FontSize="11.5"
                                    FontWeight="Medium"
                                    Foreground="#004E98"
@@ -441,6 +450,7 @@
                                    FontSize="12"
                                    Foreground="#A80000" />
                         <TextBlock Text="{Binding ErrorMessage}"
+                                   AutomationProperties.AutomationId="Printers_ErrorText"
                                    FontSize="11.5"
                                    Foreground="#5C0000"
                                    TextWrapping="Wrap"
@@ -463,6 +473,7 @@
                     Visibility="{Binding IsEmpty, Converter={StaticResource BoolToVis}}">
                 <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                     <TextBlock Text="No Printers Found"
+                               AutomationProperties.AutomationId="Printers_EmptyTitle"
                                FontSize="15"
                                FontWeight="SemiBold"
                                Foreground="#333333"
@@ -481,7 +492,8 @@
             </Border>
 
             <!-- Printer Items List -->
-            <ScrollViewer VerticalScrollBarVisibility="Auto"
+            <ScrollViewer AutomationProperties.AutomationId="Printers_List"
+                          VerticalScrollBarVisibility="Auto"
                           HorizontalScrollBarVisibility="Disabled"
                           Visibility="{Binding HasPrinters, Converter={StaticResource BoolToVis}}">
                 <ItemsControl ItemsSource="{Binding Printers}">

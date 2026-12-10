@@ -443,6 +443,8 @@ public sealed class AppsViewLayoutTests
                     "Apps_Catalog_CheckUpdatesButton",
                     // Newly added stable AutomationIds
                     "Apps_ModeBadgeText",
+                    "Apps_LocalInventory_ScrollViewer",
+                    "Apps_ImportedInventory_ScrollViewer",
                     "Apps_LocalDetailsExpander",
                     "Apps_ImportedDetailsExpander",
                     "Apps_WinGetCatalogExpander",
@@ -571,7 +573,10 @@ public sealed class AppsViewLayoutTests
     {
         RunOnStaThread(() =>
         {
-            var (appsVm, fs) = CreatePopulatedScenarioAsync(simulateCollision: false).GetAwaiter().GetResult();
+            var (appsVm, fs) = CreateScenarioWithCustomOutcomeAsync(
+                analysisFailure: false,
+                simulateCollision: false,
+                isWebBootstrapInstaller: true).GetAwaiter().GetResult();
             using (fs)
             {
                 appsVm.ShowPackageBuilderCommand.Execute(null);
@@ -596,14 +601,20 @@ public sealed class AppsViewLayoutTests
                 Assert.False(zeroWheel.Handled);
                 Assert.Equal(0, outerScroll.VerticalOffset);
 
-                // 2. When inner DataGrid is at its bottom boundary (or has no remaining downward scroll), wheel forwards to outer ScrollViewer
+                // 2. Inner DataGrid ScrollViewer must be genuinely scrollable; scroll to bottom boundary
                 var innerScroll = FindDescendantOfType<ScrollViewer>(packagesGrid);
-                if (innerScroll is not null && innerScroll.ScrollableHeight > 0)
-                {
-                    innerScroll.ScrollToVerticalOffset(innerScroll.ScrollableHeight);
-                    Layout(view, 954, 520);
-                }
+                Assert.NotNull(innerScroll);
+                Assert.True(
+                    innerScroll!.ScrollableHeight > 0,
+                    $"Expected nested DataGrid ScrollViewer to have ScrollableHeight > 0, got {innerScroll.ScrollableHeight:F1}.");
 
+                innerScroll.ScrollToVerticalOffset(innerScroll.ScrollableHeight);
+                Layout(view, 954, 520);
+                Assert.True(
+                    innerScroll.VerticalOffset > 0,
+                    $"Expected nested DataGrid ScrollViewer VerticalOffset > 0 at bottom boundary, got {innerScroll.VerticalOffset:F1}.");
+
+                // At bottom boundary, downward wheel forwards to outer ScrollViewer
                 var downWheel = new MouseWheelEventArgs(Mouse.PrimaryDevice, 1, -120)
                 {
                     RoutedEvent = UIElement.PreviewMouseWheelEvent,
@@ -614,18 +625,130 @@ public sealed class AppsViewLayoutTests
                 Assert.True(downWheel.Handled);
                 Assert.True(outerScroll.VerticalOffset > 0, "Expected outer ScrollViewer to scroll when nested DataGrid is at bottom boundary.");
 
-                // 3. When inner DataGrid CAN scroll upward, PreviewMouseWheel must NOT swallow the event
-                if (innerScroll is not null && innerScroll.ScrollableHeight > 0 && innerScroll.VerticalOffset > 0)
+                // 3. When inner DataGrid CAN scroll upward (VerticalOffset > 0), PreviewMouseWheel must NOT swallow the event
+                double outerBefore = outerScroll.VerticalOffset;
+                var upWheel = new MouseWheelEventArgs(Mouse.PrimaryDevice, 2, 120)
                 {
-                    double outerBefore = outerScroll.VerticalOffset;
-                    var upWheel = new MouseWheelEventArgs(Mouse.PrimaryDevice, 2, 120)
+                    RoutedEvent = UIElement.PreviewMouseWheelEvent,
+                    Source = packagesGrid
+                };
+                packagesGrid.RaiseEvent(upWheel);
+                Assert.False(upWheel.Handled);
+                Assert.Equal(outerBefore, outerScroll.VerticalOffset);
+            }
+
+            Assert.False(Directory.Exists(fs.TempRoot));
+        });
+    }
+
+    [Fact]
+    public void CompactViewport798x537_WithBothStatusBanners_ImportedAndLocalDrawersStayUnclippedAndReachable()
+    {
+        RunOnStaThread(() =>
+        {
+            const double width = 798d;
+            const double height = 537d;
+
+            var (appsVm, fs) = CreatePopulatedScenarioAsync(simulateCollision: false).GetAwaiter().GetResult();
+            using (fs)
+            {
+                Assert.False(string.IsNullOrWhiteSpace(appsVm.ExportStatusMessage));
+                Assert.False(string.IsNullOrWhiteSpace(appsVm.ImportStatusMessage));
+
+                var view = CreateArrangedView(appsVm, width, height);
+
+                var importedOuterScroll = FindRequiredByName<ScrollViewer>(view, "Apps_ImportedInventory_ScrollViewer");
+                var importedPanel = FindRequiredByName<FrameworkElement>(view, "ImportedInventoryPanel");
+                var importedGrid = FindRequiredByAutomationId<DataGrid>(view, "Apps_ImportedDataGrid");
+                var importedDrawer = FindRequiredByName<ScrollViewer>(view, "Apps_ImportedBottomScrollViewer");
+                var importedDetails = FindRequiredByAutomationId<Expander>(view, "Apps_ImportedDetailsExpander");
+
+                var localOuterScroll = FindRequiredByName<ScrollViewer>(view, "Apps_LocalInventory_ScrollViewer");
+                var localPanel = FindRequiredByName<FrameworkElement>(view, "LocalInventoryPanel");
+                var localGrid = FindRequiredByAutomationId<DataGrid>(view, "Apps_LocalDataGrid");
+                var localDrawer = FindRequiredByName<ScrollViewer>(view, "Apps_LocalBottomScrollViewer");
+                var localDetails = FindRequiredByAutomationId<Expander>(view, "Apps_LocalDetailsExpander");
+                var catalogExpander = FindRequiredByAutomationId<Expander>(view, "Apps_WinGetCatalogExpander");
+
+                // 1. ImportedInventoryPanel at 798x537 with both banners visible (collapsed & expanded)
+                appsVm.ShowImportedInventoryCommand.Execute(null);
+                foreach (bool expanded in new[] { false, true })
+                {
+                    importedDetails.IsExpanded = expanded;
+                    importedOuterScroll.ScrollToTop();
+                    Layout(view, width, height);
+
+                    Assert.True(importedGrid.EnableRowVirtualization);
+                    Assert.True(
+                        importedGrid.ActualHeight >= 100,
+                        $"Expected Imported DataGrid height >= 100 at 798x537 (expanded={expanded}), got {importedGrid.ActualHeight:F1}.");
+                    AssertDrawerBelowGridWithinPanel(importedPanel, importedGrid, importedDrawer, $"Imported-798x537-expanded={expanded}");
+
+                    double expectedMinDrawer = expanded ? 85 : 40;
+                    Assert.True(
+                        importedDrawer.ActualHeight >= expectedMinDrawer,
+                        $"Expected Imported bottom drawer height >= {expectedMinDrawer} at 798x537 (expanded={expanded}), got {importedDrawer.ActualHeight:F1}.");
+
+                    Rect outerBounds = importedOuterScroll.TransformToAncestor(view)
+                        .TransformBounds(new Rect(0, 0, importedOuterScroll.ActualWidth, importedOuterScroll.ActualHeight));
+                    Assert.True(
+                        outerBounds.Bottom <= height,
+                        $"Expected Apps_ImportedInventory_ScrollViewer bottom ({outerBounds.Bottom:F1}) <= {height:F1}.");
+
+                    if (importedOuterScroll.ScrollableHeight > 0)
                     {
-                        RoutedEvent = UIElement.PreviewMouseWheelEvent,
-                        Source = packagesGrid
-                    };
-                    packagesGrid.RaiseEvent(upWheel);
-                    Assert.False(upWheel.Handled);
-                    Assert.Equal(outerBefore, outerScroll.VerticalOffset);
+                        importedOuterScroll.ScrollToVerticalOffset(importedOuterScroll.ScrollableHeight);
+                        Layout(view, width, height);
+                    }
+
+                    Rect viewportRect = new(0, 0, importedOuterScroll.ViewportWidth, importedOuterScroll.ViewportHeight);
+                    AssertElementWithinViewport(importedOuterScroll, importedDrawer, viewportRect);
+                    var importedHeader = FindDescendantOfType<ToggleButton>(importedDetails);
+                    Assert.NotNull(importedHeader);
+                    AssertElementWithinViewport(importedOuterScroll, importedHeader!, viewportRect);
+                    if (!expanded)
+                        AssertElementWithinViewport(importedOuterScroll, importedDetails, viewportRect);
+                }
+
+                // 2. LocalInventoryPanel at 798x537 with both banners visible (collapsed & expanded)
+                appsVm.ShowLocalInventoryCommand.Execute(null);
+                catalogExpander.IsExpanded = false;
+                foreach (bool expanded in new[] { false, true })
+                {
+                    localDetails.IsExpanded = expanded;
+                    localOuterScroll.ScrollToTop();
+                    Layout(view, width, height);
+
+                    Assert.True(localGrid.EnableRowVirtualization);
+                    Assert.True(
+                        localGrid.ActualHeight >= 100,
+                        $"Expected Local DataGrid height >= 100 at 798x537 (expanded={expanded}), got {localGrid.ActualHeight:F1}.");
+                    AssertDrawerBelowGridWithinPanel(localPanel, localGrid, localDrawer, $"Local-798x537-expanded={expanded}");
+
+                    double expectedMinDrawer = expanded ? 85 : 40;
+                    Assert.True(
+                        localDrawer.ActualHeight >= expectedMinDrawer,
+                        $"Expected Local bottom drawer height >= {expectedMinDrawer} at 798x537 (expanded={expanded}), got {localDrawer.ActualHeight:F1}.");
+
+                    Rect outerBounds = localOuterScroll.TransformToAncestor(view)
+                        .TransformBounds(new Rect(0, 0, localOuterScroll.ActualWidth, localOuterScroll.ActualHeight));
+                    Assert.True(
+                        outerBounds.Bottom <= height,
+                        $"Expected Apps_LocalInventory_ScrollViewer bottom ({outerBounds.Bottom:F1}) <= {height:F1}.");
+
+                    if (localOuterScroll.ScrollableHeight > 0)
+                    {
+                        localOuterScroll.ScrollToVerticalOffset(localOuterScroll.ScrollableHeight);
+                        Layout(view, width, height);
+                    }
+
+                    Rect viewportRect = new(0, 0, localOuterScroll.ViewportWidth, localOuterScroll.ViewportHeight);
+                    AssertElementWithinViewport(localOuterScroll, localDrawer, viewportRect);
+                    var localHeader = FindDescendantOfType<ToggleButton>(localDetails);
+                    Assert.NotNull(localHeader);
+                    AssertElementWithinViewport(localOuterScroll, localHeader!, viewportRect);
+                    if (!expanded)
+                        AssertElementWithinViewport(localOuterScroll, localDetails, viewportRect);
                 }
             }
 
@@ -694,7 +817,8 @@ public sealed class AppsViewLayoutTests
         bool analysisFailure,
         bool simulateCollision,
         OfflinePackageVerificationService? verificationService = null,
-        OfflineDeploymentPlanningService? deploymentPlanningService = null)
+        OfflineDeploymentPlanningService? deploymentPlanningService = null,
+        bool isWebBootstrapInstaller = false)
     {
         var localApps = Enumerable.Range(1, 8).Select(i => new InstalledApplication(
             new ApplicationRegistrationIdentity("Windows.UninstallRegistry", $"HKLM\\SOFTWARE\\APP_{i}"),
@@ -735,7 +859,8 @@ public sealed class AppsViewLayoutTests
             return Task.FromResult(new PackageDownloadAdapterResult(
                 PackageDownloadStatus.Downloaded,
                 [new StagedInstallerFile($"{req.PackageId}.msi", $"{req.PackageId}.msi", payload.Length, sha)],
-                UpstreamExpectedSha256: sha));
+                UpstreamExpectedSha256: sha,
+                IsWebBootstrapInstaller: isWebBootstrapInstaller ? true : null));
         });
 
         var builderService = new OfflinePackageBuilderService(resolver, downloader, fs);

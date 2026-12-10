@@ -27,22 +27,29 @@ public partial class AppsView : UserControl
         }
     }
 
+    private const double ScrollEpsilon = 1e-3;
+
     private void OnNestedDataGridPreviewMouseWheel(object sender, MouseWheelEventArgs e)
     {
         if (e.Handled || e.Delta == 0 || sender is not DependencyObject source)
             return;
 
-        var innerScrollViewer = FindDescendantScrollViewer(source);
+        if (source is ScrollViewer &&
+            e.OriginalSource is DependencyObject originalSource &&
+            HasCloserNestedScrollViewer(originalSource, source))
+        {
+            return;
+        }
+
+        var innerScrollViewer = source as ScrollViewer ?? FindDescendantScrollViewer(source);
         bool canScrollInner = innerScrollViewer is not null &&
-                              innerScrollViewer.ScrollableHeight > 0 &&
-                              ((e.Delta > 0 && innerScrollViewer.VerticalOffset > 0) ||
-                               (e.Delta < 0 && innerScrollViewer.VerticalOffset < innerScrollViewer.ScrollableHeight));
+                              CanScrollInDirection(innerScrollViewer, e.Delta);
 
         if (canScrollInner)
             return;
 
-        var ancestorScrollViewer = FindAncestorScrollViewer(source);
-        if (ancestorScrollViewer is not null && ancestorScrollViewer.ScrollableHeight > 0)
+        var ancestorScrollViewer = FindScrollableAncestorScrollViewer(source, e.Delta);
+        if (ancestorScrollViewer is not null)
         {
             e.Handled = true;
             var forwarded = new MouseWheelEventArgs(e.MouseDevice, e.Timestamp, e.Delta)
@@ -54,15 +61,56 @@ public partial class AppsView : UserControl
         }
     }
 
-    private static ScrollViewer? FindAncestorScrollViewer(DependencyObject start)
+    private static bool CanScrollInDirection(ScrollViewer scrollViewer, int delta)
     {
-        DependencyObject? current = VisualTreeHelper.GetParent(start);
+        if (scrollViewer.ScrollableHeight <= ScrollEpsilon)
+            return false;
+
+        return (delta > 0 && scrollViewer.VerticalOffset > ScrollEpsilon) ||
+               (delta < 0 && scrollViewer.VerticalOffset < scrollViewer.ScrollableHeight - ScrollEpsilon);
+    }
+
+    private static bool HasCloserNestedScrollViewer(DependencyObject originalSource, DependencyObject boundary)
+    {
+        if (ReferenceEquals(originalSource, boundary))
+            return false;
+
+        bool sawNestedScrollViewer = false;
+        DependencyObject? current = originalSource;
         while (current is not null)
         {
-            if (current is ScrollViewer sv)
+            if (ReferenceEquals(current, boundary))
+                return sawNestedScrollViewer;
+
+            if (current is ScrollViewer)
+                sawNestedScrollViewer = true;
+
+            current = GetParentObject(current);
+        }
+
+        return false;
+    }
+
+    private static DependencyObject? GetParentObject(DependencyObject child)
+    {
+        if (child is ContentElement contentElement)
+            return ContentOperations.GetParent(contentElement) ?? LogicalTreeHelper.GetParent(contentElement);
+
+        if (child is Visual or System.Windows.Media.Media3D.Visual3D)
+            return VisualTreeHelper.GetParent(child) ?? LogicalTreeHelper.GetParent(child);
+
+        return LogicalTreeHelper.GetParent(child);
+    }
+
+    private static ScrollViewer? FindScrollableAncestorScrollViewer(DependencyObject start, int delta)
+    {
+        DependencyObject? current = GetParentObject(start);
+        while (current is not null)
+        {
+            if (current is ScrollViewer sv && CanScrollInDirection(sv, delta))
                 return sv;
 
-            current = VisualTreeHelper.GetParent(current);
+            current = GetParentObject(current);
         }
 
         return null;

@@ -279,31 +279,43 @@
         </StackPanel>
 
         <!-- MODE 1: LOCAL INVENTORY PANEL (Mutually Exclusive) -->
-        <Grid x:Name="LocalInventoryPanel" Grid.Row="3"
-              Visibility="{Binding IsViewingLocalInventory, Converter={StaticResource BoolToVis}}">
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="2*" MinHeight="72" />
-                <RowDefinition>
-                    <RowDefinition.Style>
-                        <Style TargetType="RowDefinition">
-                            <Setter Property="Height" Value="Auto" />
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding IsExpanded, ElementName=Apps_LocalDetailsExpander}" Value="True">
-                                    <Setter Property="Height" Value="*" />
-                                    <Setter Property="MaxHeight" Value="230" />
-                                </DataTrigger>
-                                <DataTrigger Binding="{Binding IsExpanded, ElementName=Apps_WinGetCatalogExpander}" Value="True">
-                                    <Setter Property="Height" Value="*" />
-                                    <Setter Property="MaxHeight" Value="230" />
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </RowDefinition.Style>
-                </RowDefinition>
-            </Grid.RowDefinitions>
+        <ScrollViewer x:Name="Apps_LocalInventory_ScrollViewer"
+                      AutomationProperties.AutomationId="Apps_LocalInventory_ScrollViewer"
+                      Grid.Row="3"
+                      VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled"
+                      Padding="0"
+                      BorderThickness="0"
+                      Visibility="{Binding IsViewingLocalInventory, Converter={StaticResource BoolToVis}}">
+            <Grid x:Name="LocalInventoryPanel"
+                  MinHeight="360"
+                  Height="{Binding ViewportHeight, ElementName=Apps_LocalInventory_ScrollViewer}"
+                  Visibility="{Binding IsViewingLocalInventory, Converter={StaticResource BoolToVis}}">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="2*" MinHeight="72" />
+                    <RowDefinition>
+                        <RowDefinition.Style>
+                            <Style TargetType="RowDefinition">
+                                <Setter Property="Height" Value="Auto" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsExpanded, ElementName=Apps_LocalDetailsExpander}" Value="True">
+                                        <Setter Property="Height" Value="*" />
+                                        <Setter Property="MinHeight" Value="110" />
+                                        <Setter Property="MaxHeight" Value="230" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding IsExpanded, ElementName=Apps_WinGetCatalogExpander}" Value="True">
+                                        <Setter Property="Height" Value="*" />
+                                        <Setter Property="MinHeight" Value="110" />
+                                        <Setter Property="MaxHeight" Value="230" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </RowDefinition.Style>
+                    </RowDefinition>
+                </Grid.RowDefinitions>
 
             <WrapPanel Grid.Row="0" Margin="0,2,0,6">
                 <TextBlock Text="{Binding TotalCount, StringFormat='{}Total registrations: {0}'}" FontWeight="SemiBold" Margin="0,0,24,4" />
@@ -367,7 +379,8 @@
                           VirtualizingPanel.IsVirtualizing="True"
                           VirtualizingPanel.VirtualizationMode="Recycling"
                           ScrollViewer.HorizontalScrollBarVisibility="Auto"
-                          ScrollViewer.VerticalScrollBarVisibility="Auto">
+                          ScrollViewer.VerticalScrollBarVisibility="Auto"
+                          PreviewMouseWheel="OnNestedDataGridPreviewMouseWheel">
                     <DataGrid.Columns>
                         <DataGridTextColumn Header="Name" Binding="{Binding DisplayName}" Width="2*" MinWidth="160">
                             <DataGridTextColumn.ElementStyle>
@@ -421,7 +434,8 @@
             </Grid>
 
             <!-- Proportional/scrollable bottom drawer prevents expanded Details + WinGet Catalog from crushing Apps_LocalDataGrid or clipping offscreen -->
-            <ScrollViewer x:Name="Apps_LocalBottomScrollViewer" Grid.Row="4" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,8,0,0">
+            <ScrollViewer x:Name="Apps_LocalBottomScrollViewer" Grid.Row="4" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,8,0,0"
+                          PreviewMouseWheel="OnNestedDataGridPreviewMouseWheel">
                 <StackPanel>
                     <TextBlock Text="{Binding CollectionSummary}" Foreground="#555555" FontSize="11" />
                     <Expander x:Name="Apps_LocalDetailsExpander" Header="Registration details" Margin="0,6,0,0"
@@ -490,29 +504,41 @@
                     </Expander>
                 </StackPanel>
             </ScrollViewer>
-        </Grid>
+            </Grid>
+        </ScrollViewer>
 
         <!-- MODE 2: IMPORTED OFFLINE INVENTORY PANEL (Mutually Exclusive) -->
-        <Grid x:Name="ImportedInventoryPanel" Grid.Row="3"
-              Visibility="{Binding IsViewingImportedInventory, Converter={StaticResource BoolToVis}}">
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="2*" MinHeight="72" />
-                <RowDefinition>
-                    <RowDefinition.Style>
-                        <Style TargetType="RowDefinition">
-                            <Setter Property="Height" Value="Auto" />
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding IsExpanded, ElementName=Apps_ImportedDetailsExpander}" Value="True">
-                                    <Setter Property="Height" Value="*" />
-                                    <Setter Property="MaxHeight" Value="160" />
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </RowDefinition.Style>
-                </RowDefinition>
-            </Grid.RowDefinitions>
+        <ScrollViewer x:Name="Apps_ImportedInventory_ScrollViewer"
+                      AutomationProperties.AutomationId="Apps_ImportedInventory_ScrollViewer"
+                      Grid.Row="3"
+                      VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled"
+                      Padding="0"
+                      BorderThickness="0"
+                      Visibility="{Binding IsViewingImportedInventory, Converter={StaticResource BoolToVis}}">
+            <Grid x:Name="ImportedInventoryPanel"
+                  MinHeight="380"
+                  Height="{Binding ViewportHeight, ElementName=Apps_ImportedInventory_ScrollViewer}"
+                  Visibility="{Binding IsViewingImportedInventory, Converter={StaticResource BoolToVis}}">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="2*" MinHeight="72" />
+                    <RowDefinition>
+                        <RowDefinition.Style>
+                            <Style TargetType="RowDefinition">
+                                <Setter Property="Height" Value="Auto" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsExpanded, ElementName=Apps_ImportedDetailsExpander}" Value="True">
+                                        <Setter Property="Height" Value="*" />
+                                        <Setter Property="MinHeight" Value="98" />
+                                        <Setter Property="MaxHeight" Value="160" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </RowDefinition.Style>
+                    </RowDefinition>
+                </Grid.RowDefinitions>
 
             <Border Grid.Row="0" Background="#EBF3FC" BorderBrush="#B4D6FA" BorderThickness="1" Padding="12,10" Margin="0,0,0,8">
                 <StackPanel>
@@ -559,7 +585,8 @@
                           VirtualizingPanel.IsVirtualizing="True"
                           VirtualizingPanel.VirtualizationMode="Recycling"
                           ScrollViewer.HorizontalScrollBarVisibility="Auto"
-                          ScrollViewer.VerticalScrollBarVisibility="Auto">
+                          ScrollViewer.VerticalScrollBarVisibility="Auto"
+                          PreviewMouseWheel="OnNestedDataGridPreviewMouseWheel">
                     <DataGrid.Columns>
                         <DataGridTextColumn Header="Name" Binding="{Binding DisplayName}" Width="2*" MinWidth="150">
                             <DataGridTextColumn.ElementStyle>
@@ -615,7 +642,8 @@
                            Visibility="{Binding HasNoImportedSearchResults, Converter={StaticResource BoolToVis}}" />
             </Grid>
 
-            <ScrollViewer x:Name="Apps_ImportedBottomScrollViewer" Grid.Row="3" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,8,0,0">
+            <ScrollViewer x:Name="Apps_ImportedBottomScrollViewer" Grid.Row="3" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,8,0,0"
+                          PreviewMouseWheel="OnNestedDataGridPreviewMouseWheel">
                 <StackPanel>
                     <TextBlock Text="{Binding ImportedCollectionSummary}" Foreground="#555555" FontSize="11" TextWrapping="Wrap" />
                     <Expander x:Name="Apps_ImportedDetailsExpander" Header="Imported registration details" Margin="0,6,0,0"
@@ -635,7 +663,8 @@
                     </Expander>
                 </StackPanel>
             </ScrollViewer>
-        </Grid>
+            </Grid>
+        </ScrollViewer>
 
         <!-- MODE 3: OFFLINE PACKAGE BUILDER PANEL (Mutually Exclusive, Single Predictable Vertical ScrollViewer) -->
         <!-- Keep DataContext on the inner StackPanel so Visibility binds to AppsViewModel.IsViewingPackageBuilder, not PackageBuilder -->

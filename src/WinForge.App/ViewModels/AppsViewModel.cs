@@ -179,7 +179,9 @@ public sealed class AppsViewModel : ObservableObject
                 }
 
                 OnPropertyChanged(nameof(IsViewingLocalInventory));
+                OnPropertyChanged(nameof(IsViewingInventory));
                 OnPropertyChanged(nameof(CurrentInventoryModeTitle));
+                OnPropertyChanged(nameof(ActiveModeSubtitle));
                 ShowLocalInventoryCommand.RaiseCanExecuteChanged();
                 ShowImportedInventoryCommand.RaiseCanExecuteChanged();
                 ShowPackageBuilderCommand.RaiseCanExecuteChanged();
@@ -201,7 +203,9 @@ public sealed class AppsViewModel : ObservableObject
                 }
 
                 OnPropertyChanged(nameof(IsViewingLocalInventory));
+                OnPropertyChanged(nameof(IsViewingInventory));
                 OnPropertyChanged(nameof(CurrentInventoryModeTitle));
+                OnPropertyChanged(nameof(ActiveModeSubtitle));
                 ShowLocalInventoryCommand.RaiseCanExecuteChanged();
                 ShowImportedInventoryCommand.RaiseCanExecuteChanged();
                 ShowPackageBuilderCommand.RaiseCanExecuteChanged();
@@ -210,12 +214,20 @@ public sealed class AppsViewModel : ObservableObject
     }
 
     public bool IsViewingLocalInventory => !IsViewingImportedInventory && !IsViewingPackageBuilder;
+    public bool IsViewingInventory => !IsViewingPackageBuilder;
     public string CurrentInventoryModeTitle =>
         IsViewingPackageBuilder
             ? "OFFLINE PACKAGE BUILDER"
             : IsViewingImportedInventory
                 ? "IMPORTED OFFLINE INVENTORY"
                 : "LOCAL INVENTORY";
+
+    public string ActiveModeSubtitle =>
+        IsViewingPackageBuilder
+            ? "Prepare verified offline installer packages, inspect detached signatures, and run non-executing dry-run preflight checks. Deployment execution remains disabled."
+            : IsViewingImportedInventory
+                ? "Isolated read-only view of an imported offline inventory JSON snapshot. Importing never mutates local software or queries online catalogs."
+                : "Read-only uninstall registrations for this machine and the current user. This is not a complete WinGet, MSIX or UWP inventory.";
 
     public OfflineInventoryDocument? ImportedDocument { get => _importedDocument; private set => SetField(ref _importedDocument, value); }
     public bool HasImportedInventory => _importedDocument is not null;

@@ -7,70 +7,252 @@
     <UserControl.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis" />
         <presentation:StringNotEmptyToVisibilityConverter x:Key="TextToVis" />
+
+        <!-- High-contrast outer keyboard focus visual (visible around both light and dark primary/confirm buttons) -->
+        <Style x:Key="AppsButtonFocusVisualStyle">
+            <Setter Property="Control.Template">
+                <Setter.Value>
+                    <ControlTemplate>
+                        <Rectangle Margin="-2"
+                                   SnapsToDevicePixels="True"
+                                   Stroke="#111111"
+                                   StrokeThickness="2"
+                                   StrokeDashArray="1 2"
+                                   RadiusX="4"
+                                   RadiusY="4" />
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- High-contrast secondary button style with clearly muted yet readable disabled state (~7.0:1 contrast) -->
+        <Style x:Key="AppsActionButtonStyle" TargetType="Button">
+            <Setter Property="FocusVisualStyle" Value="{StaticResource AppsButtonFocusVisualStyle}" />
+            <Setter Property="Background" Value="#FFFFFF" />
+            <Setter Property="Foreground" Value="#1F1F1F" />
+            <Setter Property="BorderBrush" Value="#BDBDBD" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="10,5" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="ButtonBorder"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="3"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="ButtonBorder" Property="Background" Value="#F2F6FA" />
+                                <Setter TargetName="ButtonBorder" Property="BorderBrush" Value="#005FB8" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="ButtonBorder" Property="Background" Value="#E3EEF9" />
+                                <Setter TargetName="ButtonBorder" Property="BorderBrush" Value="#004E98" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="ButtonBorder" Property="Background" Value="#EFEFEF" />
+                                <Setter TargetName="ButtonBorder" Property="BorderBrush" Value="#CCCCCC" />
+                                <Setter Property="Foreground" Value="#525252" />
+                                <Setter Property="Cursor" Value="Arrow" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Primary action button style (blue enabled, high-contrast muted disabled ~6.1:1) -->
+        <Style x:Key="AppsPrimaryButtonStyle" TargetType="Button" BasedOn="{StaticResource AppsActionButtonStyle}">
+            <Setter Property="Background" Value="#005FB8" />
+            <Setter Property="Foreground" Value="#FFFFFF" />
+            <Setter Property="BorderBrush" Value="#005FB8" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="ButtonBorder"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="3"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="ButtonBorder" Property="Background" Value="#004E98" />
+                                <Setter TargetName="ButtonBorder" Property="BorderBrush" Value="#004E98" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="ButtonBorder" Property="Background" Value="#003F7A" />
+                                <Setter TargetName="ButtonBorder" Property="BorderBrush" Value="#003F7A" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="ButtonBorder" Property="Background" Value="#E6E9ED" />
+                                <Setter TargetName="ButtonBorder" Property="BorderBrush" Value="#C6CDD5" />
+                                <Setter Property="Foreground" Value="#4E5660" />
+                                <Setter Property="Cursor" Value="Arrow" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Confirmation action button style (green enabled, high-contrast muted disabled ~6.2:1) -->
+        <Style x:Key="AppsConfirmButtonStyle" TargetType="Button" BasedOn="{StaticResource AppsActionButtonStyle}">
+            <Setter Property="Background" Value="#107C10" />
+            <Setter Property="Foreground" Value="#FFFFFF" />
+            <Setter Property="BorderBrush" Value="#107C10" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="ButtonBorder"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="3"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="ButtonBorder" Property="Background" Value="#0D690D" />
+                                <Setter TargetName="ButtonBorder" Property="BorderBrush" Value="#0D690D" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="ButtonBorder" Property="Background" Value="#0A560A" />
+                                <Setter TargetName="ButtonBorder" Property="BorderBrush" Value="#0A560A" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="ButtonBorder" Property="Background" Value="#E6ECE6" />
+                                <Setter TargetName="ButtonBorder" Property="BorderBrush" Value="#C2D0C2" />
+                                <Setter Property="Foreground" Value="#4A574A" />
+                                <Setter Property="Cursor" Value="Arrow" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Readable DataGrid text cell & header styles (preserve DataGridCell selection Foreground inheritance) -->
+        <Style x:Key="AppsCellTextStyle" TargetType="TextBlock">
+            <Setter Property="Padding" Value="4,3" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+        </Style>
+
+        <Style x:Key="AppsWrappingCellTextStyle" TargetType="TextBlock">
+            <Setter Property="Padding" Value="4,3" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+
+        <Style x:Key="AppsColumnHeaderStyle" TargetType="DataGridColumnHeader">
+            <Setter Property="Foreground" Value="#222222" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Padding" Value="6,5" />
+        </Style>
     </UserControl.Resources>
-    <Grid Margin="24,20">
+
+    <Grid Margin="24,18">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <!-- Header & Mode Indicator -->
+        <!-- Header & Active Mode Indicator -->
         <StackPanel Grid.Row="0">
             <WrapPanel VerticalAlignment="Center">
                 <TextBlock Text="Apps" FontSize="24" FontWeight="SemiBold" Foreground="#111111" Margin="0,0,16,0"
                            AutomationProperties.AutomationId="Apps_HeaderTitle" />
                 <Border Padding="8,3" CornerRadius="3" VerticalAlignment="Center" Margin="0,0,12,0"
-                        Background="#F3F3F3" BorderBrush="#D0D0D0" BorderThickness="1"
-                        Visibility="{Binding IsViewingLocalInventory, Converter={StaticResource BoolToVis}}">
-                    <TextBlock Text="LOCAL INVENTORY" FontSize="11" FontWeight="SemiBold" Foreground="#222222" />
-                </Border>
-                <Border Padding="8,3" CornerRadius="3" VerticalAlignment="Center" Margin="0,0,12,0"
-                        Background="#EBF3FC" BorderBrush="#005FB8" BorderThickness="1"
-                        Visibility="{Binding IsViewingImportedInventory, Converter={StaticResource BoolToVis}}">
-                    <TextBlock Text="IMPORTED OFFLINE INVENTORY" FontSize="11" FontWeight="SemiBold" Foreground="#005FB8" />
-                </Border>
-                <Border Padding="8,3" CornerRadius="3" VerticalAlignment="Center" Margin="0,0,12,0"
-                        Background="#EFF6FC" BorderBrush="#107C10" BorderThickness="1"
-                        Visibility="{Binding IsViewingPackageBuilder, Converter={StaticResource BoolToVis}}">
-                    <TextBlock Text="OFFLINE PACKAGE BUILDER" FontSize="11" FontWeight="SemiBold" Foreground="#107C10" />
+                        BorderThickness="1">
+                    <Border.Style>
+                        <Style TargetType="Border">
+                            <Setter Property="Background" Value="#F3F3F3" />
+                            <Setter Property="BorderBrush" Value="#D0D0D0" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsViewingImportedInventory}" Value="True">
+                                    <Setter Property="Background" Value="#EBF3FC" />
+                                    <Setter Property="BorderBrush" Value="#005FB8" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding IsViewingPackageBuilder}" Value="True">
+                                    <Setter Property="Background" Value="#EFF6FC" />
+                                    <Setter Property="BorderBrush" Value="#107C10" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
+                    <TextBlock Text="{Binding CurrentInventoryModeTitle}"
+                               AutomationProperties.AutomationId="Apps_ModeBadgeText"
+                               FontSize="11" FontWeight="SemiBold">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Foreground" Value="#222222" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsViewingImportedInventory}" Value="True">
+                                        <Setter Property="Foreground" Value="#005FB8" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding IsViewingPackageBuilder}" Value="True">
+                                        <Setter Property="Foreground" Value="#107C10" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
                 </Border>
             </WrapPanel>
-            <TextBlock Text="Installed Applications, Offline Inventory Exchange &amp; Offline Package Builder" FontSize="14" Foreground="#555555" Margin="0,4,0,0" />
-            <TextBlock Text="Read-only uninstall registrations for this machine and the current user. This is not a complete WinGet, MSIX or UWP inventory."
-                       TextWrapping="Wrap" Foreground="#666666" Margin="0,6,0,0" />
+            <TextBlock Text="Installed Applications, Offline Inventory Exchange &amp; Offline Package Builder"
+                       FontSize="14" Foreground="#444444" Margin="0,3,0,0" />
+            <TextBlock Text="{Binding ActiveModeSubtitle}"
+                       TextWrapping="Wrap" Foreground="#555555" FontSize="12" Margin="0,4,0,0" />
         </StackPanel>
 
         <!-- Offline Inventory Actions & Mode Bar -->
-        <Border Grid.Row="1" Background="#F9F9F9" BorderBrush="#E5E5E5" BorderThickness="1" Padding="10,8" Margin="0,12,0,8">
+        <Border Grid.Row="1" Background="#F9F9F9" BorderBrush="#E5E5E5" BorderThickness="1" Padding="10,8" Margin="0,10,0,8">
             <StackPanel>
                 <WrapPanel VerticalAlignment="Center">
-                    <Button Content="Export Inventory" Command="{Binding ExportInventoryCommand}" Padding="10,5" Margin="0,0,10,6"
+                    <Button Content="Export Inventory" Command="{Binding ExportInventoryCommand}"
+                            Style="{StaticResource AppsActionButtonStyle}" Margin="0,0,10,6"
                             AutomationProperties.AutomationId="Apps_ExportButton" />
-                    <Button Content="Cancel Export" Command="{Binding CancelExportCommand}" Padding="10,5" Margin="0,0,10,6"
+                    <Button Content="Cancel Export" Command="{Binding CancelExportCommand}"
+                            Style="{StaticResource AppsActionButtonStyle}" Margin="0,0,10,6"
                             Visibility="{Binding IsExporting, Converter={StaticResource BoolToVis}}" />
-                    <Button Content="Import Offline Inventory" Command="{Binding ImportInventoryCommand}" Padding="10,5" Margin="0,0,10,6"
+                    <Button Content="Import Offline Inventory" Command="{Binding ImportInventoryCommand}"
+                            Style="{StaticResource AppsActionButtonStyle}" Margin="0,0,10,6"
                             AutomationProperties.AutomationId="Apps_ImportButton" />
-                    <Button Content="Cancel Import" Command="{Binding CancelImportCommand}" Padding="10,5" Margin="0,0,10,6"
+                    <Button Content="Cancel Import" Command="{Binding CancelImportCommand}"
+                            Style="{StaticResource AppsActionButtonStyle}" Margin="0,0,10,6"
                             Visibility="{Binding IsImporting, Converter={StaticResource BoolToVis}}" />
-                    <Button Content="Offline Package Builder" Command="{Binding ShowPackageBuilderCommand}" Padding="10,5" Margin="0,0,10,6"
+                    <Button Content="Offline Package Builder" Command="{Binding ShowPackageBuilderCommand}"
+                            Style="{StaticResource AppsActionButtonStyle}" Margin="0,0,10,6"
                             AutomationProperties.AutomationId="Apps_PackageBuilderButton" />
-                    <Button Content="Local Inventory" Command="{Binding ShowLocalInventoryCommand}" Padding="10,5" Margin="0,0,8,6"
+                    <Button Content="Local Inventory" Command="{Binding ShowLocalInventoryCommand}"
+                            Style="{StaticResource AppsActionButtonStyle}" Margin="0,0,8,6"
                             AutomationProperties.AutomationId="Apps_LocalInventoryButton" />
-                    <Button Content="Imported Offline Inventory" Command="{Binding ShowImportedInventoryCommand}" Padding="10,5" Margin="0,0,8,6"
+                    <Button Content="Imported Offline Inventory" Command="{Binding ShowImportedInventoryCommand}"
+                            Style="{StaticResource AppsActionButtonStyle}" Margin="0,0,8,6"
                             AutomationProperties.AutomationId="Apps_ImportedInventoryButton"
                             Visibility="{Binding HasImportedInventory, Converter={StaticResource BoolToVis}}" />
-                    <Button Content="Close Imported File" Command="{Binding CloseImportedInventoryCommand}" Padding="10,5" Margin="0,0,0,6"
+                    <Button Content="Close Imported File" Command="{Binding CloseImportedInventoryCommand}"
+                            Style="{StaticResource AppsActionButtonStyle}" Margin="0,0,0,6"
                             AutomationProperties.AutomationId="Apps_CloseImportedButton"
                             Visibility="{Binding HasImportedInventory, Converter={StaticResource BoolToVis}}" />
                 </WrapPanel>
-                <TextBlock Text="{Binding ExportPrivacyNotice}" TextWrapping="Wrap" FontSize="11" Foreground="#666666" />
+                <TextBlock Text="{Binding ExportPrivacyNotice}" TextWrapping="Wrap" FontSize="11" Foreground="#555555"
+                           Visibility="{Binding IsViewingInventory, Converter={StaticResource BoolToVis}}" />
             </StackPanel>
         </Border>
 
-        <!-- Shared Export/Import Status & Error Banners -->
+        <!-- Active Export/Import Progress & Error Banners (Status Summaries Scoped to Inventory Modes) -->
         <StackPanel Grid.Row="2">
             <StackPanel Visibility="{Binding IsExporting, Converter={StaticResource BoolToVis}}" Margin="0,0,0,8">
                 <TextBlock Text="Exporting inventory to JSON…" Foreground="#005FB8" />
@@ -80,85 +262,142 @@
                 <TextBlock Text="Validating and importing offline inventory JSON…" Foreground="#005FB8" />
                 <ProgressBar IsIndeterminate="True" Height="3" Margin="0,4,0,0" />
             </StackPanel>
-            <Border Background="#FDE7E9" Padding="10" Margin="0,0,0,8" Visibility="{Binding HasExportError, Converter={StaticResource BoolToVis}}">
+            <Border Background="#FDE7E9" BorderBrush="#E6B8BC" BorderThickness="1" Padding="10,8" Margin="0,0,0,8"
+                    Visibility="{Binding HasExportError, Converter={StaticResource BoolToVis}}">
                 <TextBlock Text="{Binding ExportErrorMessage}" TextWrapping="Wrap" Foreground="#A80000" />
             </Border>
-            <Border Background="#FDE7E9" Padding="10" Margin="0,0,0,8" Visibility="{Binding HasImportError, Converter={StaticResource BoolToVis}}">
+            <Border Background="#FDE7E9" BorderBrush="#E6B8BC" BorderThickness="1" Padding="10,8" Margin="0,0,0,8"
+                    Visibility="{Binding HasImportError, Converter={StaticResource BoolToVis}}">
                 <TextBlock Text="{Binding ImportErrorMessage}" TextWrapping="Wrap" Foreground="#A80000" />
             </Border>
-            <TextBlock Text="{Binding ExportStatusMessage}" Margin="0,0,0,6" Foreground="#107C10"
-                       Visibility="{Binding ExportStatusMessage, Converter={StaticResource TextToVis}}" TextWrapping="Wrap" />
-            <TextBlock Text="{Binding ImportStatusMessage}" Margin="0,0,0,6" Foreground="#005FB8"
-                       Visibility="{Binding ImportStatusMessage, Converter={StaticResource TextToVis}}" TextWrapping="Wrap" />
+            <StackPanel Visibility="{Binding IsViewingInventory, Converter={StaticResource BoolToVis}}">
+                <TextBlock Text="{Binding ExportStatusMessage}" Margin="0,0,0,6" Foreground="#107C10"
+                           Visibility="{Binding ExportStatusMessage, Converter={StaticResource TextToVis}}" TextWrapping="Wrap" />
+                <TextBlock Text="{Binding ImportStatusMessage}" Margin="0,0,0,6" Foreground="#005FB8"
+                           Visibility="{Binding ImportStatusMessage, Converter={StaticResource TextToVis}}" TextWrapping="Wrap" />
+            </StackPanel>
         </StackPanel>
 
-        <!-- LOCAL INVENTORY PANEL -->
-        <Grid Grid.Row="3" Visibility="{Binding IsViewingLocalInventory, Converter={StaticResource BoolToVis}}">
+        <!-- MODE 1: LOCAL INVENTORY PANEL (Mutually Exclusive) -->
+        <Grid x:Name="LocalInventoryPanel" Grid.Row="3"
+              Visibility="{Binding IsViewingLocalInventory, Converter={StaticResource BoolToVis}}">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
-                <RowDefinition Height="*" />
-                <RowDefinition Height="Auto" />
+                <RowDefinition Height="2*" MinHeight="72" />
+                <RowDefinition>
+                    <RowDefinition.Style>
+                        <Style TargetType="RowDefinition">
+                            <Setter Property="Height" Value="Auto" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsExpanded, ElementName=Apps_LocalDetailsExpander}" Value="True">
+                                    <Setter Property="Height" Value="*" />
+                                    <Setter Property="MaxHeight" Value="230" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding IsExpanded, ElementName=Apps_WinGetCatalogExpander}" Value="True">
+                                    <Setter Property="Height" Value="*" />
+                                    <Setter Property="MaxHeight" Value="230" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </RowDefinition.Style>
+                </RowDefinition>
             </Grid.RowDefinitions>
-            <WrapPanel Grid.Row="0" Margin="0,4,0,8">
-                <TextBlock Text="{Binding TotalCount, StringFormat='{}Total registrations: {0}'}" FontWeight="SemiBold" Margin="0,0,24,6" />
-                <TextBlock Text="{Binding MachineCount, StringFormat='{}Machine: {0}'}" Margin="0,0,24,6" />
-                <TextBlock Text="{Binding CurrentUserCount, StringFormat='{}Current user: {0}'}" Margin="0,0,0,6" />
+
+            <WrapPanel Grid.Row="0" Margin="0,2,0,6">
+                <TextBlock Text="{Binding TotalCount, StringFormat='{}Total registrations: {0}'}" FontWeight="SemiBold" Margin="0,0,24,4" />
+                <TextBlock Text="{Binding MachineCount, StringFormat='{}Machine: {0}'}" Margin="0,0,24,4" />
+                <TextBlock Text="{Binding CurrentUserCount, StringFormat='{}Current user: {0}'}" Margin="0,0,0,4" />
             </WrapPanel>
-            <WrapPanel Grid.Row="1" Margin="0,0,0,12" VerticalAlignment="Center">
-                <Button Content="Refresh" Command="{Binding RefreshCommand}" Padding="12,6" Margin="0,0,12,6"
-                        AutomationProperties.AutomationId="Apps_RefreshButton"
-                        Background="#005FB8" Foreground="White" BorderThickness="0" />
-                <Button Content="Cancel" Command="{Binding CancelCommand}" Padding="12,6" Margin="0,0,12,6"
+
+            <WrapPanel Grid.Row="1" Margin="0,0,0,8" VerticalAlignment="Center">
+                <Button Content="Refresh" Command="{Binding RefreshCommand}"
+                        Style="{StaticResource AppsPrimaryButtonStyle}" Padding="12,6" Margin="0,12,12,6"
+                        AutomationProperties.AutomationId="Apps_RefreshButton" />
+                <Button Content="Cancel" Command="{Binding CancelCommand}"
+                        Style="{StaticResource AppsActionButtonStyle}" Padding="12,6" Margin="0,12,12,6"
                         AutomationProperties.AutomationId="Apps_CancelRefreshButton"
                         Visibility="{Binding IsLoading, Converter={StaticResource BoolToVis}}" />
                 <StackPanel Margin="0,0,12,6">
-                    <TextBlock Text="Search name, publisher or version" FontSize="11" Foreground="#666666" />
+                    <TextBlock Text="Search name, publisher or version" FontSize="11" Foreground="#555555" />
                     <TextBox Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}" Width="230" Padding="6,4"
                              AutomationProperties.AutomationId="Apps_SearchBox" AutomationProperties.Name="Search applications" />
                 </StackPanel>
                 <StackPanel Margin="0,0,12,6">
-                    <TextBlock Text="Scope" FontSize="11" Foreground="#666666" />
+                    <TextBlock Text="Scope" FontSize="11" Foreground="#555555" />
                     <ComboBox ItemsSource="{Binding ScopeOptions}" SelectedItem="{Binding SelectedScope}" DisplayMemberPath="Label" MinWidth="130" Padding="6,4"
                               AutomationProperties.AutomationId="Apps_ScopeComboBox" AutomationProperties.Name="Installation scope" />
                 </StackPanel>
                 <StackPanel Margin="0,0,12,6">
-                    <TextBlock Text="Sort by" FontSize="11" Foreground="#666666" />
+                    <TextBlock Text="Sort by" FontSize="11" Foreground="#555555" />
                     <ComboBox ItemsSource="{Binding SortOptions}" SelectedItem="{Binding SelectedSort}" MinWidth="110" Padding="6,4"
                               AutomationProperties.AutomationId="Apps_SortComboBox" AutomationProperties.Name="Sort applications" />
                 </StackPanel>
-                <CheckBox Content="Descending" IsChecked="{Binding SortDescending}" VerticalAlignment="Center" Margin="0,0,0,6"
+                <CheckBox Content="Descending" IsChecked="{Binding SortDescending}" VerticalAlignment="Bottom" Margin="0,0,0,10"
                           AutomationProperties.AutomationId="Apps_SortDescendingCheckBox" />
             </WrapPanel>
+
             <StackPanel Grid.Row="2">
-                <StackPanel Visibility="{Binding IsLoading, Converter={StaticResource BoolToVis}}" Margin="0,0,0,10">
+                <StackPanel Visibility="{Binding IsLoading, Converter={StaticResource BoolToVis}}" Margin="0,0,0,8">
                     <TextBlock Text="Collecting installed application registrations…" Foreground="#005FB8" />
-                    <ProgressBar IsIndeterminate="True" Height="3" Margin="0,6,0,0" />
+                    <ProgressBar IsIndeterminate="True" Height="3" Margin="0,4,0,0" />
                 </StackPanel>
-                <Border Background="#FFF4CE" Padding="10" Margin="0,0,0,10" Visibility="{Binding HasWarning, Converter={StaticResource BoolToVis}}">
+                <Border Background="#FFF4CE" BorderBrush="#E5C86B" BorderThickness="1" Padding="10,8" Margin="0,0,0,8"
+                        Visibility="{Binding HasWarning, Converter={StaticResource BoolToVis}}">
                     <TextBlock Text="{Binding WarningMessage}" TextWrapping="Wrap" ToolTip="{Binding ErrorDetails}" />
                 </Border>
-                <Border Background="#FDE7E9" Padding="10" Margin="0,0,0,10" Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}">
-                    <TextBlock Text="{Binding ErrorMessage}" TextWrapping="Wrap" ToolTip="{Binding ErrorDetails}" />
+                <Border Background="#FDE7E9" BorderBrush="#E6B8BC" BorderThickness="1" Padding="10,8" Margin="0,0,0,8"
+                        Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="{Binding ErrorMessage}" TextWrapping="Wrap" Foreground="#A80000" ToolTip="{Binding ErrorDetails}" />
                 </Border>
-                <TextBlock Text="{Binding NotificationMessage}" Margin="0,0,0,8" Visibility="{Binding NotificationMessage, Converter={StaticResource TextToVis}}" />
+                <TextBlock Text="{Binding NotificationMessage}" Margin="0,0,0,6" TextWrapping="Wrap"
+                           Visibility="{Binding NotificationMessage, Converter={StaticResource TextToVis}}" />
             </StackPanel>
+
             <Grid Grid.Row="3">
                 <DataGrid ItemsSource="{Binding Applications}" SelectedItem="{Binding SelectedApplication}"
                           AutomationProperties.AutomationId="Apps_LocalDataGrid"
                           IsReadOnly="True" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False"
                           CanUserSortColumns="False" SelectionMode="Single" SelectionUnit="FullRow"
                           GridLinesVisibility="Horizontal" HeadersVisibility="Column" RowHeaderWidth="0"
-                          BorderBrush="#E5E5E5" Background="White" EnableRowVirtualization="True">
+                          ColumnHeaderStyle="{StaticResource AppsColumnHeaderStyle}"
+                          BorderBrush="#E5E5E5" Background="White"
+                          EnableRowVirtualization="True"
+                          VirtualizingPanel.IsVirtualizing="True"
+                          VirtualizingPanel.VirtualizationMode="Recycling"
+                          ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                          ScrollViewer.VerticalScrollBarVisibility="Auto">
                     <DataGrid.Columns>
-                        <DataGridTextColumn Header="Name" Binding="{Binding DisplayName}" Width="2*" MinWidth="160" />
-                        <DataGridTextColumn Header="Version" Binding="{Binding DisplayVersion}" Width="*" MinWidth="90" />
-                        <DataGridTextColumn Header="Publisher" Binding="{Binding Publisher}" Width="*" MinWidth="100" />
+                        <DataGridTextColumn Header="Name" Binding="{Binding DisplayName}" Width="2*" MinWidth="160">
+                            <DataGridTextColumn.ElementStyle>
+                                <Style TargetType="TextBlock" BasedOn="{StaticResource AppsCellTextStyle}">
+                                    <Setter Property="ToolTip" Value="{Binding DisplayName}" />
+                                    <Style.Triggers>
+                                        <Trigger Property="Text" Value="">
+                                            <Setter Property="ToolTip" Value="{x:Null}" />
+                                        </Trigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </DataGridTextColumn.ElementStyle>
+                        </DataGridTextColumn>
+                        <DataGridTextColumn Header="Version" Binding="{Binding DisplayVersion}" Width="*" MinWidth="90" ElementStyle="{StaticResource AppsCellTextStyle}" />
+                        <DataGridTextColumn Header="Publisher" Binding="{Binding Publisher}" Width="*" MinWidth="100">
+                            <DataGridTextColumn.ElementStyle>
+                                <Style TargetType="TextBlock" BasedOn="{StaticResource AppsCellTextStyle}">
+                                    <Setter Property="ToolTip" Value="{Binding Publisher}" />
+                                    <Style.Triggers>
+                                        <Trigger Property="Text" Value="">
+                                            <Setter Property="ToolTip" Value="{x:Null}" />
+                                        </Trigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </DataGridTextColumn.ElementStyle>
+                        </DataGridTextColumn>
                         <DataGridTemplateColumn Header="Scope" Width="110">
                             <DataGridTemplateColumn.CellTemplate>
                                 <DataTemplate>
-                                    <TextBlock Margin="4,2">
+                                    <TextBlock Margin="4,3">
                                         <TextBlock.Style>
                                             <Style TargetType="TextBlock">
                                                 <Setter Property="Text" Value="Machine" />
@@ -180,34 +419,104 @@
                 <TextBlock Text="No applications match your search and scope filter." HorizontalAlignment="Center" VerticalAlignment="Center"
                            Visibility="{Binding HasNoSearchResults, Converter={StaticResource BoolToVis}}" />
             </Grid>
-            <StackPanel Grid.Row="4" Margin="0,10,0,0">
-                <TextBlock Text="{Binding CollectionSummary}" Foreground="#666666" FontSize="11" />
-                <Expander Header="Registration details" Margin="0,6,0,0">
-                    <ScrollViewer MaxHeight="130" VerticalScrollBarVisibility="Auto">
-                        <StackPanel DataContext="{Binding SelectedApplication}" Margin="0,6,0,0">
-                            <TextBlock Text="{Binding Identity.Source}" TextWrapping="Wrap" />
-                            <TextBlock Text="{Binding Identity.Id}" TextWrapping="Wrap" />
-                            <TextBlock Text="{Binding Metadata.InstallLocation, StringFormat='{}Install location: {0}'}" TextWrapping="Wrap" />
-                            <TextBlock Text="{Binding Metadata.InstallDate, StringFormat='{}Installer-reported date (may be servicing): {0}'}" />
-                            <TextBlock Text="Registry view describes registration provenance; executable architecture is unknown." Foreground="#666666" TextWrapping="Wrap" />
-                        </StackPanel>
-                    </ScrollViewer>
-                </Expander>
-            </StackPanel>
+
+            <!-- Proportional/scrollable bottom drawer prevents expanded Details + WinGet Catalog from crushing Apps_LocalDataGrid or clipping offscreen -->
+            <ScrollViewer x:Name="Apps_LocalBottomScrollViewer" Grid.Row="4" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,8,0,0">
+                <StackPanel>
+                    <TextBlock Text="{Binding CollectionSummary}" Foreground="#555555" FontSize="11" />
+                    <Expander x:Name="Apps_LocalDetailsExpander" Header="Registration details" Margin="0,6,0,0"
+                              AutomationProperties.AutomationId="Apps_LocalDetailsExpander">
+                        <Border Background="#FAFAFA" BorderBrush="#E5E5E5" BorderThickness="1" Padding="10,8" Margin="0,4,0,0">
+                            <StackPanel DataContext="{Binding SelectedApplication}">
+                                <TextBlock Text="{Binding Identity.Source}" TextWrapping="Wrap" />
+                                <TextBlock Text="{Binding Identity.Id}" TextWrapping="Wrap" />
+                                <TextBlock Text="{Binding Metadata.InstallLocation, StringFormat='{}Install location: {0}'}" TextWrapping="Wrap" />
+                                <TextBlock Text="{Binding Metadata.InstallDate, StringFormat='{}Installer-reported date (may be servicing): {0}'}" TextWrapping="Wrap" />
+                                <TextBlock Text="Registry view describes registration provenance; executable architecture is unknown." Foreground="#555555" TextWrapping="Wrap" Margin="0,2,0,0" />
+                            </StackPanel>
+                        </Border>
+                    </Expander>
+
+                    <Expander x:Name="Apps_WinGetCatalogExpander" Header="WinGet catalog — five curated packages" Margin="0,8,0,0"
+                              AutomationProperties.AutomationId="Apps_WinGetCatalogExpander">
+                        <Border BorderBrush="#E5E5E5" BorderThickness="1" Padding="10" Margin="0,4,0,0" DataContext="{Binding Catalog}">
+                            <StackPanel>
+                                <WrapPanel>
+                                    <Button Content="Check for Updates" Command="{Binding CheckCommand}"
+                                            Style="{StaticResource AppsActionButtonStyle}" Margin="0,0,12,6"
+                                            AutomationProperties.AutomationId="Apps_Catalog_CheckUpdatesButton" />
+                                    <Button Content="Cancel check" Command="{Binding CancelCommand}"
+                                            Style="{StaticResource AppsActionButtonStyle}" Margin="0,0,12,6"
+                                            Visibility="{Binding IsLoading, Converter={StaticResource BoolToVis}}" />
+                                    <CheckBox Content="Offline mode" IsChecked="{Binding Offline}" VerticalAlignment="Center" Margin="0,0,0,6" />
+                                </WrapPanel>
+                                <TextBlock Text="{Binding Status}" TextWrapping="Wrap" FontSize="11" Foreground="#444444" />
+                                <TextBlock Text="Metadata queries may use the network and write WinGet caches/logs. Installed software and source configuration are not changed."
+                                           TextWrapping="Wrap" FontSize="11" Foreground="#555555" Margin="0,4,0,6" />
+                                <ProgressBar Height="3" IsIndeterminate="True" Margin="0,0,0,6"
+                                             Visibility="{Binding IsLoading, Converter={StaticResource BoolToVis}}" />
+                                <DataGrid ItemsSource="{Binding Packages}" IsReadOnly="True" AutoGenerateColumns="False"
+                                          CanUserAddRows="False" CanUserDeleteRows="False" CanUserSortColumns="False"
+                                          MaxHeight="150" MinHeight="60" HeadersVisibility="Column" RowHeaderWidth="0"
+                                          ColumnHeaderStyle="{StaticResource AppsColumnHeaderStyle}"
+                                          Background="White" BorderBrush="#E5E5E5" GridLinesVisibility="Horizontal"
+                                          ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                                          ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                          PreviewMouseWheel="OnNestedDataGridPreviewMouseWheel">
+                                    <DataGrid.RowStyle>
+                                        <Style TargetType="DataGridRow">
+                                            <Setter Property="ToolTip" Value="{Binding Evidence}" />
+                                        </Style>
+                                    </DataGrid.RowStyle>
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="Package ID" Binding="{Binding PackageId}" Width="160" ElementStyle="{StaticResource AppsCellTextStyle}" />
+                                        <DataGridTextColumn Header="Scope" Binding="{Binding Scope}" Width="90" ElementStyle="{StaticResource AppsCellTextStyle}" />
+                                        <DataGridTextColumn Header="Installed" Binding="{Binding InstalledVersion}" Width="90" ElementStyle="{StaticResource AppsCellTextStyle}" />
+                                        <DataGridTextColumn Header="Available" Binding="{Binding AvailableVersion}" Width="90" ElementStyle="{StaticResource AppsCellTextStyle}" />
+                                        <DataGridTextColumn Header="Source" Binding="{Binding Source.Name}" Width="80" ElementStyle="{StaticResource AppsCellTextStyle}" />
+                                        <DataGridTextColumn Header="Identity" Binding="{Binding IdentityStatus}" Width="90" ElementStyle="{StaticResource AppsCellTextStyle}" />
+                                        <DataGridTextColumn Header="Update status" Binding="{Binding UpdateStatus}" Width="120" ElementStyle="{StaticResource AppsCellTextStyle}" />
+                                        <DataGridTextColumn Header="Evidence" Binding="{Binding Evidence}" Width="280" ElementStyle="{StaticResource AppsWrappingCellTextStyle}" />
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                                <Expander Header="Catalog diagnostics" Margin="0,6,0,0"
+                                          Visibility="{Binding Diagnostics, Converter={StaticResource TextToVis}}">
+                                    <ScrollViewer MaxHeight="70" VerticalScrollBarVisibility="Auto">
+                                        <TextBlock Text="{Binding Diagnostics}" TextWrapping="Wrap" FontSize="11" />
+                                    </ScrollViewer>
+                                </Expander>
+                            </StackPanel>
+                        </Border>
+                    </Expander>
+                </StackPanel>
+            </ScrollViewer>
         </Grid>
 
-        <!-- IMPORTED OFFLINE INVENTORY PANEL -->
-        <Grid Grid.Row="3" Visibility="{Binding IsViewingImportedInventory, Converter={StaticResource BoolToVis}}">
+        <!-- MODE 2: IMPORTED OFFLINE INVENTORY PANEL (Mutually Exclusive) -->
+        <Grid x:Name="ImportedInventoryPanel" Grid.Row="3"
+              Visibility="{Binding IsViewingImportedInventory, Converter={StaticResource BoolToVis}}">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
-                <RowDefinition Height="*" />
-                <RowDefinition Height="Auto" />
+                <RowDefinition Height="2*" MinHeight="72" />
+                <RowDefinition>
+                    <RowDefinition.Style>
+                        <Style TargetType="RowDefinition">
+                            <Setter Property="Height" Value="Auto" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsExpanded, ElementName=Apps_ImportedDetailsExpander}" Value="True">
+                                    <Setter Property="Height" Value="*" />
+                                    <Setter Property="MaxHeight" Value="160" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </RowDefinition.Style>
+                </RowDefinition>
             </Grid.RowDefinitions>
 
-            <Border Grid.Row="0" Background="#EBF3FC" BorderBrush="#B4D6FA" BorderThickness="1" Padding="12,10" Margin="0,0,0,10">
+            <Border Grid.Row="0" Background="#EBF3FC" BorderBrush="#B4D6FA" BorderThickness="1" Padding="12,10" Margin="0,0,0,8">
                 <StackPanel>
-                    <TextBlock Text="IMPORTED OFFLINE INVENTORY — Remote Machine Snapshot (Read-Only)" FontWeight="SemiBold" Foreground="#005A9E" />
+                    <TextBlock Text="IMPORTED OFFLINE INVENTORY — Remote Machine Snapshot (Read-Only)" FontWeight="SemiBold" Foreground="#004578" />
                     <WrapPanel Margin="0,6,0,0">
                         <TextBlock Text="{Binding ImportedSourceFileName, StringFormat='{}Source file: {0}'}" Margin="0,0,20,4" />
                         <TextBlock Text="{Binding ImportedExportedAtText, StringFormat='{}Export timestamp: {0}'}" Margin="0,0,20,4" />
@@ -222,20 +531,20 @@
                 </StackPanel>
             </Border>
 
-            <WrapPanel Grid.Row="1" Margin="0,0,0,10" VerticalAlignment="Center">
+            <WrapPanel Grid.Row="1" Margin="0,0,0,8" VerticalAlignment="Center">
                 <StackPanel Margin="0,0,12,6">
-                    <TextBlock Text="Search imported name, publisher, version or WinGet ID" FontSize="11" Foreground="#666666" />
+                    <TextBlock Text="Search imported name, publisher, version or WinGet ID" FontSize="11" Foreground="#555555" />
                     <TextBox Text="{Binding ImportedSearchText, UpdateSourceTrigger=PropertyChanged}" Width="260" Padding="6,4" AutomationProperties.Name="Search imported applications" />
                 </StackPanel>
                 <StackPanel Margin="0,0,12,6">
-                    <TextBlock Text="Scope" FontSize="11" Foreground="#666666" />
+                    <TextBlock Text="Scope" FontSize="11" Foreground="#555555" />
                     <ComboBox ItemsSource="{Binding ScopeOptions}" SelectedItem="{Binding SelectedImportedScope}" DisplayMemberPath="Label" MinWidth="130" Padding="6,4" AutomationProperties.Name="Imported installation scope" />
                 </StackPanel>
                 <StackPanel Margin="0,0,12,6">
-                    <TextBlock Text="Sort by" FontSize="11" Foreground="#666666" />
+                    <TextBlock Text="Sort by" FontSize="11" Foreground="#555555" />
                     <ComboBox ItemsSource="{Binding SortOptions}" SelectedItem="{Binding SelectedImportedSort}" MinWidth="110" Padding="6,4" AutomationProperties.Name="Sort imported applications" />
                 </StackPanel>
-                <CheckBox Content="Descending" IsChecked="{Binding ImportedSortDescending}" VerticalAlignment="Center" Margin="0,0,0,6" />
+                <CheckBox Content="Descending" IsChecked="{Binding ImportedSortDescending}" VerticalAlignment="Bottom" Margin="0,0,0,10" />
             </WrapPanel>
 
             <Grid Grid.Row="2">
@@ -244,15 +553,43 @@
                           IsReadOnly="True" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False"
                           CanUserSortColumns="False" SelectionMode="Single" SelectionUnit="FullRow"
                           GridLinesVisibility="Horizontal" HeadersVisibility="Column" RowHeaderWidth="0"
-                          BorderBrush="#B4D6FA" Background="White" EnableRowVirtualization="True">
+                          ColumnHeaderStyle="{StaticResource AppsColumnHeaderStyle}"
+                          BorderBrush="#B4D6FA" Background="White"
+                          EnableRowVirtualization="True"
+                          VirtualizingPanel.IsVirtualizing="True"
+                          VirtualizingPanel.VirtualizationMode="Recycling"
+                          ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                          ScrollViewer.VerticalScrollBarVisibility="Auto">
                     <DataGrid.Columns>
-                        <DataGridTextColumn Header="Name" Binding="{Binding DisplayName}" Width="2*" MinWidth="150" />
-                        <DataGridTextColumn Header="Installed Version" Binding="{Binding DisplayVersion}" Width="*" MinWidth="90" />
-                        <DataGridTextColumn Header="Publisher" Binding="{Binding Publisher}" Width="*" MinWidth="100" />
+                        <DataGridTextColumn Header="Name" Binding="{Binding DisplayName}" Width="2*" MinWidth="150">
+                            <DataGridTextColumn.ElementStyle>
+                                <Style TargetType="TextBlock" BasedOn="{StaticResource AppsCellTextStyle}">
+                                    <Setter Property="ToolTip" Value="{Binding DisplayName}" />
+                                    <Style.Triggers>
+                                        <Trigger Property="Text" Value="">
+                                            <Setter Property="ToolTip" Value="{x:Null}" />
+                                        </Trigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </DataGridTextColumn.ElementStyle>
+                        </DataGridTextColumn>
+                        <DataGridTextColumn Header="Installed Version" Binding="{Binding DisplayVersion}" Width="*" MinWidth="90" ElementStyle="{StaticResource AppsCellTextStyle}" />
+                        <DataGridTextColumn Header="Publisher" Binding="{Binding Publisher}" Width="*" MinWidth="100">
+                            <DataGridTextColumn.ElementStyle>
+                                <Style TargetType="TextBlock" BasedOn="{StaticResource AppsCellTextStyle}">
+                                    <Setter Property="ToolTip" Value="{Binding Publisher}" />
+                                    <Style.Triggers>
+                                        <Trigger Property="Text" Value="">
+                                            <Setter Property="ToolTip" Value="{x:Null}" />
+                                        </Trigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </DataGridTextColumn.ElementStyle>
+                        </DataGridTextColumn>
                         <DataGridTemplateColumn Header="Scope" Width="105">
                             <DataGridTemplateColumn.CellTemplate>
                                 <DataTemplate>
-                                    <TextBlock Margin="4,2">
+                                    <TextBlock Margin="4,3">
                                         <TextBlock.Style>
                                             <Style TargetType="TextBlock">
                                                 <Setter Property="Text" Value="Machine" />
@@ -267,9 +604,9 @@
                                 </DataTemplate>
                             </DataGridTemplateColumn.CellTemplate>
                         </DataGridTemplateColumn>
-                        <DataGridTextColumn Header="Verified WinGet ID" Binding="{Binding VerifiedPackageId}" Width="140" />
-                        <DataGridTextColumn Header="Identity Status" Binding="{Binding IdentityStatus}" Width="110" />
-                        <DataGridTextColumn Header="Update Status" Binding="{Binding UpdateStatus}" Width="120" />
+                        <DataGridTextColumn Header="Verified WinGet ID" Binding="{Binding VerifiedPackageId}" Width="140" ElementStyle="{StaticResource AppsCellTextStyle}" />
+                        <DataGridTextColumn Header="Identity Status" Binding="{Binding IdentityStatus}" Width="110" ElementStyle="{StaticResource AppsCellTextStyle}" />
+                        <DataGridTextColumn Header="Update Status" Binding="{Binding UpdateStatus}" Width="120" ElementStyle="{StaticResource AppsCellTextStyle}" />
                     </DataGrid.Columns>
                 </DataGrid>
                 <TextBlock Text="The imported offline inventory contains no application registrations." HorizontalAlignment="Center" VerticalAlignment="Center"
@@ -278,309 +615,333 @@
                            Visibility="{Binding HasNoImportedSearchResults, Converter={StaticResource BoolToVis}}" />
             </Grid>
 
-            <StackPanel Grid.Row="3" Margin="0,10,0,0">
-                <TextBlock Text="{Binding ImportedCollectionSummary}" Foreground="#666666" FontSize="11" />
-                <Expander Header="Imported registration details" Margin="0,6,0,0">
-                    <ScrollViewer MaxHeight="120" VerticalScrollBarVisibility="Auto">
-                        <StackPanel DataContext="{Binding SelectedImportedApplication}" Margin="0,6,0,0">
-                            <TextBlock Text="{Binding RegistrationSource, StringFormat='{}Registration source: {0}'}" TextWrapping="Wrap" />
-                            <TextBlock Text="{Binding RegistrationIdentity.Id, StringFormat='{}Registration ID: {0}'}" TextWrapping="Wrap" />
-                            <TextBlock Text="{Binding RegistryView, StringFormat='{}Registry view: {0}'}" />
-                            <TextBlock Text="{Binding VerifiedPackageId, StringFormat='{}Verified WinGet ID: {0}'}" />
-                            <TextBlock Text="{Binding PackageSource.Name, StringFormat='{}Verified catalog source: {0}'}" />
-                            <TextBlock Text="{Binding AvailableVersion, StringFormat='{}Catalog version at export: {0}'}" />
-                            <TextBlock Text="Remote registrations are isolated from this PC's local inventory. Importing never mutates local software or automatically queries online catalogs."
-                                       Foreground="#666666" TextWrapping="Wrap" />
-                        </StackPanel>
-                    </ScrollViewer>
-                </Expander>
-            </StackPanel>
+            <ScrollViewer x:Name="Apps_ImportedBottomScrollViewer" Grid.Row="3" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,8,0,0">
+                <StackPanel>
+                    <TextBlock Text="{Binding ImportedCollectionSummary}" Foreground="#555555" FontSize="11" TextWrapping="Wrap" />
+                    <Expander x:Name="Apps_ImportedDetailsExpander" Header="Imported registration details" Margin="0,6,0,0"
+                              AutomationProperties.AutomationId="Apps_ImportedDetailsExpander">
+                        <Border Background="#FAFAFA" BorderBrush="#E5E5E5" BorderThickness="1" Padding="10,8" Margin="0,4,0,0">
+                            <StackPanel DataContext="{Binding SelectedImportedApplication}">
+                                <TextBlock Text="{Binding RegistrationSource, StringFormat='{}Registration source: {0}'}" TextWrapping="Wrap" />
+                                <TextBlock Text="{Binding RegistrationIdentity.Id, StringFormat='{}Registration ID: {0}'}" TextWrapping="Wrap" />
+                                <TextBlock Text="{Binding RegistryView, StringFormat='{}Registry view: {0}'}" />
+                                <TextBlock Text="{Binding VerifiedPackageId, StringFormat='{}Verified WinGet ID: {0}'}" />
+                                <TextBlock Text="{Binding PackageSource.Name, StringFormat='{}Verified catalog source: {0}'}" />
+                                <TextBlock Text="{Binding AvailableVersion, StringFormat='{}Catalog version at export: {0}'}" />
+                                <TextBlock Text="Remote registrations are isolated from this PC's local inventory. Importing never mutates local software or automatically queries online catalogs."
+                                           Foreground="#555555" TextWrapping="Wrap" Margin="0,2,0,0" />
+                            </StackPanel>
+                        </Border>
+                    </Expander>
+                </StackPanel>
+            </ScrollViewer>
         </Grid>
 
-        <!-- OFFLINE PACKAGE BUILDER PANEL -->
-        <Grid Grid.Row="3" Visibility="{Binding IsViewingPackageBuilder, Converter={StaticResource BoolToVis}}"
-              DataContext="{Binding PackageBuilder}">
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="*" />
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
-            </Grid.RowDefinitions>
+        <!-- MODE 3: OFFLINE PACKAGE BUILDER PANEL (Mutually Exclusive, Single Predictable Vertical ScrollViewer) -->
+        <!-- Keep DataContext on the inner StackPanel so Visibility binds to AppsViewModel.IsViewingPackageBuilder, not PackageBuilder -->
+        <ScrollViewer x:Name="Apps_PackageBuilder_ScrollViewer"
+                      AutomationProperties.AutomationId="Apps_PackageBuilder_ScrollViewer"
+                      Grid.Row="3"
+                      Visibility="{Binding IsViewingPackageBuilder, Converter={StaticResource BoolToVis}}"
+                      VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled"
+                      Padding="0,0,4,0">
+            <StackPanel x:Name="PackageBuilderContentStack" DataContext="{Binding PackageBuilder}">
 
-            <!-- Target & Destination Configuration -->
-            <Border Grid.Row="0" Background="#F9F9F9" BorderBrush="#E5E5E5" BorderThickness="1" Padding="12,10" Margin="0,0,0,10">
-                <StackPanel>
-                    <TextBlock Text="OFFLINE PACKAGE BUILDER — Prepare Verified Installers for USB / Folder / ZIP Transfer"
-                               FontWeight="SemiBold" Foreground="#111111" Margin="0,0,0,6" />
-                    <WrapPanel VerticalAlignment="Center" Margin="0,0,0,8">
-                        <StackPanel Margin="0,0,12,6">
-                            <TextBlock Text="Target Architecture" FontSize="11" Foreground="#666666" />
-                            <ComboBox ItemsSource="{Binding ArchitectureOptions}" SelectedItem="{Binding SelectedArchitecture}"
-                                      MinWidth="110" Padding="6,4" AutomationProperties.Name="Target architecture" />
-                        </StackPanel>
-                        <StackPanel Margin="0,0,12,6">
-                            <TextBlock Text="Target Windows OS Version" FontSize="11" Foreground="#666666" />
-                            <TextBox Text="{Binding TargetOsVersion, UpdateSourceTrigger=PropertyChanged}"
-                                     Width="130" Padding="6,4" AutomationProperties.Name="Target OS version" />
-                        </StackPanel>
-                        <StackPanel Margin="0,0,12,6">
-                            <TextBlock Text="Output Format" FontSize="11" Foreground="#666666" />
-                            <ComboBox ItemsSource="{Binding OutputFormatOptions}" SelectedItem="{Binding SelectedOutputFormat}"
-                                      MinWidth="140" Padding="6,4" AutomationProperties.Name="Offline package output format" />
-                        </StackPanel>
-                        <StackPanel Margin="0,0,12,6">
-                            <TextBlock Text="Package Folder Name" FontSize="11" Foreground="#666666" />
-                            <TextBox Text="{Binding PackageFolderName, UpdateSourceTrigger=PropertyChanged}"
-                                     Width="185" Padding="6,4" AutomationProperties.Name="Package folder name" />
-                        </StackPanel>
-                        <StackPanel Margin="0,0,8,6">
-                            <TextBlock Text="Destination Path (Folder, USB Drive, or .zip)" FontSize="11" Foreground="#666666" />
-                            <TextBox Text="{Binding DestinationPath, UpdateSourceTrigger=PropertyChanged}"
-                                     Width="270" Padding="6,4" AutomationProperties.Name="Destination path" />
-                        </StackPanel>
-                        <Button Content="Browse…" Command="{Binding BrowseDestinationCommand}"
-                                Padding="10,5" VerticalAlignment="Bottom" Margin="0,0,0,6" />
-                    </WrapPanel>
-
-                    <WrapPanel VerticalAlignment="Center">
-                        <Button Content="Select All" Command="{Binding SelectAllCommand}" Padding="8,4" Margin="0,0,8,4" />
-                        <Button Content="Clear Selection" Command="{Binding ClearSelectionCommand}" Padding="8,4" Margin="0,0,16,4" />
-                        <Button Content="1. Analyze Package Plan" Command="{Binding AnalyzeCommand}" Padding="12,5" Margin="0,0,10,4"
-                                AutomationProperties.AutomationId="Apps_PackageBuilder_AnalyzeButton"
-                                Background="#005FB8" Foreground="White" BorderThickness="0" />
-                        <Button Content="2. Build / Download Package" Command="{Binding BuildPackageCommand}" Padding="12,5" Margin="0,0,10,4"
-                                AutomationProperties.AutomationId="Apps_PackageBuilder_BuildButton"
-                                Background="#107C10" Foreground="White" BorderThickness="0" />
-                        <Button Content="Retry Failed" Command="{Binding RetryFailedCommand}" Padding="10,5" Margin="0,0,10,4"
-                                Visibility="{Binding HasFailedPackages, Converter={StaticResource BoolToVis}}" />
-                        <Button Content="Cancel" Command="{Binding CancelCommand}" Padding="10,5" Margin="0,0,0,4"
-                                Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}" />
-                    </WrapPanel>
-                </StackPanel>
-            </Border>
-
-            <!-- Plan & Progress Summary -->
-            <StackPanel Grid.Row="1" Margin="0,0,0,8">
-                <TextBlock Text="{Binding PlanSummary}" FontSize="11" FontWeight="SemiBold" Foreground="#333333" Margin="0,0,0,4" />
-                <TextBlock Text="{Binding StatusMessage}" TextWrapping="Wrap" FontSize="12" Foreground="#005FB8" />
-                <ProgressBar Height="3" IsIndeterminate="True" Margin="0,6,0,0"
-                             Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}" />
-            </StackPanel>
-
-            <!-- Error & Completion Banners -->
-            <StackPanel Grid.Row="2">
-                <Border Background="#FDE7E9" Padding="10" Margin="0,0,0,8"
-                        Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}">
-                    <TextBlock Text="{Binding ErrorMessage}" TextWrapping="Wrap" Foreground="#A80000" />
-                </Border>
-                <Border Background="#DFF6DD" BorderBrush="#107C10" BorderThickness="1" Padding="10" Margin="0,0,0,8"
-                        Visibility="{Binding HasCompletedOutput, Converter={StaticResource BoolToVis}}">
+                <!-- 1. Target & Destination Configuration -->
+                <Border x:Name="PackageBuilderConfigCard" Background="#F9F9F9" BorderBrush="#E5E5E5" BorderThickness="1" Padding="12,10" Margin="0,0,0,10">
                     <StackPanel>
-                        <TextBlock Text="{Binding CompletionNotice}" FontWeight="SemiBold" Foreground="#107C10" TextWrapping="Wrap" />
-                        <TextBlock Text="{Binding CompletedOutputPath, StringFormat='{}Completed output path: {0}'}"
-                                   Margin="0,4,0,0" TextWrapping="Wrap" />
-                        <TextBlock Text="{Binding TrustStatusNotice}" FontSize="11" Foreground="#444444"
-                                   Margin="0,4,0,0" TextWrapping="Wrap" />
-                    </StackPanel>
-                </Border>
-            </StackPanel>
-
-            <!-- Curated Packages Table -->
-            <DataGrid Grid.Row="3" ItemsSource="{Binding Packages}" AutoGenerateColumns="False"
-                      CanUserAddRows="False" CanUserDeleteRows="False" CanUserSortColumns="False"
-                      HeadersVisibility="Column" RowHeaderWidth="0" GridLinesVisibility="Horizontal"
-                      BorderBrush="#E5E5E5" Background="White">
-                <DataGrid.Columns>
-                    <DataGridCheckBoxColumn Header="Select" Binding="{Binding IsSelected, UpdateSourceTrigger=PropertyChanged}" Width="55" />
-                    <DataGridTextColumn Header="Package ID" Binding="{Binding PackageId}" IsReadOnly="True" Width="145" />
-                    <DataGridTextColumn Header="Application" Binding="{Binding DisplayName}" IsReadOnly="True" Width="135" />
-                    <DataGridTextColumn Header="Local Identity" Binding="{Binding ObservedInstalledIdentityStatus}" IsReadOnly="True" Width="105" />
-                    <DataGridTextColumn Header="Pinned Version" Binding="{Binding PinnedVersion}" IsReadOnly="True" Width="100" />
-                    <DataGridTextColumn Header="Source" Binding="{Binding SourceName}" IsReadOnly="True" Width="75" />
-                    <DataGridTextColumn Header="Arch" Binding="{Binding ResolvedArchitectureText}" IsReadOnly="True" Width="65" />
-                    <DataGridTextColumn Header="Installer" Binding="{Binding InstallerType}" IsReadOnly="True" Width="75" />
-                    <DataGridTextColumn Header="Size" Binding="{Binding EstimatedSizeText}" IsReadOnly="True" Width="85" />
-                    <DataGridTextColumn Header="Download Status" Binding="{Binding DownloadStatus}" IsReadOnly="True" Width="115" />
-                    <DataGridTextColumn Header="Checksum Status" Binding="{Binding ChecksumStatus}" IsReadOnly="True" Width="140" />
-                    <DataGridTextColumn Header="Offline Readiness" Binding="{Binding OfflineReadinessStatus}" IsReadOnly="True" Width="165" />
-                    <DataGridTextColumn Header="Dependencies" Binding="{Binding DependenciesText}" IsReadOnly="True" Width="160" />
-                    <DataGridTextColumn Header="Warnings / Errors" Binding="{Binding WarningsAndErrors}" IsReadOnly="True" Width="260" />
-                </DataGrid.Columns>
-            </DataGrid>
-
-            <!-- Offline Package Verification & Optional Detached Signing (Milestone 039 / M040B Dry-Run) -->
-            <Expander Grid.Row="4"
-                      AutomationProperties.AutomationId="Apps_PackageVerificationExpander"
-                      Header="Verify Offline Package, Detached Signing &amp; Dry-Run Preflight (Read-Only — Execution Disabled)"
-                      IsExpanded="False" Margin="0,10,0,0">
-                <Border Background="#F9F9F9" BorderBrush="#E5E5E5" BorderThickness="1" Padding="12,10" Margin="0,6,0,0">
-                    <ScrollViewer MaxHeight="260" VerticalScrollBarVisibility="Auto">
-                        <StackPanel>
-                        <WrapPanel VerticalAlignment="Center" Margin="0,0,0,8">
-                            <StackPanel Margin="0,0,8,6">
-                                <TextBlock Text="Package Folder or .zip Archive Path" FontSize="11" Foreground="#666666" />
-                                <TextBox Text="{Binding VerificationPackagePath, UpdateSourceTrigger=PropertyChanged}"
-                                         Width="340" Padding="6,4" AutomationProperties.Name="Package path to verify or sign" />
+                        <TextBlock Text="OFFLINE PACKAGE BUILDER — Prepare Verified Installers for USB / Folder / ZIP Transfer"
+                                   FontWeight="SemiBold" Foreground="#111111" Margin="0,0,0,6" TextWrapping="Wrap" />
+                        <WrapPanel VerticalAlignment="Center" Margin="0,0,0,6">
+                            <StackPanel Margin="0,0,12,6">
+                                <TextBlock Text="Target Architecture" FontSize="11" Foreground="#555555" />
+                                <ComboBox ItemsSource="{Binding ArchitectureOptions}" SelectedItem="{Binding SelectedArchitecture}"
+                                          MinWidth="110" Padding="6,4" AutomationProperties.Name="Target architecture" />
                             </StackPanel>
-                            <Button Content="Browse Folder…" Command="{Binding BrowseVerifyFolderCommand}"
-                                    Padding="10,5" VerticalAlignment="Bottom" Margin="0,0,6,6" />
-                            <Button Content="Browse ZIP…" Command="{Binding BrowseVerifyZipCommand}"
-                                    Padding="10,5" VerticalAlignment="Bottom" Margin="0,0,12,6" />
-                            <Button Content="Verify Offline Package" Command="{Binding VerifyPackageCommand}"
-                                    AutomationProperties.AutomationId="Apps_PackageBuilder_VerifyButton"
-                                    Padding="12,5" VerticalAlignment="Bottom" Margin="0,0,16,6"
-                                    Background="#005FB8" Foreground="White" BorderThickness="0" />
-
-                            <StackPanel Margin="0,0,8,6">
-                                <TextBlock Text="Explicit Signing Identity (Optional)" FontSize="11" Foreground="#666666" />
-                                <ComboBox ItemsSource="{Binding AvailableSigningKeys}" SelectedItem="{Binding SelectedSigningKey}"
-                                          DisplayMemberPath="DisplayName" MinWidth="200" Padding="6,4"
-                                          AutomationProperties.Name="Explicit signing key identity" />
+                            <StackPanel Margin="0,0,12,6">
+                                <TextBlock Text="Target Windows OS Version" FontSize="11" Foreground="#555555" />
+                                <TextBox Text="{Binding TargetOsVersion, UpdateSourceTrigger=PropertyChanged}"
+                                         AutomationProperties.AutomationId="Apps_PackageBuilder_TargetOsVersionTextBox"
+                                         Width="130" Padding="6,4" AutomationProperties.Name="Target OS version"
+                                         ToolTip="Operator-controlled target Windows OS version for the offline package (default 10.0.19045.0; independent of local or imported machine OS)." />
                             </StackPanel>
-                            <Button Content="Load Keys" Command="{Binding RefreshSigningKeysCommand}"
-                                    Padding="8,5" VerticalAlignment="Bottom" Margin="0,0,6,6" />
-                            <Button Content="Sign Prepared Package" Command="{Binding SignPackageCommand}"
-                                    AutomationProperties.AutomationId="Apps_PackageBuilder_SignButton"
-                                    Padding="12,5" VerticalAlignment="Bottom" Margin="0,0,0,6" />
+                            <StackPanel Margin="0,0,12,6">
+                                <TextBlock Text="Output Format" FontSize="11" Foreground="#555555" />
+                                <ComboBox ItemsSource="{Binding OutputFormatOptions}" SelectedItem="{Binding SelectedOutputFormat}"
+                                          MinWidth="140" Padding="6,4" AutomationProperties.Name="Offline package output format" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,12,6">
+                                <TextBlock Text="Package Folder Name" FontSize="11" Foreground="#555555" />
+                                <TextBox Text="{Binding PackageFolderName, UpdateSourceTrigger=PropertyChanged}"
+                                         Width="185" Padding="6,4" AutomationProperties.Name="Package folder name" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,8,6">
+                                <TextBlock Text="Destination Path (Folder, USB Drive, or .zip)" FontSize="11" Foreground="#555555" />
+                                <TextBox Text="{Binding DestinationPath, UpdateSourceTrigger=PropertyChanged}"
+                                         Width="270" Padding="6,4" AutomationProperties.Name="Destination path" />
+                            </StackPanel>
+                            <Button Content="Browse…" Command="{Binding BrowseDestinationCommand}"
+                                    Style="{StaticResource AppsActionButtonStyle}"
+                                    VerticalAlignment="Bottom" Margin="0,0,0,6" />
                         </WrapPanel>
 
-                        <TextBlock Text="{Binding VerificationStatusMessage}" TextWrapping="Wrap" FontSize="12" Foreground="#005FB8" Margin="0,0,0,6" />
+                        <TextBlock AutomationProperties.AutomationId="Apps_PackageBuilder_TargetOsHintText"
+                                   Text="Target OS version defaults to 10.0.19045.0 (operator-controlled deployment target; independent of local or imported inventory OS)."
+                                   FontSize="11" Foreground="#555555" TextWrapping="Wrap" Margin="0,0,0,8" />
 
-                        <Border Background="#FDE7E9" Padding="8" Margin="0,0,0,6"
-                                Visibility="{Binding HasVerificationError, Converter={StaticResource BoolToVis}}">
-                            <TextBlock Text="{Binding VerificationErrorMessage}" TextWrapping="Wrap" Foreground="#A80000" FontSize="11" />
-                        </Border>
-
-                        <Border Background="White" BorderBrush="#E5E5E5" BorderThickness="1" Padding="10"
-                                Visibility="{Binding HasVerificationResult, Converter={StaticResource BoolToVis}}">
-                            <StackPanel>
-                                <WrapPanel Margin="0,0,0,6">
-                                    <TextBlock Text="{Binding VerifiedOverallStatusText, StringFormat='{}Overall Status: {0}'}" FontWeight="SemiBold" Margin="0,0,16,4" />
-                                    <TextBlock Text="{Binding VerifiedSignatureStatusText, StringFormat='{}Signer Trust: {0}'}" FontWeight="SemiBold" Margin="0,0,16,4" />
-                                    <TextBlock Text="{Binding VerifiedFileIntegrityStatusText, StringFormat='{}File Integrity: {0}'}" FontWeight="SemiBold" Margin="0,0,16,4" />
-                                    <TextBlock Text="{Binding VerifiedUpstreamProvenanceText, StringFormat='{}Upstream Provenance: {0}'}" FontWeight="SemiBold" Margin="0,0,16,4" />
-                                </WrapPanel>
-                                <WrapPanel Margin="0,0,0,6">
-                                    <TextBlock Text="{Binding VerifiedPackageName, StringFormat='{}Package: {0}'}" FontSize="11" Margin="0,0,16,2" />
-                                    <TextBlock Text="{Binding VerifiedPackageCreatedAtText, StringFormat='{}Created: {0}'}" FontSize="11" Margin="0,0,16,2" />
-                                    <TextBlock Text="{Binding VerifiedPackageSchema, StringFormat='{}Schema: {0}'}" FontSize="11" Margin="0,0,16,2" />
-                                    <TextBlock Text="{Binding VerifiedSignerIdentityText, StringFormat='{}Signer: {0}'}" FontSize="11" Margin="0,0,16,2" />
-                                    <TextBlock Text="{Binding VerifiedInstallerCount, StringFormat='{}Installers: {0}'}" FontSize="11" Margin="0,0,16,2" />
-                                    <TextBlock Text="{Binding VerifiedDependencyCount, StringFormat='{}Dependencies: {0}'}" FontSize="11" Margin="0,0,16,2" />
-                                </WrapPanel>
-                                <TextBlock Text="{Binding VerifiedLimitationsText, StringFormat='{}Limitations: {0}'}" FontSize="11" Foreground="#555555" TextWrapping="Wrap" Margin="0,0,0,4" />
-                                <TextBlock Text="{Binding VerificationDiagnosticsText}" FontSize="11" Foreground="#444444" TextWrapping="Wrap" Margin="0,0,0,4" />
-                                <TextBlock Text="{Binding VerificationOnlyNotice}" FontSize="11" FontWeight="SemiBold" Foreground="#666666" TextWrapping="Wrap" />
-                            </StackPanel>
-                        </Border>
-
-                        <!-- Offline Deployment Dry-Run & Preflight (M040B Fail-Closed — Execution Disabled) -->
-                        <Border Background="#FFFFFF" BorderBrush="#E5E5E5" BorderThickness="1" Padding="10" Margin="0,8,0,0">
-                            <StackPanel>
-                                <TextBlock Text="Offline Deployment Dry-Run &amp; Preflight (Execution Disabled)"
-                                           FontWeight="SemiBold" FontSize="12" Foreground="#111111" Margin="0,0,0,4" />
-                                <TextBlock Text="{Binding DeploymentGateNotice}"
-                                           AutomationProperties.AutomationId="Apps_Deployment_GateNoticeText"
-                                           FontSize="11" FontWeight="SemiBold" Foreground="#A80000" TextWrapping="Wrap" Margin="0,0,0,6" />
-                                <WrapPanel Margin="0,0,0,6">
-                                    <Button Content="Dry-Run Deployment Preflight"
-                                            AutomationProperties.AutomationId="Apps_Deployment_DryRunButton"
-                                            Command="{Binding PlanOfflineDeploymentCommand}"
-                                            Padding="12,5" Margin="0,0,10,4" />
-                                    <Button Content="Execute Deployment (Disabled)"
-                                            AutomationProperties.AutomationId="Apps_Deployment_ExecuteButton"
-                                            Command="{Binding ExecuteOfflineDeploymentCommand}"
-                                            Padding="12,5" Margin="0,0,0,4" />
-                                </WrapPanel>
-                                <TextBlock Text="{Binding DryRunStatusMessage}"
-                                           AutomationProperties.AutomationId="Apps_Deployment_StatusText"
-                                           FontSize="11" Foreground="#005FB8" TextWrapping="Wrap" Margin="0,0,0,4" />
-                                <Border Background="#FDE7E9" Padding="8" Margin="0,0,0,6"
-                                        Visibility="{Binding HasDryRunError, Converter={StaticResource BoolToVis}}">
-                                    <TextBlock Text="{Binding DryRunErrorMessage}" TextWrapping="Wrap" Foreground="#A80000" FontSize="11" />
-                                </Border>
-                                <DataGrid ItemsSource="{Binding DryRunItems}"
-                                          AutomationProperties.AutomationId="Apps_Deployment_DryRunDataGrid"
-                                          Visibility="{Binding HasDryRunPlan, Converter={StaticResource BoolToVis}}"
-                                          IsReadOnly="True" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False"
-                                          MaxHeight="150" HeadersVisibility="Column" RowHeaderWidth="0"
-                                          GridLinesVisibility="Horizontal" BorderBrush="#E5E5E5" Background="White">
-                                    <DataGrid.Columns>
-                                        <DataGridTextColumn Header="Package ID" Binding="{Binding PackageId}" Width="140" />
-                                        <DataGridTextColumn Header="Version" Binding="{Binding PinnedVersion}" Width="90" />
-                                        <DataGridTextColumn Header="Installer Type" Binding="{Binding InstallerType}" Width="95" />
-                                        <DataGridTextColumn Header="Plan Status" Binding="{Binding Status}" Width="155" />
-                                        <DataGridTextColumn Header="Rollback" Binding="{Binding RollbackSupported}" Width="70" />
-                                        <DataGridTextColumn Header="Summary" Binding="{Binding Summary}" Width="*" />
-                                    </DataGrid.Columns>
-                                </DataGrid>
-                            </StackPanel>
-                        </Border>
+                        <WrapPanel VerticalAlignment="Center">
+                            <Button Content="Select All" Command="{Binding SelectAllCommand}"
+                                    Style="{StaticResource AppsActionButtonStyle}" Padding="8,4" Margin="0,0,8,4" />
+                            <Button Content="Clear Selection" Command="{Binding ClearSelectionCommand}"
+                                    Style="{StaticResource AppsActionButtonStyle}" Padding="8,4" Margin="0,0,16,4" />
+                            <Button Content="1. Analyze Package Plan" Command="{Binding AnalyzeCommand}"
+                                    Style="{StaticResource AppsPrimaryButtonStyle}" Padding="12,5" Margin="0,0,10,4"
+                                    AutomationProperties.AutomationId="Apps_PackageBuilder_AnalyzeButton" />
+                            <Button Content="2. Build / Download Package" Command="{Binding BuildPackageCommand}"
+                                    Style="{StaticResource AppsConfirmButtonStyle}" Padding="12,5" Margin="0,0,10,4"
+                                    AutomationProperties.AutomationId="Apps_PackageBuilder_BuildButton" />
+                            <Button Content="Retry Failed" Command="{Binding RetryFailedCommand}"
+                                    Style="{StaticResource AppsActionButtonStyle}" Padding="10,5" Margin="0,0,10,4"
+                                    Visibility="{Binding HasFailedPackages, Converter={StaticResource BoolToVis}}" />
+                            <Button Content="Cancel" Command="{Binding CancelCommand}"
+                                    Style="{StaticResource AppsActionButtonStyle}" Padding="10,5" Margin="0,0,0,4"
+                                    Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}" />
+                        </WrapPanel>
                     </StackPanel>
-                    </ScrollViewer>
                 </Border>
-            </Expander>
 
-            <!-- Safety Notice -->
-            <TextBlock Grid.Row="5" Margin="0,8,0,0" FontSize="11" Foreground="#666666" TextWrapping="Wrap"
-                       Text="Catalog selection is separated from local installed-application identity (Ambiguous and NotMatched local registrations are never converted into Verified). Analyze resolves metadata only; installers are downloaded to isolated staging only after clicking Build / Download Package and are never executed." />
-        </Grid>
+                <!-- 2. Unified Plan, Progress, Error & Completion Status Region -->
+                <Border x:Name="PackageBuilderStatusCard" Background="#FFFFFF" BorderBrush="#E5E5E5" BorderThickness="1" Padding="12,8" Margin="0,0,0,10">
+                    <StackPanel>
+                        <TextBlock Text="{Binding PlanSummary}"
+                                   AutomationProperties.AutomationId="Apps_PackageBuilder_PlanSummaryText"
+                                   FontSize="11.5" FontWeight="SemiBold" Foreground="#222222" TextWrapping="Wrap" Margin="0,0,0,4" />
+                        <TextBlock Text="{Binding StatusMessage}"
+                                   AutomationProperties.AutomationId="Apps_PackageBuilder_StatusText"
+                                   TextWrapping="Wrap" FontSize="12" Foreground="#004E98" />
+                        <ProgressBar Height="3" IsIndeterminate="True" Margin="0,6,0,0"
+                                     Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}" />
 
-        <!-- WinGet Catalog Section (Local Inventory) -->
-        <Expander Grid.Row="4" Header="WinGet catalog — five curated packages" Margin="0,12,0,0"
-                  Visibility="{Binding IsViewingLocalInventory, Converter={StaticResource BoolToVis}}">
-            <Border BorderBrush="#E5E5E5" BorderThickness="1" Padding="10" Margin="0,6,0,0" DataContext="{Binding Catalog}">
-                <Grid>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                    </Grid.RowDefinitions>
-                    <WrapPanel>
-                        <Button Content="Check for Updates" Command="{Binding CheckCommand}" Padding="10,5" Margin="0,0,12,6"
-                                AutomationProperties.AutomationId="Apps_Catalog_CheckUpdatesButton" />
-                        <Button Content="Cancel check" Command="{Binding CancelCommand}" Padding="10,5" Margin="0,0,12,6"
-                                Visibility="{Binding IsLoading, Converter={StaticResource BoolToVis}}" />
-                        <CheckBox Content="Offline mode" IsChecked="{Binding Offline}" VerticalAlignment="Center" Margin="0,0,0,6" />
-                    </WrapPanel>
-                    <StackPanel Grid.Row="1">
-                        <TextBlock Text="{Binding Status}" TextWrapping="Wrap" FontSize="11" Foreground="#555555" />
-                        <TextBlock Text="Metadata queries may use the network and write WinGet caches/logs. Installed software and source configuration are not changed."
-                                   TextWrapping="Wrap" FontSize="11" Foreground="#666666" Margin="0,4,0,6" />
-                        <ProgressBar Height="3" IsIndeterminate="True" Margin="0,0,0,6"
-                                     Visibility="{Binding IsLoading, Converter={StaticResource BoolToVis}}" />
+                        <Border Background="#FDE7E9" BorderBrush="#E6B8BC" BorderThickness="1" Padding="10,8" Margin="0,8,0,0"
+                                Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="{Binding ErrorMessage}"
+                                       AutomationProperties.AutomationId="Apps_PackageBuilder_ErrorText"
+                                       TextWrapping="Wrap" Foreground="#A80000" FontSize="12" />
+                        </Border>
+
+                        <Border Background="#DFF6DD" BorderBrush="#107C10" BorderThickness="1" Padding="10,8" Margin="0,8,0,0"
+                                Visibility="{Binding HasCompletedOutput, Converter={StaticResource BoolToVis}}">
+                            <StackPanel>
+                                <TextBlock Text="{Binding CompletionNotice}"
+                                           AutomationProperties.AutomationId="Apps_PackageBuilder_CompletionText"
+                                           FontWeight="SemiBold" Foreground="#0B5A0B" TextWrapping="Wrap" />
+                                <TextBlock Text="{Binding CompletedOutputPath, StringFormat='{}Completed output path: {0}'}"
+                                           Margin="0,4,0,0" TextWrapping="Wrap" Foreground="#1F1F1F" />
+                                <TextBlock Text="{Binding TrustStatusNotice}" FontSize="11.5" Foreground="#333333"
+                                           Margin="0,4,0,0" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Border>
                     </StackPanel>
-                    <DataGrid Grid.Row="2" ItemsSource="{Binding Packages}" IsReadOnly="True" AutoGenerateColumns="False"
-                              CanUserAddRows="False" CanUserDeleteRows="False" CanUserSortColumns="False"
-                              MaxHeight="180" MinHeight="55" HeadersVisibility="Column" RowHeaderWidth="0"
-                              Background="White" BorderBrush="#E5E5E5" GridLinesVisibility="Horizontal">
-                        <DataGrid.RowStyle>
-                            <Style TargetType="DataGridRow">
-                                <Setter Property="ToolTip" Value="{Binding Evidence}" />
-                            </Style>
-                        </DataGrid.RowStyle>
-                        <DataGrid.Columns>
-                            <DataGridTextColumn Header="Package ID" Binding="{Binding PackageId}" Width="160" />
-                            <DataGridTextColumn Header="Scope" Binding="{Binding Scope}" Width="90" />
-                            <DataGridTextColumn Header="Installed" Binding="{Binding InstalledVersion}" Width="90" />
-                            <DataGridTextColumn Header="Available" Binding="{Binding AvailableVersion}" Width="90" />
-                            <DataGridTextColumn Header="Source" Binding="{Binding Source.Name}" Width="80" />
-                            <DataGridTextColumn Header="Identity" Binding="{Binding IdentityStatus}" Width="90" />
-                            <DataGridTextColumn Header="Update status" Binding="{Binding UpdateStatus}" Width="120" />
-                            <DataGridTextColumn Header="Evidence" Binding="{Binding Evidence}" Width="280" />
-                        </DataGrid.Columns>
-                    </DataGrid>
-                    <Expander Grid.Row="3" Header="Catalog diagnostics" Margin="0,6,0,0"
-                              Visibility="{Binding Diagnostics, Converter={StaticResource TextToVis}}">
-                        <ScrollViewer MaxHeight="70" VerticalScrollBarVisibility="Auto">
-                            <TextBlock Text="{Binding Diagnostics}" TextWrapping="Wrap" FontSize="11" />
-                        </ScrollViewer>
-                    </Expander>
-                </Grid>
-            </Border>
-        </Expander>
+                </Border>
+
+                <!-- 3. Curated Packages Table (Bounded Height: Never Crushed at 1180x760/1280x720, Never Stretched Excessively at 1920x1080) -->
+                <DataGrid x:Name="Apps_PackageBuilder_PackagesDataGrid"
+                          AutomationProperties.AutomationId="Apps_PackageBuilder_PackagesDataGrid"
+                          ItemsSource="{Binding Packages}" AutoGenerateColumns="False"
+                          CanUserAddRows="False" CanUserDeleteRows="False" CanUserSortColumns="False"
+                          HeadersVisibility="Column" RowHeaderWidth="0" GridLinesVisibility="Horizontal"
+                          ColumnHeaderStyle="{StaticResource AppsColumnHeaderStyle}"
+                          MinRowHeight="26"
+                          MinHeight="160" MaxHeight="280"
+                          BorderBrush="#D6D6D6" Background="White"
+                          EnableRowVirtualization="True"
+                          ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                          ScrollViewer.VerticalScrollBarVisibility="Auto"
+                          PreviewMouseWheel="OnNestedDataGridPreviewMouseWheel"
+                          Margin="0,0,0,10">
+                    <DataGrid.Columns>
+                        <DataGridCheckBoxColumn Header="Select" Binding="{Binding IsSelected, UpdateSourceTrigger=PropertyChanged}" Width="55" />
+                        <DataGridTextColumn Header="Package ID" Binding="{Binding PackageId}" IsReadOnly="True" Width="145" ElementStyle="{StaticResource AppsCellTextStyle}" />
+                        <DataGridTextColumn Header="Application" Binding="{Binding DisplayName}" IsReadOnly="True" Width="135" ElementStyle="{StaticResource AppsCellTextStyle}" />
+                        <DataGridTextColumn Header="Local Identity" Binding="{Binding ObservedInstalledIdentityStatus}" IsReadOnly="True" Width="105" ElementStyle="{StaticResource AppsCellTextStyle}" />
+                        <DataGridTextColumn Header="Pinned Version" Binding="{Binding PinnedVersion}" IsReadOnly="True" Width="100" ElementStyle="{StaticResource AppsCellTextStyle}" />
+                        <DataGridTextColumn Header="Source" Binding="{Binding SourceName}" IsReadOnly="True" Width="75" ElementStyle="{StaticResource AppsCellTextStyle}" />
+                        <DataGridTextColumn Header="Arch" Binding="{Binding ResolvedArchitectureText}" IsReadOnly="True" Width="60" ElementStyle="{StaticResource AppsCellTextStyle}" />
+                        <DataGridTextColumn Header="Installer" Binding="{Binding InstallerType}" IsReadOnly="True" Width="75" ElementStyle="{StaticResource AppsCellTextStyle}" />
+                        <DataGridTextColumn Header="Size" Binding="{Binding EstimatedSizeText}" IsReadOnly="True" Width="85" ElementStyle="{StaticResource AppsCellTextStyle}" />
+                        <DataGridTextColumn Header="Download Status" Binding="{Binding DownloadStatus}" IsReadOnly="True" Width="115" ElementStyle="{StaticResource AppsCellTextStyle}" />
+                        <DataGridTextColumn Header="Checksum Status" Binding="{Binding ChecksumStatus}" IsReadOnly="True" Width="155">
+                            <DataGridTextColumn.ElementStyle>
+                                <Style TargetType="TextBlock" BasedOn="{StaticResource AppsCellTextStyle}">
+                                    <Setter Property="ToolTip" Value="{Binding ChecksumStatus}" />
+                                </Style>
+                            </DataGridTextColumn.ElementStyle>
+                        </DataGridTextColumn>
+                        <DataGridTextColumn Header="Offline Readiness" Binding="{Binding OfflineReadinessStatus}" IsReadOnly="True" Width="210">
+                            <DataGridTextColumn.ElementStyle>
+                                <Style TargetType="TextBlock" BasedOn="{StaticResource AppsWrappingCellTextStyle}">
+                                    <Setter Property="ToolTip" Value="{Binding OfflineReadinessStatus}" />
+                                </Style>
+                            </DataGridTextColumn.ElementStyle>
+                        </DataGridTextColumn>
+                        <DataGridTextColumn Header="Dependencies" Binding="{Binding DependenciesText}" IsReadOnly="True" Width="165">
+                            <DataGridTextColumn.ElementStyle>
+                                <Style TargetType="TextBlock" BasedOn="{StaticResource AppsWrappingCellTextStyle}">
+                                    <Setter Property="ToolTip" Value="{Binding DependenciesText}" />
+                                </Style>
+                            </DataGridTextColumn.ElementStyle>
+                        </DataGridTextColumn>
+                        <DataGridTextColumn Header="Warnings / Errors" Binding="{Binding WarningsAndErrors}" IsReadOnly="True" Width="320">
+                            <DataGridTextColumn.ElementStyle>
+                                <Style TargetType="TextBlock" BasedOn="{StaticResource AppsWrappingCellTextStyle}">
+                                    <Setter Property="ToolTip" Value="{Binding WarningsAndErrors}" />
+                                    <Style.Triggers>
+                                        <Trigger Property="Text" Value="">
+                                            <Setter Property="ToolTip" Value="{x:Null}" />
+                                        </Trigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </DataGridTextColumn.ElementStyle>
+                        </DataGridTextColumn>
+                    </DataGrid.Columns>
+                </DataGrid>
+
+                <!-- 4. Offline Package Verification, Detached Signing & Dry-Run Preflight (No Nested Vertical ScrollViewer) -->
+                <Expander x:Name="Apps_PackageVerificationExpander"
+                          AutomationProperties.AutomationId="Apps_PackageVerificationExpander"
+                          Header="Verify Offline Package, Detached Signing &amp; Dry-Run Preflight (Read-Only — Execution Disabled)"
+                          IsExpanded="False" Margin="0,0,0,10">
+                    <Border Background="#F9F9F9" BorderBrush="#E5E5E5" BorderThickness="1" Padding="12,10" Margin="0,6,0,0">
+                        <StackPanel>
+                            <WrapPanel VerticalAlignment="Center" Margin="0,0,0,8">
+                                <StackPanel Margin="0,0,8,6">
+                                    <TextBlock Text="Package Folder or .zip Archive Path" FontSize="11" Foreground="#555555" />
+                                    <TextBox Text="{Binding VerificationPackagePath, UpdateSourceTrigger=PropertyChanged}"
+                                             Width="340" Padding="6,4" AutomationProperties.Name="Package path to verify or sign" />
+                                </StackPanel>
+                                <Button Content="Browse Folder…" Command="{Binding BrowseVerifyFolderCommand}"
+                                        Style="{StaticResource AppsActionButtonStyle}"
+                                        VerticalAlignment="Bottom" Margin="0,0,6,6" />
+                                <Button Content="Browse ZIP…" Command="{Binding BrowseVerifyZipCommand}"
+                                        Style="{StaticResource AppsActionButtonStyle}"
+                                        VerticalAlignment="Bottom" Margin="0,0,12,6" />
+                                <Button Content="Verify Offline Package" Command="{Binding VerifyPackageCommand}"
+                                        AutomationProperties.AutomationId="Apps_PackageBuilder_VerifyButton"
+                                        Style="{StaticResource AppsPrimaryButtonStyle}"
+                                        Padding="12,5" VerticalAlignment="Bottom" Margin="0,0,16,6" />
+
+                                <StackPanel Margin="0,0,8,6">
+                                    <TextBlock Text="Explicit Signing Identity (Optional)" FontSize="11" Foreground="#555555" />
+                                    <ComboBox ItemsSource="{Binding AvailableSigningKeys}" SelectedItem="{Binding SelectedSigningKey}"
+                                              DisplayMemberPath="DisplayName" MinWidth="200" Padding="6,4"
+                                              AutomationProperties.Name="Explicit signing key identity" />
+                                </StackPanel>
+                                <Button Content="Load Keys" Command="{Binding RefreshSigningKeysCommand}"
+                                        Style="{StaticResource AppsActionButtonStyle}"
+                                        Padding="8,5" VerticalAlignment="Bottom" Margin="0,0,6,6" />
+                                <Button Content="Sign Prepared Package" Command="{Binding SignPackageCommand}"
+                                        AutomationProperties.AutomationId="Apps_PackageBuilder_SignButton"
+                                        Style="{StaticResource AppsActionButtonStyle}"
+                                        Padding="12,5" VerticalAlignment="Bottom" Margin="0,0,0,6" />
+                            </WrapPanel>
+
+                            <TextBlock Text="{Binding VerificationStatusMessage}"
+                                       AutomationProperties.AutomationId="Apps_PackageBuilder_VerificationStatusText"
+                                       TextWrapping="Wrap" FontSize="12" Foreground="#004E98" Margin="0,0,0,6" />
+
+                            <Border Background="#FDE7E9" BorderBrush="#E6B8BC" BorderThickness="1" Padding="8" Margin="0,0,0,6"
+                                    Visibility="{Binding HasVerificationError, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="{Binding VerificationErrorMessage}" TextWrapping="Wrap" Foreground="#A80000" FontSize="11.5" />
+                            </Border>
+
+                            <Border Background="White" BorderBrush="#E5E5E5" BorderThickness="1" Padding="10"
+                                    Visibility="{Binding HasVerificationResult, Converter={StaticResource BoolToVis}}">
+                                <StackPanel>
+                                    <WrapPanel Margin="0,0,0,6">
+                                        <TextBlock Text="{Binding VerifiedOverallStatusText, StringFormat='{}Overall Status: {0}'}" FontWeight="SemiBold" Margin="0,0,16,4" />
+                                        <TextBlock Text="{Binding VerifiedSignatureStatusText, StringFormat='{}Signer Trust: {0}'}" FontWeight="SemiBold" Margin="0,0,16,4" />
+                                        <TextBlock Text="{Binding VerifiedFileIntegrityStatusText, StringFormat='{}File Integrity: {0}'}" FontWeight="SemiBold" Margin="0,0,16,4" />
+                                        <TextBlock Text="{Binding VerifiedUpstreamProvenanceText, StringFormat='{}Upstream Provenance: {0}'}" FontWeight="SemiBold" Margin="0,0,16,4" />
+                                    </WrapPanel>
+                                    <WrapPanel Margin="0,0,0,6">
+                                        <TextBlock Text="{Binding VerifiedPackageName, StringFormat='{}Package: {0}'}" FontSize="11.5" Margin="0,0,16,2" />
+                                        <TextBlock Text="{Binding VerifiedPackageCreatedAtText, StringFormat='{}Created: {0}'}" FontSize="11.5" Margin="0,0,16,2" />
+                                        <TextBlock Text="{Binding VerifiedPackageSchema, StringFormat='{}Schema: {0}'}" FontSize="11.5" Margin="0,0,16,2" />
+                                        <TextBlock Text="{Binding VerifiedSignerIdentityText, StringFormat='{}Signer: {0}'}" FontSize="11.5" Margin="0,0,16,2" />
+                                        <TextBlock Text="{Binding VerifiedInstallerCount, StringFormat='{}Installers: {0}'}" FontSize="11.5" Margin="0,0,16,2" />
+                                        <TextBlock Text="{Binding VerifiedDependencyCount, StringFormat='{}Dependencies: {0}'}" FontSize="11.5" Margin="0,0,16,2" />
+                                    </WrapPanel>
+                                    <TextBlock Text="{Binding VerifiedLimitationsText, StringFormat='{}Limitations: {0}'}" FontSize="11.5" Foreground="#444444" TextWrapping="Wrap" Margin="0,0,0,4" />
+                                    <TextBlock Text="{Binding VerificationDiagnosticsText}" FontSize="11.5" Foreground="#333333" TextWrapping="Wrap" Margin="0,0,0,4" />
+                                    <TextBlock Text="{Binding VerificationOnlyNotice}" FontSize="11.5" FontWeight="SemiBold" Foreground="#555555" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Offline Deployment Dry-Run & Preflight (M040B Fail-Closed — Execution Disabled) -->
+                            <Border Background="#FFFFFF" BorderBrush="#E5E5E5" BorderThickness="1" Padding="10" Margin="0,8,0,0">
+                                <StackPanel>
+                                    <TextBlock Text="Offline Deployment Dry-Run &amp; Preflight (Execution Disabled)"
+                                               FontWeight="SemiBold" FontSize="12" Foreground="#111111" Margin="0,0,0,4" />
+                                    <TextBlock Text="{Binding DeploymentGateNotice}"
+                                               AutomationProperties.AutomationId="Apps_Deployment_GateNoticeText"
+                                               FontSize="11.5" FontWeight="SemiBold" Foreground="#A80000" TextWrapping="Wrap" Margin="0,0,0,6" />
+                                    <WrapPanel Margin="0,0,0,6">
+                                        <Button Content="Dry-Run Deployment Preflight"
+                                                AutomationProperties.AutomationId="Apps_Deployment_DryRunButton"
+                                                Command="{Binding PlanOfflineDeploymentCommand}"
+                                                Style="{StaticResource AppsActionButtonStyle}"
+                                                Padding="12,5" Margin="0,0,10,4" />
+                                        <Button Content="Execute Deployment (Disabled)"
+                                                AutomationProperties.AutomationId="Apps_Deployment_ExecuteButton"
+                                                Command="{Binding ExecuteOfflineDeploymentCommand}"
+                                                Style="{StaticResource AppsActionButtonStyle}"
+                                                Padding="12,5" Margin="0,0,0,4" />
+                                    </WrapPanel>
+                                    <TextBlock Text="{Binding DryRunStatusMessage}"
+                                               AutomationProperties.AutomationId="Apps_Deployment_StatusText"
+                                               FontSize="11.5" Foreground="#004E98" TextWrapping="Wrap" Margin="0,0,0,4" />
+                                    <Border Background="#FDE7E9" BorderBrush="#E6B8BC" BorderThickness="1" Padding="8" Margin="0,0,0,6"
+                                            Visibility="{Binding HasDryRunError, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Text="{Binding DryRunErrorMessage}" TextWrapping="Wrap" Foreground="#A80000" FontSize="11.5" />
+                                    </Border>
+                                    <DataGrid ItemsSource="{Binding DryRunItems}"
+                                              AutomationProperties.AutomationId="Apps_Deployment_DryRunDataGrid"
+                                              Visibility="{Binding HasDryRunPlan, Converter={StaticResource BoolToVis}}"
+                                              IsReadOnly="True" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False"
+                                              MaxHeight="180" HeadersVisibility="Column" RowHeaderWidth="0"
+                                              ColumnHeaderStyle="{StaticResource AppsColumnHeaderStyle}"
+                                              GridLinesVisibility="Horizontal" BorderBrush="#E5E5E5" Background="White"
+                                              ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                                              ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                              PreviewMouseWheel="OnNestedDataGridPreviewMouseWheel">
+                                        <DataGrid.Columns>
+                                            <DataGridTextColumn Header="Package ID" Binding="{Binding PackageId}" Width="140" ElementStyle="{StaticResource AppsCellTextStyle}" />
+                                            <DataGridTextColumn Header="Version" Binding="{Binding PinnedVersion}" Width="90" ElementStyle="{StaticResource AppsCellTextStyle}" />
+                                            <DataGridTextColumn Header="Installer Type" Binding="{Binding InstallerType}" Width="95" ElementStyle="{StaticResource AppsCellTextStyle}" />
+                                            <DataGridTextColumn Header="Plan Status" Binding="{Binding Status}" Width="155" ElementStyle="{StaticResource AppsCellTextStyle}" />
+                                            <DataGridTextColumn Header="Rollback" Binding="{Binding RollbackSupported}" Width="70" ElementStyle="{StaticResource AppsCellTextStyle}" />
+                                            <DataGridTextColumn Header="Summary" Binding="{Binding Summary}" Width="*" MinWidth="200">
+                                                <DataGridTextColumn.ElementStyle>
+                                                    <Style TargetType="TextBlock" BasedOn="{StaticResource AppsWrappingCellTextStyle}">
+                                                        <Setter Property="ToolTip" Value="{Binding Summary}" />
+                                                    </Style>
+                                                </DataGridTextColumn.ElementStyle>
+                                            </DataGridTextColumn>
+                                        </DataGrid.Columns>
+                                    </DataGrid>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </Border>
+                </Expander>
+
+                <!-- 5. Safety Notice -->
+                <TextBlock x:Name="Apps_PackageBuilder_SafetyNoticeText"
+                           AutomationProperties.AutomationId="Apps_PackageBuilder_SafetyNoticeText"
+                           Margin="0,2,0,8" FontSize="11" Foreground="#555555" TextWrapping="Wrap"
+                           Text="Catalog selection is separated from local installed-application identity (Ambiguous and NotMatched local registrations are never converted into Verified). Analyze resolves metadata only; installers are downloaded to isolated staging only after clicking Build / Download Package and are never executed." />
+            </StackPanel>
+        </ScrollViewer>
     </Grid>
 </UserControl>

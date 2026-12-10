@@ -651,7 +651,18 @@ public sealed class OfflinePackageBuilderViewModel : ObservableObject
         StatusMessage = $"Downloading and verifying {analysis.Items.Count} package(s) in isolated staging…";
         NotifyState();
 
-        var progress = new Progress<OfflinePackageBuildProgress>(ReportProgress);
+        object progressGate = new();
+        bool acceptProgress = true;
+        var progress = new Progress<OfflinePackageBuildProgress>(update =>
+        {
+            lock (progressGate)
+            {
+                if (!acceptProgress)
+                    return;
+
+                ReportProgress(update);
+            }
+        });
 
         try
         {
@@ -661,6 +672,8 @@ public sealed class OfflinePackageBuilderViewModel : ObservableObject
                 OptionalWinForgeExecutablePath,
                 progress,
                 cts.Token);
+            lock (progressGate)
+                acceptProgress = false;
             cts.Token.ThrowIfCancellationRequested();
 
             LastBuildResult = result;
@@ -685,7 +698,11 @@ public sealed class OfflinePackageBuilderViewModel : ObservableObject
             }
             else
             {
-                StatusMessage = "Offline package build failed. Temporary staging was cleaned up.";
+                bool hasOutputCollision = result.Diagnostics.Any(d =>
+                    string.Equals(d.Code, "OutputCollision", StringComparison.OrdinalIgnoreCase));
+                StatusMessage = hasOutputCollision
+                    ? "Offline package build stopped: destination already exists (no files overwritten; temporary staging cleaned up)."
+                    : "Offline package build failed. Temporary staging was cleaned up.";
                 ErrorMessage = FormatDiagnostics("Package build failed", result.Diagnostics);
             }
 
@@ -693,6 +710,9 @@ public sealed class OfflinePackageBuilderViewModel : ObservableObject
         }
         catch (OperationCanceledException)
         {
+            lock (progressGate)
+                acceptProgress = false;
+
             foreach (var item in Packages.Where(p => p.IsSelected && p.DownloadStatus is PackageDownloadStatus.Queued or PackageDownloadStatus.Downloading or PackageDownloadStatus.Validating))
             {
                 item.DownloadStatus = PackageDownloadStatus.Canceled;
@@ -703,6 +723,9 @@ public sealed class OfflinePackageBuilderViewModel : ObservableObject
         }
         finally
         {
+            lock (progressGate)
+                acceptProgress = false;
+
             _cancellation = null;
             IsBuilding = false;
             NotifyState();

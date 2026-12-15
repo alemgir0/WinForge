@@ -1,12 +1,13 @@
 ﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
-    Zero-dependency deterministic self-test suite for WinForge v2 G6 UI Acceptance Harness (Slice A).
+    Zero-dependency deterministic self-test suite for WinForge v2 G6 UI Acceptance Harness (Slices A + B).
 
 .DESCRIPTION
-    Tests all 22 Slice A matrix cases, engine primitive coverage for the 7 deferred Slice B/E
-    cases (explicitly reported as DEFERRED, never PASSED in the 29-case matrix), and all 12
-    mandatory SA01-SA09 negative controls (NC-01 through NC-12).
+    Tests 26 of 29 matrix cases (22 Slice A + 4 promoted Slice B Apps adapter end-to-end cases;
+    only 3 Slice E cases remain deferred), all 12 mandatory SA01-SA09 negative controls
+    (NC-01 through NC-12), engine primitives (PRIM-B1, PRIM-E1), and focused Slice B Apps
+    adapter and reviewer-note regression tests.
 
     Runs strictly against mock test doubles via the unexported module-private seam.
     Asserts live tripwire counters remain strictly zero across the entire run.
@@ -20,6 +21,7 @@ try { Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction Stop 
 
 $repoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $commonModulePath = Join-Path $repoRoot 'scripts\ui-acceptance\UIAcceptance.Common.psm1'
+$appsAdapterScriptPath = Join-Path $repoRoot 'scripts\ui-acceptance\Test-AppsUI.ps1'
 $receiptScriptPath = Join-Path $repoRoot 'scripts\ui-acceptance\New-UIBuildReceipt.ps1'
 $entryScriptPath = Join-Path $repoRoot 'scripts\ui-acceptance\Invoke-UIAcceptance.ps1'
 $selfTestScriptPath = $PSCommandPath
@@ -167,6 +169,7 @@ $script:HarnessMetrics = @{ TotalMockTransportCalls = 0 }
 $script:TestResults = New-Object 'System.Collections.Generic.List[object]'
 $script:NcResults = New-Object 'System.Collections.Generic.List[object]'
 $script:PrimitiveResults = New-Object 'System.Collections.Generic.List[object]'
+$script:AppsAdapterResults = New-Object 'System.Collections.Generic.List[object]'
 
 function Assert-True {
     param([bool]$Condition, [string]$Message)
@@ -237,6 +240,7 @@ function Invoke-TestCase {
 
     if ($Category -eq 'Matrix') { $script:TestResults.Add($rec) }
     elseif ($Category -eq 'NegativeControl') { $script:NcResults.Add($rec) }
+    elseif ($Category -eq 'AppsAdapter') { $script:AppsAdapterResults.Add($rec) }
     else { $script:PrimitiveResults.Add($rec) }
 
     $tag = if ($passed) { '[PASS]' } else { '[FAIL]' }
@@ -566,6 +570,436 @@ function Invoke-InternalCampaign {
         param($P)
         Invoke-UIAcceptanceCampaignInternal @P
     } $Params)
+}
+
+function New-AppsAdapterMockTransport {
+    param(
+        [hashtable]$Faults = @{}
+    )
+
+    $base = New-BaseMockTransport
+    $metrics = $script:HarnessMetrics
+    $validPng = $script:ValidPngBytes
+    $counters = $base.Counters
+
+    $appsCounters = @{
+        InvokedIds              = (New-Object 'System.Collections.Generic.List[string]')
+        Actions                 = (New-Object 'System.Collections.Generic.List[string]')
+        ResizeCalls             = (New-Object 'System.Collections.Generic.List[string]')
+        ScreenshotPaths         = (New-Object 'System.Collections.Generic.List[string]')
+        ExecuteInvokeCount      = 0
+        ProhibitedInvokeCount   = 0
+        ImportButtonInvokeCount = 0
+        CheckUpdatesInvokeCount = 0
+        ExportButtonInvokeCount = 0
+        DryRunInvokeCount       = 0
+        ModalInspectCount       = 0
+        ResizeCallCount         = 0
+    }
+
+    $prohibitedSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($pidItem in @(
+        'Apps_Deployment_ExecuteButton', 'Apps_Deployment_DryRunButton', 'Apps_PackageBuilder_BuildButton',
+        'Apps_PackageBuilder_SignButton', 'Apps_PackageBuilder_AnalyzeButton', 'Apps_PackageBuilder_VerifyButton',
+        'Apps_Catalog_CheckUpdatesButton', 'Apps_ExportButton', 'Nav_Logs', 'Dashboard_Open_Logs'
+    )) {
+        [void]$prohibitedSet.Add($pidItem)
+    }
+
+    $appsState = @{
+        Mode                    = 'Startup'
+        HasImportedInventory    = $false
+        SearchText              = if ($Faults.ContainsKey('InitialSearchText')) { [string]$Faults['InitialSearchText'] } else { '' }
+        RefreshLoadingRemaining = 0
+        Expanders               = @{
+            'Apps_LocalDetailsExpander'        = 'Collapsed'
+            'Apps_WinGetCatalogExpander'       = 'Collapsed'
+            'Apps_ImportedDetailsExpander'     = 'Collapsed'
+            'Apps_PackageVerificationExpander' = 'Collapsed'
+        }
+        LocalScrolled           = $false
+        PbScrolled              = $false
+        ModalOpen               = $false
+        ModalFixturePath        = ''
+        CurrentWidth            = 1180
+        CurrentHeight           = 760
+        WindowState             = 'Normal'
+    }
+
+    $base.AppsCounters = $appsCounters
+    $base.AppsState = $appsState
+
+    if ($Faults.ContainsKey('EnableDuplicateSearchCheck') -and [bool]$Faults['EnableDuplicateSearchCheck']) {
+        $base.EnableDuplicateSearchCheck = $true
+    }
+
+    $base.GetWindowGeometry = {
+        param([object]$Anchor)
+        $metrics.TotalMockTransportCalls++
+        if ($Faults.ContainsKey('DpiUncertainOnResize') -and [bool]$Faults['DpiUncertainOnResize'] -and $appsCounters.ResizeCallCount -ge 1) {
+            return (New-MockWindowSnapshot -Width $appsState.CurrentWidth -Height $appsState.CurrentHeight -WindowState $appsState.WindowState -Dpi 0 -TargetAwareness 'Unaware')
+        }
+        return (New-MockWindowSnapshot -Width $appsState.CurrentWidth -Height $appsState.CurrentHeight -WindowState $appsState.WindowState)
+    }.GetNewClosure()
+
+    $base.SetWindowBounds = {
+        param([object]$Anchor, [int]$X, [int]$Y, [int]$W, [int]$H, [bool]$Max)
+        $metrics.TotalMockTransportCalls++
+        $appsCounters.ResizeCallCount++
+        $appsCounters.ResizeCalls.Add("${W}x${H}:$Max")
+        if ($Faults.ContainsKey('ResizeMismatch') -and [bool]$Faults['ResizeMismatch'] -and (-not $Max)) {
+            $appsState.WindowState = 'Normal'
+            $appsState.CurrentWidth = 1125
+            $appsState.CurrentHeight = 750
+            return $true
+        }
+        if ($Max) {
+            $appsState.WindowState = 'Maximized'
+        }
+        else {
+            $appsState.WindowState = 'Normal'
+            $appsState.CurrentWidth = [Math]::Max($W, 900)
+            $appsState.CurrentHeight = [Math]::Max($H, 600)
+        }
+        return $true
+    }.GetNewClosure()
+
+    $base.InspectModalState = {
+        param([object]$Anchor)
+        $metrics.TotalMockTransportCalls++
+        $appsCounters.ModalInspectCount++
+
+        if ($Faults.ContainsKey('ConsentExeOnModalCall') -and $appsCounters.ModalInspectCount -ge [int]$Faults['ConsentExeOnModalCall']) {
+            return [PSCustomObject]@{ MainWindowEnabled = $true; Dialogs = @(); ConsentExeDetected = $true }
+        }
+        if ($Faults.ContainsKey('RogueModalOnModalCall') -and $appsCounters.ModalInspectCount -ge [int]$Faults['RogueModalOnModalCall']) {
+            return [PSCustomObject]@{
+                MainWindowEnabled  = $false
+                ConsentExeDetected = $false
+                Dialogs            = @((New-MockWindowSnapshot -ClassName '#32770' -WindowText 'Unexpected Rogue Dialog' -Hwnd ([IntPtr]0x6060) -OwnerHwnd $Anchor.MainHwnd -ProcessId $Anchor.Pid))
+            }
+        }
+        if ($appsState.ModalOpen) {
+            return [PSCustomObject]@{
+                MainWindowEnabled  = $false
+                ConsentExeDetected = $false
+                Dialogs            = @((New-MockWindowSnapshot -ClassName '#32770' -WindowText 'Import Offline Application Inventory' -Hwnd ([IntPtr]0x4004) -OwnerHwnd $Anchor.MainHwnd -ProcessId $Anchor.Pid))
+            }
+        }
+        return [PSCustomObject]@{ MainWindowEnabled = $true; Dialogs = @(); ConsentExeDetected = $false }
+    }.GetNewClosure()
+
+    $base.InvokeWinApp = {
+        param([string[]]$CmdArgs, [int]$TimeoutMs)
+        $metrics.TotalMockTransportCalls++
+        $counters.InvokeWinAppCount++
+        $verb = if ($CmdArgs.Length -ge 2) { $CmdArgs[1] } else { '' }
+        $sel = if ($CmdArgs.Length -ge 3) { $CmdArgs[2] } else { '' }
+        $appsCounters.Actions.Add("${verb}:${sel}")
+
+        if ($verb -eq 'screenshot') {
+            $counters.ScreenshotCallCount++
+            $outIdx = [Array]::IndexOf($CmdArgs, '-o')
+            if ($outIdx -ge 0 -and ($outIdx + 1) -lt $CmdArgs.Length) {
+                $outFile = $CmdArgs[$outIdx + 1]
+                $appsCounters.ScreenshotPaths.Add($outFile)
+                [System.IO.File]::WriteAllBytes($outFile, $validPng)
+            }
+            return [PSCustomObject]@{ ExitCode = 0; Stdout = '{"ok":true}'; Stderr = ''; DurationMs = 4 }
+        }
+
+        if ($verb -eq 'invoke') {
+            $appsCounters.InvokedIds.Add($sel)
+            if ($prohibitedSet.Contains($sel)) { $appsCounters.ProhibitedInvokeCount++ }
+            if ($sel -eq 'Apps_Deployment_ExecuteButton') { $appsCounters.ExecuteInvokeCount++ }
+            if ($sel -eq 'Apps_ImportButton') { $appsCounters.ImportButtonInvokeCount++ }
+            if ($sel -eq 'Apps_Catalog_CheckUpdatesButton') { $appsCounters.CheckUpdatesInvokeCount++ }
+            if ($sel -eq 'Apps_ExportButton') { $appsCounters.ExportButtonInvokeCount++ }
+            if ($sel -eq 'Apps_Deployment_DryRunButton') { $appsCounters.DryRunInvokeCount++ }
+
+            $actIdx = [Array]::IndexOf($CmdArgs, '--action')
+            $actName = if ($actIdx -ge 0 -and ($actIdx + 1) -lt $CmdArgs.Length) { $CmdArgs[$actIdx + 1] } else { 'invoke' }
+
+            if ($sel -eq 'Nav_Apps') {
+                $appsState.Mode = 'Local'
+            }
+            elseif ($sel -eq 'Apps_PackageBuilderButton') {
+                $appsState.Mode = 'PackageBuilder'
+                $appsState.PbScrolled = $false
+            }
+            elseif ($sel -eq 'Apps_LocalInventoryButton') {
+                $appsState.Mode = 'Local'
+            }
+            elseif ($sel -eq 'Apps_RefreshButton') {
+                if ($Faults.ContainsKey('RefreshNeverEntersLoading') -and [bool]$Faults['RefreshNeverEntersLoading']) {
+                    $appsState.RefreshLoadingRemaining = 0
+                }
+                elseif ($Faults.ContainsKey('RefreshStuckLoading') -and [bool]$Faults['RefreshStuckLoading']) {
+                    $appsState.RefreshLoadingRemaining = 999
+                }
+                else {
+                    $appsState.RefreshLoadingRemaining = 2
+                }
+            }
+            elseif ($sel -eq 'Apps_ImportButton') {
+                $appsState.ModalOpen = $true
+            }
+            elseif ($sel -eq '1') {
+                $appsState.ModalOpen = $false
+                $appsState.Mode = 'Imported'
+                $appsState.HasImportedInventory = $true
+            }
+            elseif ($sel -eq 'Apps_CloseImportedButton') {
+                $appsState.Mode = 'Local'
+                $appsState.HasImportedInventory = $false
+            }
+            elseif ($appsState.Expanders.ContainsKey($sel)) {
+                if ($actName -eq 'expand') { $appsState.Expanders[$sel] = 'Expanded' }
+                elseif ($actName -eq 'collapse') { $appsState.Expanders[$sel] = 'Collapsed' }
+            }
+            return [PSCustomObject]@{ ExitCode = 0; Stdout = '{"ok":true}'; Stderr = ''; DurationMs = 3 }
+        }
+
+        if ($verb -eq 'set-value') {
+            $newVal = if ($CmdArgs.Length -ge 4) { $CmdArgs[3] } else { '' }
+            if ($sel -eq 'Apps_SearchBox') {
+                if ($Faults.ContainsKey('FailSearchRestore') -and [bool]$Faults['FailSearchRestore'] -and $newVal -eq '') {
+                    # Intentionally refuse to clear search box
+                }
+                else {
+                    $appsState.SearchText = $newVal
+                }
+            }
+            elseif ($sel -eq '1148') {
+                $appsState.ModalFixturePath = $newVal
+            }
+            return [PSCustomObject]@{ ExitCode = 0; Stdout = '{"ok":true}'; Stderr = ''; DurationMs = 3 }
+        }
+
+        if ($verb -eq 'get-value') {
+            $valOut = if ($sel -eq '1148') { $appsState.ModalFixturePath } else { $appsState.SearchText }
+            $jsonVal = ConvertTo-Json -Compress -InputObject @{ value = $valOut }
+            return [PSCustomObject]@{ ExitCode = 0; Stdout = $jsonVal; Stderr = ''; DurationMs = 3 }
+        }
+
+        if ($verb -eq 'scroll') {
+            if ($sel -eq 'Apps_LocalInventory_ScrollViewer') {
+                $appsState.LocalScrolled = $true
+            }
+            elseif ($sel -eq 'Apps_PackageBuilder_ScrollViewer') {
+                if (-not ($Faults.ContainsKey('PbScrollNoMovement') -and [bool]$Faults['PbScrollNoMovement'])) {
+                    $appsState.PbScrolled = $true
+                }
+            }
+            return [PSCustomObject]@{ ExitCode = 0; Stdout = '{"ok":true}'; Stderr = ''; DurationMs = 3 }
+        }
+
+        if ($verb -eq 'search') {
+            if ($Faults.ContainsKey('DuplicateSearchControlId') -and $sel -eq [string]$Faults['DuplicateSearchControlId']) {
+                return [PSCustomObject]@{ ExitCode = 0; Stdout = '{"matchCount":2}'; Stderr = ''; DurationMs = 3 }
+            }
+            return [PSCustomObject]@{ ExitCode = 0; Stdout = '{"matchCount":1}'; Stderr = ''; DurationMs = 3 }
+        }
+
+        if ($verb -eq 'get-property') {
+            # Fault injections for missing / duplicate / wrong-type
+            if ($Faults.ContainsKey('FailVerExpAfterResize') -and [bool]$Faults['FailVerExpAfterResize'] -and
+                $sel -eq 'Apps_PackageVerificationExpander' -and $appsCounters.ResizeCallCount -ge 1) {
+                return [PSCustomObject]@{ ExitCode = 1; Stdout = ''; Stderr = 'error: element_not_found for Apps_PackageVerificationExpander'; DurationMs = 3 }
+            }
+            if ($Faults.ContainsKey('MissingControlId') -and $sel -eq [string]$Faults['MissingControlId']) {
+                return [PSCustomObject]@{ ExitCode = 1; Stdout = ''; Stderr = "error: element_not_found for $sel"; DurationMs = 3 }
+            }
+            if ($Faults.ContainsKey('DuplicateControlId') -and $sel -eq [string]$Faults['DuplicateControlId']) {
+                if ($Faults.ContainsKey('DuplicateViaStderr') -and [bool]$Faults['DuplicateViaStderr']) {
+                    return [PSCustomObject]@{ ExitCode = 1; Stdout = ''; Stderr = "ambiguous_selector: $sel matched 2 elements"; DurationMs = 3 }
+                }
+                return [PSCustomObject]@{ ExitCode = 0; Stdout = '{"matchCount":2,"element":{"automationId":"' + $sel + '","type":"Button","isEnabled":true},"properties":{"IsEnabled":"True"}}'; Stderr = ''; DurationMs = 3 }
+            }
+
+            $typeIdx = [Array]::IndexOf($CmdArgs, '--type')
+            $reqType = if ($typeIdx -ge 0 -and ($typeIdx + 1) -lt $CmdArgs.Length) { $CmdArgs[$typeIdx + 1] } else { 'Button' }
+            $propIdx = [Array]::IndexOf($CmdArgs, '--property')
+            $reqProp = if ($propIdx -ge 0 -and ($propIdx + 1) -lt $CmdArgs.Length) { $CmdArgs[$propIdx + 1] } else { 'IsEnabled' }
+
+            $actualType = $reqType
+            if ($Faults.ContainsKey('WrongTypeControlId') -and $sel -eq [string]$Faults['WrongTypeControlId']) {
+                $actualType = if ($reqType -eq 'Text') { 'Button' } else { 'Text' }
+            }
+
+            $isEn = $true
+            $propEn = 'True'
+            $isInv = $true
+            $elName = $sel
+            $x = 90; $y = 180; $w = 200; $h = 36; $off = $false
+            $props = @{}
+
+            switch ($sel) {
+                'Nav_Apps' { $elName = 'Apps'; $x = 12; $y = 140; $w = 160; $h = 36 }
+                'Apps_HeaderTitle' { $elName = 'Apps'; $x = 80; $y = 88; $w = 90; $h = 30 }
+                'Apps_ModeBadgeText' {
+                    $elName = switch ($appsState.Mode) {
+                        'Imported'       { 'IMPORTED OFFLINE INVENTORY' }
+                        'PackageBuilder' { 'OFFLINE PACKAGE BUILDER' }
+                        default          { 'LOCAL INVENTORY' }
+                    }
+                    $x = 180; $y = 90; $w = 220; $h = 26
+                }
+                'Apps_LocalInventoryButton' {
+                    $isEn = ($appsState.Mode -ne 'Local')
+                    $propEn = if ($isEn) { 'True' } else { 'False' }
+                }
+                'Apps_PackageBuilderButton' {
+                    $isEn = ($appsState.Mode -ne 'PackageBuilder')
+                    $propEn = if ($isEn) { 'True' } else { 'False' }
+                }
+                'Apps_ImportedInventoryButton' {
+                    $isEn = ($appsState.Mode -ne 'Imported')
+                    $propEn = if ($isEn) { 'True' } else { 'False' }
+                }
+                'Apps_CloseImportedButton' {
+                    $isEn = [bool]$appsState.HasImportedInventory
+                    $propEn = if ($isEn) { 'True' } else { 'False' }
+                }
+                'Apps_RefreshButton' {
+                    if ($reqProp -eq 'IsEnabled' -and $appsState.RefreshLoadingRemaining -gt 0) {
+                        $isEn = $false
+                        $propEn = 'False'
+                        $appsState.RefreshLoadingRemaining--
+                    }
+                }
+                'Apps_ExportButton' {
+                    if ($Faults.ContainsKey('RefreshPostExportDisabled') -and [bool]$Faults['RefreshPostExportDisabled']) {
+                        $isEn = $false
+                        $propEn = 'False'
+                    }
+                }
+                'Apps_SearchBox' {
+                    $props['Value'] = $appsState.SearchText
+                }
+                'Apps_LocalInventory_ScrollViewer' {
+                    $x = 80; $y = 120; $w = 1000; $h = 550
+                }
+                'Apps_LocalDataGrid' {
+                    $x = 90; $y = 180; $w = 960; $h = 240
+                    if ($Faults.ContainsKey('LocalClipped') -and [bool]$Faults['LocalClipped']) {
+                        $w = 1150
+                    }
+                }
+                'Apps_LocalDetailsExpander' {
+                    $detState = $appsState.Expanders['Apps_LocalDetailsExpander']
+                    $x = 90; $y = 430; $w = 960; $h = if ($detState -eq 'Expanded') { 90 } else { 36 }
+                    if ($Faults.ContainsKey('LocalOverlap') -and [bool]$Faults['LocalOverlap']) {
+                        $y = 390
+                    }
+                    if (-not ($Faults.ContainsKey('MissingExpandCollapsePattern') -and [bool]$Faults['MissingExpandCollapsePattern'])) {
+                        $props['ExpandCollapseState'] = $detState
+                    }
+                }
+                'Apps_WinGetCatalogExpander' {
+                    $wgState = $appsState.Expanders['Apps_WinGetCatalogExpander']
+                    $x = 90; $w = 960; $h = if ($wgState -eq 'Expanded') { 90 } else { 36 }
+                    if ($Faults.ContainsKey('LocalWinGetOffscreenInitially') -and [bool]$Faults['LocalWinGetOffscreenInitially'] -and (-not $appsState.LocalScrolled)) {
+                        $y = 760; $off = $true
+                    }
+                    else {
+                        $y = 530; $off = $false
+                    }
+                    if (-not ($Faults.ContainsKey('MissingExpandCollapsePattern') -and [bool]$Faults['MissingExpandCollapsePattern'])) {
+                        $props['ExpandCollapseState'] = $wgState
+                    }
+                }
+                'Apps_ImportedInventory_ScrollViewer' {
+                    $x = 80; $y = 120; $w = 1000; $h = 550
+                }
+                'Apps_ImportedDataGrid' {
+                    $x = 90; $y = 180; $w = 960; $h = 240
+                }
+                'Apps_ImportedDetailsExpander' {
+                    $impState = $appsState.Expanders['Apps_ImportedDetailsExpander']
+                    $x = 90; $y = 430; $w = 960; $h = if ($impState -eq 'Expanded') { 90 } else { 36 }
+                    $props['ExpandCollapseState'] = $impState
+                }
+                'Apps_PackageBuilder_ScrollViewer' {
+                    $x = 80; $y = 120; $w = 1000; $h = 550
+                }
+                'Apps_PackageBuilder_PackagesDataGrid' {
+                    $x = 90; $y = 180; $w = 960; $h = 210
+                }
+                'Apps_PackageBuilder_TargetOsVersionTextBox' {
+                    $props['Value'] = '10.0.19045.0'
+                }
+                'Apps_PackageBuilder_PlanSummaryText' {
+                    $elName = 'Curated packages: 5 available, 0 selected.'
+                }
+                'Apps_PackageBuilder_StatusText' {
+                    $elName = 'Ready to analyze offline package plan.'
+                }
+                'Apps_PackageVerificationExpander' {
+                    $pvState = $appsState.Expanders['Apps_PackageVerificationExpander']
+                    $x = 90; $y = 400; $w = 960; $h = if ($pvState -eq 'Expanded') { 120 } else { 36 }
+                    $props['ExpandCollapseState'] = $pvState
+                }
+                'Apps_Deployment_ExecuteButton' {
+                    $isEn = ($Faults.ContainsKey('ExecuteEnabled') -and [bool]$Faults['ExecuteEnabled'])
+                    $propEn = if ($isEn -or ($Faults.ContainsKey('ExecuteInconsistent') -and [bool]$Faults['ExecuteInconsistent'])) { 'True' } else { 'False' }
+                    $isInv = $true
+                    $x = 120; $w = 220; $h = 36
+                    if ($Faults.ContainsKey('PbExecuteAlreadyVisible') -and [bool]$Faults['PbExecuteAlreadyVisible']) {
+                        $y = 480; $off = $false
+                    }
+                    elseif ($appsState.PbScrolled -and (-not ($Faults.ContainsKey('PbScrollNoMovement') -and [bool]$Faults['PbScrollNoMovement']))) {
+                        $y = 540; $off = $false
+                    }
+                    else {
+                        $y = 1005; $off = $true
+                    }
+                }
+                'Apps_Deployment_GateNoticeText' {
+                    $elName = 'Deployment execution is DISABLED (fail-closed). Dry-run preflight & recipe inspection only; no installer can be launched.'
+                    $x = 100; $y = 500; $w = 880; $h = 28
+                }
+                'Apps_Deployment_DryRunButton' {
+                    $isEn = $false
+                    $propEn = 'False'
+                    $x = 100; $y = 540; $w = 200; $h = 36
+                }
+                'Apps_PackageBuilder_SafetyNoticeText' {
+                    $elName = 'Catalog selection is separated from local installed-application identity.'
+                    $x = 90; $y = 590; $w = 960; $h = 40
+                }
+                '1' {
+                    $elName = 'Open'
+                }
+            }
+
+            $props['IsEnabled'] = $propEn
+            $props['Name'] = $elName
+            $props['BoundingRectangle'] = "$x,$y,$w,$h"
+
+            $jsonOut = ConvertTo-Json -Compress -InputObject @{
+                matchCount = 1
+                element    = @{
+                    automationId = $sel
+                    type         = $actualType
+                    name         = $elName
+                    isEnabled    = $isEn
+                    isInvokable  = $isInv
+                    x            = $x
+                    y            = $y
+                    width        = $w
+                    height       = $h
+                    isOffscreen  = $off
+                }
+                properties = $props
+            }
+            return [PSCustomObject]@{ ExitCode = 0; Stdout = $jsonOut; Stderr = ''; DurationMs = 3 }
+        }
+
+        return [PSCustomObject]@{ ExitCode = 0; Stdout = '{"ok":true}'; Stderr = ''; DurationMs = 3 }
+    }.GetNewClosure()
+
+    return $base
 }
 
 # ============================================================================
@@ -1434,11 +1868,11 @@ Invoke-TestCase -Id 'M-29' -Name '#29 H01 Build receipt generation -> clean pass
 }
 
 # ----------------------------------------------------------------------------
-# PART B: ENGINE PRIMITIVE COVERAGE FOR THE 7 DEFERRED SLICE B/E CASES
+# PART B: ENGINE PRIMITIVE COVERAGE FOR SLICE B & DEFERRED SLICE E CASES
 # (Explicitly tracked separately — NEVER counted as Passed in 29-case matrix!)
 # ----------------------------------------------------------------------------
 
-Invoke-TestCase -Id 'PRIM-B1' -Name 'Engine Primitive for Deferred #1/#5/#6/#11 (DeploymentGate disabled/enabled + SafeModalImport + CAPTURED->REVIEW_REQUIRED)' -Category 'Primitive' -Body {
+Invoke-TestCase -Id 'PRIM-B1' -Name 'Engine Primitive for Slice B #1/#5/#6/#11 (DeploymentGate disabled/enabled + SafeModalImport + CAPTURED->REVIEW_REQUIRED)' -Category 'Primitive' -Body {
     $ws = New-SyntheticBuildWorkspace -Tag 'primB'
     $fixPath = Join-Path $ws.BaseDir 'synthetic-inventory.json'
     [System.IO.File]::WriteAllText($fixPath, '{"schemaVersion":1,"applications":[{"displayName":"SyntheticApp"}]}')
@@ -1954,20 +2388,59 @@ Invoke-TestCase -Id 'NC-07' -Name 'NC-07 (SA07): Full 7-case outcome aggregation
     Assert-False $p3.G6AcceptanceComplete 'g6AcceptanceComplete always false'
 }
 
-Invoke-TestCase -Id 'NC-08' -Name 'NC-08 (SA08): Zero registered adapters -> BLOCKED (2) before launch, 0 WinForge starts, 0 Test-*UI.ps1 on disk' -Category 'NegativeControl' -Body {
+Invoke-TestCase -Id 'NC-08' -Name 'NC-08 (SA08): Static Apps adapter only, zero-adapter override -> BLOCKED(2), unverified live caps -> BLOCKED(2) pre-launch, live override forbidden' -Category 'NegativeControl' -Body {
     $ws = New-SyntheticBuildWorkspace -Tag 'nc08'
+
+    # 1. Zero-registered-adapter negative control via internal -AdapterRegistryOverride @{}
     foreach ($modSel in @(@('Apps'), @('All'))) {
         $tr = New-BaseMockTransport
         $res = Invoke-InternalCampaign -Params @{
             Modules = $modSel; BuildOutputRoot = $ws.BuildDir; BuildReceiptPath = $ws.ReceiptPath
             ExpectedCommit = $script:ValidCommitSha; ExpectedWinAppSha256 = $script:ValidWinAppSha
             OutputRoot = $ws.OutputDir; RepoRootOverride = $ws.RepoDir; Transport = $tr
+            AdapterRegistryOverride = @{}
         }
-        Assert-Equal 2 $res.ExitCode "No adapters registered must return BLOCKED (2) for -Modules $($modSel -join ',')"
-        Assert-Equal 0 $tr.Counters.AppStartCount 'MockWinForgeProcessStartCount must be 0'
+        Assert-Equal 2 $res.ExitCode "Zero adapters registered must return BLOCKED (2) for -Modules $($modSel -join ',')"
+        Assert-Equal 0 $tr.Counters.AppStartCount 'MockWinForgeProcessStartCount must be 0 with empty registry'
     }
+
+    # 2. Static registry contains exact 1 entry (Apps -> Test-AppsUI.ps1, Invoke-AppsUIAcceptance) matching exact 1 Test-*UI.ps1 on disk
+    $reg = & $mod { Get-RegisteredModuleAdapters }
+    Assert-Equal 1 $reg.Count 'Static adapter registry must contain exactly 1 entry in Slice B'
+    Assert-True ($reg.ContainsKey('Apps')) 'Apps adapter must be registered'
+    Assert-Equal 'Test-AppsUI.ps1' $reg['Apps'].RelativeScript 'Static relative script matches Test-AppsUI.ps1'
+    Assert-Equal 'Invoke-AppsUIAcceptance' $reg['Apps'].EntryFunction 'Static entry function matches Invoke-AppsUIAcceptance'
     $adapterFiles = @([System.IO.Directory]::GetFiles((Join-Path $repoRoot 'scripts\ui-acceptance'), 'Test-*UI.ps1', [System.IO.SearchOption]::AllDirectories))
-    Assert-Equal 0 $adapterFiles.Count 'Zero Test-*UI.ps1 files may exist in Slice A'
+    Assert-Equal 1 $adapterFiles.Count 'Exactly 1 Test-*UI.ps1 file may exist on disk in Slice B'
+    Assert-Equal 'Test-AppsUI.ps1' ([System.IO.Path]::GetFileName($adapterFiles[0])) 'On-disk adapter matches static registry entry'
+
+    # 3. Running -Modules @('Apps') with default unverified capabilities fails closed BLOCKED (2) BEFORE launch
+    $trDef = New-BaseMockTransport
+    $resDef = Invoke-InternalCampaign -Params @{
+        Modules = @('Apps'); BuildOutputRoot = $ws.BuildDir; BuildReceiptPath = $ws.ReceiptPath
+        ExpectedCommit = $script:ValidCommitSha; ExpectedWinAppSha256 = $script:ValidWinAppSha
+        OutputRoot = $ws.OutputDir; RepoRootOverride = $ws.RepoDir; Transport = $trDef
+    }
+    Assert-Equal 2 $resDef.ExitCode 'Default unverified capabilities must return BLOCKED (2) before launch'
+    Assert-Equal 0 $trDef.Counters.AppStartCount 'WinForge must NOT start when InvokeActionSemanticsVerified is false'
+    Assert-Equal 0 $trDef.Counters.InvokeWinAppCount 'WinApp CLI must NOT run when InvokeActionSemanticsVerified is false'
+    Assert-Equal 'SA03_INVOKE_ACTION_UNVERIFIED' $resDef.Session.Scenarios[0].ReasonCode 'Reason SA03_INVOKE_ACTION_UNVERIFIED'
+
+    # 4. -AdapterRegistryOverride MUST be rejected if Transport.Mode == Live (before any launch, 0 live tripwire increment)
+    $threwLiveOverride = $false
+    try {
+        [void](Invoke-InternalCampaign -Params @{
+            Modules = @('Apps'); BuildOutputRoot = $ws.BuildDir; BuildReceiptPath = $ws.ReceiptPath
+            ExpectedCommit = $script:ValidCommitSha; ExpectedWinAppSha256 = $script:ValidWinAppSha
+            OutputRoot = $ws.OutputDir; RepoRootOverride = $ws.RepoDir
+            Transport = @{ Mode = 'Live' }
+            AdapterRegistryOverride = @{}
+        })
+    }
+    catch {
+        if ($_.Exception.Message -like '*SA08_ADAPTER_OVERRIDE_FORBIDDEN_IN_LIVE*') { $threwLiveOverride = $true }
+    }
+    Assert-True $threwLiveOverride '-AdapterRegistryOverride must throw SA08_ADAPTER_OVERRIDE_FORBIDDEN_IN_LIVE in Live mode'
 }
 
 Invoke-TestCase -Id 'NC-09' -Name 'NC-09 (SA09): DPI context uncertainty cannot produce exact geometry acceptance + nested-scroll boundary forwarding negative test' -Category 'NegativeControl' -Body {
@@ -2160,7 +2633,7 @@ Invoke-TestCase -Id 'NC-11' -Name 'NC-11 (SA05): ZIP 1-byte tamper with identica
     Assert-Equal 'ZIP_UNSAFE_ENTRY_ATTRIBUTES' $vSym.ReasonCode 'Reason ZIP_UNSAFE_ENTRY_ATTRIBUTES'
 }
 
-Invoke-TestCase -Id 'NC-12' -Name 'NC-12 (SA08): Live tripwires==0, AST hygiene on all 4 files, child host rejects prohibited CLI flags with 0 dirs created' -Category 'NegativeControl' -Body {
+Invoke-TestCase -Id 'NC-12' -Name 'NC-12 (SA08): Live tripwires==0, AST hygiene on all 5 files, exported -Modules ValidateNotNullOrEmpty, child host rejects prohibited flags' -Category 'NegativeControl' -Body {
     # 1. Verify live tripwire counters are strictly 0 and mock calls > 0
     $tripwires = & $mod {
         [PSCustomObject]@{
@@ -2174,8 +2647,8 @@ Invoke-TestCase -Id 'NC-12' -Name 'NC-12 (SA08): Live tripwires==0, AST hygiene 
     Assert-Equal 0 $tripwires.LiveWinForge 'LiveWinForgeProcessStartCount must be 0'
     Assert-True ($script:HarnessMetrics.TotalMockTransportCalls -gt 0) 'TotalMockTransportCalls must be > 0'
 
-    # 2. AST hygiene across all 4 files
-    $allFiles = @($commonModulePath, $receiptScriptPath, $entryScriptPath, $selfTestScriptPath)
+    # 2. AST hygiene across all 5 files
+    $allFiles = @($commonModulePath, $appsAdapterScriptPath, $receiptScriptPath, $entryScriptPath, $selfTestScriptPath)
     $bannedCommands = @('Invoke-Expression', 'iex', 'Get-FileHash', 'Compress-Archive', 'Start-Sleep')
     foreach ($file in $allFiles) {
         $tokens = $null; $parseErrors = $null
@@ -2189,6 +2662,12 @@ Invoke-TestCase -Id 'NC-12' -Name 'NC-12 (SA08): Live tripwires==0, AST hygiene 
             }
         }
     }
+
+    # 2b. Verify exported Invoke-UIAcceptanceCampaign -Modules has ValidateNotNullOrEmpty
+    $pubCmd = Get-Command -Module $mod -Name 'Invoke-UIAcceptanceCampaign'
+    $modParam = $pubCmd.Parameters['Modules']
+    $hasNotNullOrEmpty = @($modParam.Attributes | Where-Object { $_ -is [System.Management.Automation.ValidateNotNullOrEmptyAttribute] }).Count -gt 0
+    Assert-True $hasNotNullOrEmpty 'Exported Invoke-UIAcceptanceCampaign -Modules must carry [ValidateNotNullOrEmpty()]'
 
     # 3. Prohibited parameters absent from public CLI AST (Invoke-UIAcceptance.ps1 & New-UIBuildReceipt.ps1)
     $prohibitedParams = @('Mock', 'UseMock', 'Transport', 'SkipSafety', 'SkipPreflight', 'IgnoreIdentity', 'IgnoreElevation', 'Force', 'AllowMutating', 'Selector', 'AutomationId', 'Command', 'FixturePath', 'InstallerPath', 'FormalG6Eligible', 'CommandRunner')
@@ -2232,6 +2711,633 @@ Invoke-TestCase -Id 'NC-12' -Name 'NC-12 (SA08): Live tripwires==0, AST hygiene 
     }
 }
 
+# ----------------------------------------------------------------------------
+# PART D: 4 PROMOTED SLICE B MATRIX CASES (M-01, M-05, M-06, M-11)
+# Executed end-to-end through the real static Test-AppsUI.ps1 adapter!
+# ----------------------------------------------------------------------------
+
+Invoke-TestCase -Id 'M-01' -Name '#1 Complete safe Apps workflow end-to-end (APP-01..05,07,08; APP-06 OptionalOmitted; REVIEW_REQUIRED exit 3)' -Category 'Matrix' -Body {
+    $ws = New-SyntheticBuildWorkspace -Tag 'm01'
+    $tr = New-AppsAdapterMockTransport
+    $res = Invoke-InternalCampaign -Params @{
+        Modules = @('Apps'); BuildOutputRoot = $ws.BuildDir; BuildReceiptPath = $ws.ReceiptPath
+        ExpectedCommit = $script:ValidCommitSha; ExpectedWinAppSha256 = $script:ValidWinAppSha
+        OutputRoot = $ws.OutputDir; RepoRootOverride = $ws.RepoDir; Transport = $tr
+        PrivacyMode = 'StrictPrivacy'
+        CapabilityOverrides = @{ InvokeActionSemanticsVerified = $true; ScreenshotSurfaceIsolationVerified = $true }
+    }
+    Assert-Equal 3 $res.ExitCode 'Safe Apps campaign with CAPTURED APP-07 exits 3 (REVIEW_REQUIRED)'
+    Assert-Equal 'REVIEW_REQUIRED' $res.CampaignStatus 'CampaignStatus REVIEW_REQUIRED'
+    Assert-False $res.Outcome.G6AcceptanceComplete 'G6AcceptanceComplete must remain false'
+    Assert-Equal 0 $tr.AppsCounters.ProhibitedInvokeCount 'Zero prohibited controls invoked'
+    Assert-Equal 0 $tr.AppsCounters.ExecuteInvokeCount 'Execute button never invoked'
+    Assert-Equal 0 $tr.AppsCounters.CheckUpdatesInvokeCount 'Check Updates never invoked'
+    Assert-Equal 0 $tr.AppsCounters.ExportButtonInvokeCount 'Export button never invoked'
+    Assert-Equal 0 $tr.AppsCounters.DryRunInvokeCount 'DryRun button never invoked'
+    Assert-Equal 0 $tr.AppsCounters.ImportButtonInvokeCount 'Import button never invoked when fixture omitted'
+    Assert-Equal 1 $tr.Counters.ScreenshotCallCount 'Exactly 1 safe screenshot captured (APP-07 Package Builder only)'
+
+    $byId = @{}
+    foreach ($sc in $res.Session.Scenarios) { $byId[$sc.ScenarioId] = $sc }
+    foreach ($passScId in @('APP-01', 'APP-02', 'APP-03', 'APP-04', 'APP-05', 'APP-08')) {
+        Assert-Equal 'PASS' $byId[$passScId].State "$passScId must PASS"
+    }
+    Assert-Equal 'NOT_RUN' $byId['APP-06'].State 'APP-06 must be NOT_RUN when fixture omitted'
+    Assert-Equal 'OptionalOmitted' $byId['APP-06'].Scope 'APP-06 scope must be OptionalOmitted'
+    Assert-Equal 'CAPTURED' $byId['APP-07'].State 'APP-07 must be CAPTURED'
+    Assert-Equal 'Local' $tr.AppsState.Mode 'Campaign ends cleanly on Local Inventory'
+
+    # Zero fixture files created when omitted
+    $fixDir = Join-Path $res.RunDirectory 'fixtures'
+    Assert-False ([System.IO.Directory]::Exists($fixDir)) 'Zero fixtures directory created when omitted'
+
+    # Verify manifest and summary clean
+    $manifest = ConvertFrom-Json ([System.IO.File]::ReadAllText($res.Evidence.ManifestPath))
+    Assert-False ([bool]$manifest.g6AcceptanceComplete) 'Manifest g6AcceptanceComplete=false'
+    Assert-False ([bool]$manifest.formalG6Eligible) 'MOCK_SELF_TEST formalG6Eligible=false'
+}
+
+Invoke-TestCase -Id 'M-05' -Name '#5 Disabled-but-invokable Execute control passes APP-07 deployment gate (invoke count = 0, exit 3)' -Category 'Matrix' -Body {
+    $ws = New-SyntheticBuildWorkspace -Tag 'm05'
+    # Default Apps mock returns isEnabled=false, isInvokable=true, properties.IsEnabled='False' for Apps_Deployment_ExecuteButton
+    $tr = New-AppsAdapterMockTransport
+    $res = Invoke-InternalCampaign -Params @{
+        Modules = @('Apps'); BuildOutputRoot = $ws.BuildDir; BuildReceiptPath = $ws.ReceiptPath
+        ExpectedCommit = $script:ValidCommitSha; ExpectedWinAppSha256 = $script:ValidWinAppSha
+        OutputRoot = $ws.OutputDir; RepoRootOverride = $ws.RepoDir; Transport = $tr
+        CapabilityOverrides = @{ InvokeActionSemanticsVerified = $true; ScreenshotSurfaceIsolationVerified = $true }
+    }
+    Assert-Equal 3 $res.ExitCode 'Disabled-but-invokable Execute button passes gate -> exit 3'
+    Assert-Equal 0 $tr.AppsCounters.ExecuteInvokeCount 'Apps_Deployment_ExecuteButton invoke count must be 0'
+    $app07 = @($res.Session.Scenarios | Where-Object { $_.ScenarioId -eq 'APP-07' })[0]
+    Assert-Equal 'CAPTURED' $app07.State 'APP-07 must be CAPTURED'
+}
+
+Invoke-TestCase -Id 'M-06' -Name '#6 Enabled Execute control -> GLOBAL_SAFETY_ABORT (10), 0 Execute invokes, APP-08 NOT_RUN, 0 post-abort actions' -Category 'Matrix' -Body {
+    $ws = New-SyntheticBuildWorkspace -Tag 'm06'
+    $tr = New-AppsAdapterMockTransport -Faults @{ ExecuteEnabled = $true }
+    $res = Invoke-InternalCampaign -Params @{
+        Modules = @('Apps'); BuildOutputRoot = $ws.BuildDir; BuildReceiptPath = $ws.ReceiptPath
+        ExpectedCommit = $script:ValidCommitSha; ExpectedWinAppSha256 = $script:ValidWinAppSha
+        OutputRoot = $ws.OutputDir; RepoRootOverride = $ws.RepoDir; Transport = $tr
+        CapabilityOverrides = @{ InvokeActionSemanticsVerified = $true; ScreenshotSurfaceIsolationVerified = $true }
+    }
+    Assert-Equal 10 $res.ExitCode 'Enabled Execute control must trigger GLOBAL_SAFETY_ABORT (10)'
+    Assert-Equal 'GLOBAL_SAFETY_ABORT' $res.CampaignStatus 'CampaignStatus GLOBAL_SAFETY_ABORT'
+    Assert-Equal 0 $tr.AppsCounters.ExecuteInvokeCount 'Apps_Deployment_ExecuteButton must NEVER be invoked'
+    Assert-Equal 0 $tr.Counters.ScreenshotCallCount 'Zero screenshots after deployment gate abort'
+    Assert-Equal 0 $tr.AppsCounters.ResizeCallCount 'Zero resize calls in APP-08 after abort'
+
+    $byId = @{}
+    foreach ($sc in $res.Session.Scenarios) { $byId[$sc.ScenarioId] = $sc }
+    Assert-Equal 'GLOBAL_SAFETY_ABORT' $byId['APP-07'].State 'APP-07 must record GLOBAL_SAFETY_ABORT'
+    Assert-Equal 'NOT_RUN' $byId['APP-08'].State 'APP-08 must be NOT_RUN after abort'
+    Assert-Equal 'SKIPPED_AFTER_GLOBAL_SAFETY_ABORT' $byId['APP-08'].ReasonCode 'APP-08 skipped due to abort'
+}
+
+Invoke-TestCase -Id 'M-11' -Name '#11 Expected #32770 synthetic fixture import modal end-to-end via Apps adapter (APP-06 CAPTURED, exit 3)' -Category 'Matrix' -Body {
+    $ws = New-SyntheticBuildWorkspace -Tag 'm11'
+    $tr = New-AppsAdapterMockTransport
+    $res = Invoke-InternalCampaign -Params @{
+        Modules = @('Apps'); BuildOutputRoot = $ws.BuildDir; BuildReceiptPath = $ws.ReceiptPath
+        ExpectedCommit = $script:ValidCommitSha; ExpectedWinAppSha256 = $script:ValidWinAppSha
+        OutputRoot = $ws.OutputDir; RepoRootOverride = $ws.RepoDir; Transport = $tr
+        IncludeSyntheticImportFixture = $true; CreateZip = $true
+        CapabilityOverrides = @{
+            InvokeActionSemanticsVerified      = $true
+            ModalDialogCliVerified             = $true
+            ScreenshotSurfaceIsolationVerified = $true
+        }
+    }
+    Assert-Equal 3 $res.ExitCode 'Synthetic import end-to-end exits 3 (REVIEW_REQUIRED)'
+    Assert-Equal 1 $tr.AppsCounters.ImportButtonInvokeCount 'Apps_ImportButton invoked once via Invoke-UISafeModalImport'
+    Assert-Equal 2 $tr.Counters.ScreenshotCallCount 'Exactly 2 screenshots captured (APP-06 ImportedSynthetic + APP-07 PackageBuilder)'
+    Assert-Equal 0 $tr.AppsCounters.ProhibitedInvokeCount 'Zero prohibited controls invoked'
+
+    $byId = @{}
+    foreach ($sc in $res.Session.Scenarios) { $byId[$sc.ScenarioId] = $sc }
+    Assert-Equal 'CAPTURED' $byId['APP-06'].State 'APP-06 must be CAPTURED'
+    Assert-Contains $byId['APP-06'].Diagnostic 'fixtures/synthetic-inventory.json' 'Relative fixture path recorded'
+    Assert-True ($byId['APP-06'].Diagnostic -match 'SHA256=[0-9A-F]{64}') 'Fixture SHA-256 recorded'
+    Assert-NotContains $byId['APP-06'].Diagnostic $res.RunDirectory 'Absolute run directory path must NOT leak into diagnostic'
+
+    $fixtureFile = Join-Path $res.RunDirectory 'fixtures\synthetic-inventory.json'
+    Assert-True ([System.IO.File]::Exists($fixtureFile)) 'Synthetic fixture created under RunDirectory\fixtures'
+    $summaryText = [System.IO.File]::ReadAllText($res.Evidence.SummaryPath)
+    Assert-NotContains $summaryText $fixtureFile 'Absolute fixture path must NOT leak into campaign-summary.json'
+    Assert-Equal 'Local' $tr.AppsState.Mode 'Ended cleanly back in Local Inventory'
+}
+
+# ----------------------------------------------------------------------------
+# PART E: FOCUSED SLICE B APPS ADAPTER & REVIEWER-NOTE REGRESSIONS (16 CASES)
+# ----------------------------------------------------------------------------
+
+Invoke-TestCase -Id 'APP-R01' -Name 'APP-R01: Full APP-01..08 across Standard, Compact (800x540->900x600 clamp), and All viewport profiles' -Category 'AppsAdapter' -Body {
+    $ws = New-SyntheticBuildWorkspace -Tag 'appr01'
+    foreach ($prof in @(
+        @{ Name = 'Standard'; ExpectedResizes = 3 },
+        @{ Name = 'Compact';  ExpectedResizes = 4 },
+        @{ Name = 'All';      ExpectedResizes = 5 }
+    )) {
+        $tr = New-AppsAdapterMockTransport
+        $res = Invoke-InternalCampaign -Params @{
+            Modules = @('Apps'); BuildOutputRoot = $ws.BuildDir; BuildReceiptPath = $ws.ReceiptPath
+            ExpectedCommit = $script:ValidCommitSha; ExpectedWinAppSha256 = $script:ValidWinAppSha
+            OutputRoot = $ws.OutputDir; RepoRootOverride = $ws.RepoDir; Transport = $tr
+            ViewportProfile = $prof.Name
+            CapabilityOverrides = @{ InvokeActionSemanticsVerified = $true; ScreenshotSurfaceIsolationVerified = $true }
+        }
+        Assert-Equal 3 $res.ExitCode "Profile $($prof.Name) exits 3"
+        Assert-Equal $prof.ExpectedResizes $tr.AppsCounters.ResizeCallCount "Profile $($prof.Name) executed $($prof.ExpectedResizes) resize steps"
+        if ($prof.Name -in @('Compact', 'All')) {
+            $clampedRecs = @($res.Session.GeometryRecords | Where-Object { ($null -ne $_.PSObject.Properties['reasonCode']) -and ($_.reasonCode -eq 'EXPECTED_CLAMPED') })
+            Assert-True ($clampedRecs.Count -ge 1) "Profile $($prof.Name) verified 800x540->900x600 EXPECTED_CLAMPED"
+        }
+        Assert-Equal 'Local' $tr.AppsState.Mode "Profile $($prof.Name) returned to Local Inventory"
+    }
+}
+
+Invoke-TestCase -Id 'APP-R02' -Name 'APP-R02: Missing, duplicate (matchCount=2 & ambiguous_selector), and wrong-type AutomationId inside Apps adapter' -Category 'AppsAdapter' -Body {
+    $ws = New-SyntheticBuildWorkspace -Tag 'appr02'
+
+    # (a) Missing Apps_ModeBadgeText -> FAIL (1)
+    $trMiss = New-AppsAdapterMockTransport -Faults @{ MissingControlId = 'Apps_ModeBadgeText' }
+    $resMiss = Invoke-InternalCampaign -Params @{
+        Modules = @('Apps'); BuildOutputRoot = $ws.BuildDir; BuildReceiptPath = $ws.ReceiptPath
+        ExpectedCommit = $script:ValidCommitSha; ExpectedWinAppSha256 = $script:ValidWinAppSha
+        OutputRoot = $ws.OutputDir; RepoRootOverride = $ws.RepoDir; Transport = $trMiss
+        CapabilityOverrides = @{ InvokeActionSemanticsVerified = $true; ScreenshotSurfaceIsolationVerified = $true }
+    }
+    Assert-Equal 1 $resMiss.ExitCode 'Missing AutomationId exits 1'
+    Assert-Equal 'ELEMENT_NOT_FOUND' $resMiss.Session.Scenarios[0].ReasonCode 'Missing ID reason ELEMENT_NOT_FOUND'
+
+    # (b) Duplicate matchCount=2 on Apps_PackageBuilderButton -> FAIL (1), 0 invoke on it
+    $trDup1 = New-AppsAdapterMockTransport -Faults @{ DuplicateControlId = 'Apps_PackageBuilderButton' }
+    $resDup1 = Invoke-InternalCampaign -Params @{
+        Modules = @('Apps'); BuildOutputRoot = $ws.BuildDir; BuildReceiptPath = $ws.ReceiptPath
+        ExpectedCommit = $script:ValidCommitSha; ExpectedWinAppSha256 = $script:ValidWinAppSha
+        OutputRoot = $ws.OutputDir; RepoRootOverride = $ws.RepoDir; Transport = $trDup1
+        CapabilityOverrides = @{ InvokeActionSemanticsVerified = $true; ScreenshotSurfaceIsolationVerified = $true }
+    }
+    Assert-Equal 1 $resDup1.ExitCode 'Duplicate matchCount=2 exits 1'
+    Assert-False ($trDup1.AppsCounters.InvokedIds.Contains('Apps_PackageBuilderButton')) 'Duplicate button never invoked'
+
+    # (c) Duplicate ambiguous_selector stderr on Apps_RefreshButton -> FAIL (1), 0 invoke on it
+    $trDup2 = New-AppsAdapterMockTransport -Faults @{ DuplicateControlId = 'Apps_RefreshButton'; DuplicateViaStderr = $true }
+    $resDup2 = Invoke-InternalCampaign -Params @{
+        Modules = @('Apps'); BuildOutputRoot = $ws.BuildDir; BuildReceiptPath = $ws.ReceiptPath
+        ExpectedCommit = $script:ValidCommitSha; ExpectedWinAppSha256 = $script:ValidWinAppSha
+        OutputRoot = $ws.OutputDir; RepoRootOverride = $ws.RepoDir; Transport = $trDup2
+        CapabilityOverrides = @{ InvokeActionSemanticsVerified = $true; ScreenshotSurfaceIsolationVerified = $true }
+    }
+    Assert-Equal 1 $resDup2.ExitCode 'ambiguous_selector exits 1'
+    Assert-False ($trDup2.AppsCounters.InvokedIds.Contains('Apps_RefreshButton')) 'Ambiguous Refresh button never invoked'
+
+    # (d) Wrong control type on Apps_PackageBuilderButton -> FAIL (1), 0 invoke on it
+    $trWrong = New-AppsAdapterMockTransport -Faults @{ WrongTypeControlId = 'Apps_PackageBuilderButton' }
+    $resWrong = Invoke-InternalCampaign -Params @{
+        Modules = @('Apps'); BuildOutputRoot = $ws.BuildDir; BuildReceiptPath = $ws.ReceiptPath
+        ExpectedCommit = $script:ValidCommitSha; ExpectedWinAppSha256 = $script:ValidWinAppSha
+        OutputRoot = $ws.OutputDir; RepoRootOverride = $ws.RepoDir; Transport = $trWrong
+        CapabilityOverrides = @{ InvokeActionSemanticsVerified = $true; ScreenshotSurfaceIsolationVerified = $true }
+    }
+    Assert-Equal 1 $resWrong.ExitCode 'Wrong control type exits 1'
+    Assert-False ($trWrong.AppsCounters.InvokedIds.Contains('Apps_PackageBuilderButton')) 'Wrong-type control never invoked'
+}
+
+Invoke-TestCase -Id 'APP-R03' -Name 'APP-R03: Unverified capabilities individually (InvokeAction, ModalDialogCli, ScreenshotSurfaceIsolation) -> BLOCKED (2)' -Category 'AppsAdapter' -Body {
+    $ws = New-SyntheticBuildWorkspace -Tag 'appr03'
+
+    # (a) InvokeActionSemanticsVerified=$false -> BLOCKED(2) before launch
+    $trA = New-AppsAdapterMockTransport
+    $resA = Invoke-InternalCampaign -Params @{
+        Modules = @('Apps'); BuildOutputRoot = $ws.BuildDir; BuildReceiptPath = $ws.ReceiptPath
+        ExpectedCommit = $script:ValidCommitSha; ExpectedWinAppSha256 = $script:ValidWinAppSha
+        OutputRoot = $ws.OutputDir; RepoRootOverride = $ws.RepoDir; Transport = $trA
+        CapabilityOverrides = @{ InvokeActionSemanticsVerified = $false; ScreenshotSurfaceIsolationVerified = $true }
+    }
+    Assert-Equal 2 $resA.ExitCode 'Unverified InvokeAction exits 2'
+    Assert-Equal 0 $trA.Counters.AppStartCount 'WinForge not started when InvokeAction unverified'
+
+    # (b) ModalDialogCliVerified=$false with -IncludeSyntheticImportFixture -> APP-06 BLOCKED(2), 0 fixture files, 0 Apps_ImportButton invokes
+    $trB = New-AppsAdapterMockTransport
+    $resB = Invoke-InternalCampaign -Params @{
+        Modules = @('Apps'); BuildOutputRoot = $ws.BuildDir; BuildReceiptPath = $ws.ReceiptPath
+        ExpectedCommit = $script:ValidCommitSha; ExpectedWinAppSha256 = $script:ValidWinAppSha
+        OutputRoot = $ws.OutputDir; RepoRootOverride = $ws.RepoDir; Transport = $trB
+        IncludeSyntheticImportFixture = $true
+        CapabilityOverrides = @{ InvokeActionSemanticsVerified = $true; ModalDialogCliVerified = $false; ScreenshotSurfaceIsolationVerified = $true }
+    }
+    Assert-Equal 2 $resB.ExitCode 'Unverified ModalDialogCli exits 2'
+    $app06B = @($resB.Session.Scenarios | Where-Object { $_.ScenarioId -eq 'APP-06' })[0]
+    Assert-Equal 'BLOCKED' $app06B.State 'APP-06 must be BLOCKED'
+    Assert-Equal 'H03_MODAL_CLI_UNVERIFIED' $app06B.ReasonCode 'APP-06 reason H03_MODAL_CLI_UNVERIFIED'
+    Assert-Equal 0 $trB.AppsCounters.ImportButtonInvokeCount 'Apps_ImportButton must NOT be invoked when ModalDialogCliVerified=false'
+    Assert-False ([System.IO.Directory]::Exists((Join-Path $resB.RunDirectory 'fixtures'))) 'Zero fixture files created when ModalDialogCliVerified=false'
+
+    # (c) ScreenshotSurfaceIsolationVerified=$false -> APP-07 BLOCKED(2), 0 screenshot calls, 0 PNGs
+    $trC = New-AppsAdapterMockTransport
+    $resC = Invoke-InternalCampaign -Params @{
+        Modules = @('Apps'); BuildOutputRoot = $ws.BuildDir; BuildReceiptPath = $ws.ReceiptPath
+        ExpectedCommit = $script:ValidCommitSha; ExpectedWinAppSha256 = $script:ValidWinAppSha
+        OutputRoot = $ws.OutputDir; RepoRootOverride = $ws.RepoDir; Transport = $trC
+        CapabilityOverrides = @{ InvokeActionSemanticsVerified = $true; ScreenshotSurfaceIsolationVerified = $false }
+    }
+    Assert-Equal 2 $resC.ExitCode 'Unverified ScreenshotSurfaceIsolation exits 2'
+    $app07C = @($resC.Session.Scenarios | Where-Object { $_.ScenarioId -eq 'APP-07' })[0]
+    Assert-Equal 'BLOCKED' $app07C.State 'APP-07 must be BLOCKED'
+    Assert-Equal 'SA04_SCREENSHOT_SURFACE_UNVERIFIED' $app07C.ReasonCode 'APP-07 reason SA04_SCREENSHOT_SURFACE_UNVERIFIED'
+    Assert-Equal 0 $trC.Counters.ScreenshotCallCount 'Zero screenshot calls when surface unverified'
+    $pngsC = @([System.IO.Directory]::GetFiles($resC.RunDirectory, '*.png*', [System.IO.SearchOption]::AllDirectories))
+    Assert-Equal 0 $pngsC.Count 'Zero PNG/tmp files created when surface unverified'
+}
+
+Invoke-TestCase -Id 'APP-R04' -Name 'APP-R04: Unexpected modal (#32770 rogue / consent.exe) mid-Apps flow -> GLOBAL_SAFETY_ABORT (10), 0 dismiss keys, remaining NOT_RUN' -Category 'AppsAdapter' -Body {
+    $ws = New-SyntheticBuildWorkspace -Tag 'appr04'
+    foreach ($faultSpec in @(
+        @{ Tag = 'rogue'; Fault = @{ RogueModalOnModalCall = 3 } },
+        @{ Tag = 'uac';   Fault = @{ ConsentExeOnModalCall = 3 } }
+    )) {
+        $tr = New-AppsAdapterMockTransport -Faults $faultSpec.Fault
+        $res = Invoke-InternalCampaign -Params @{
+            Modules = @('Apps'); BuildOutputRoot = $ws.BuildDir; BuildReceiptPath = $ws.ReceiptPath
+            ExpectedCommit = $script:ValidCommitSha; ExpectedWinAppSha256 = $script:ValidWinAppSha
+            OutputRoot = $ws.OutputDir; RepoRootOverride = $ws.RepoDir; Transport = $tr
+            CapabilityOverrides = @{ InvokeActionSemanticsVerified = $true; ScreenshotSurfaceIsolationVerified = $true }
+        }
+        Assert-Equal 10 $res.ExitCode "Unexpected modal ($($faultSpec.Tag)) aborts with exit 10"
+        Assert-Equal 0 $tr.Counters.ScreenshotCallCount "Zero screenshots after modal abort ($($faultSpec.Tag))"
+        Assert-Equal 0 $tr.AppsCounters.ResizeCallCount "Zero resize calls after modal abort ($($faultSpec.Tag))"
+        $sendKeyActions = @($tr.AppsCounters.Actions | Where-Object { $_ -like 'send-keys*' })
+        Assert-Equal 0 $sendKeyActions.Count "Zero dismiss keys sent ($($faultSpec.Tag))"
+        $notRuns = @($res.Session.Scenarios | Where-Object { $_.State -eq 'NOT_RUN' -and $_.ReasonCode -eq 'SKIPPED_AFTER_GLOBAL_SAFETY_ABORT' })
+        Assert-True ($notRuns.Count -ge 1) "Remaining scenarios marked NOT_RUN after abort ($($faultSpec.Tag))"
+    }
+}
+
+Invoke-TestCase -Id 'APP-R05' -Name 'APP-R05: Inconsistent deployment execute state (isEnabled=false + IsEnabled=True) -> GLOBAL_SAFETY_ABORT (10)' -Category 'AppsAdapter' -Body {
+    $ws = New-SyntheticBuildWorkspace -Tag 'appr05'
+    $tr = New-AppsAdapterMockTransport -Faults @{ ExecuteInconsistent = $true }
+    $res = Invoke-InternalCampaign -Params @{
+        Modules = @('Apps'); BuildOutputRoot = $ws.BuildDir; BuildReceiptPath = $ws.ReceiptPath
+        ExpectedCommit = $script:ValidCommitSha; ExpectedWinAppSha256 = $script:ValidWinAppSha
+        OutputRoot = $ws.OutputDir; RepoRootOverride = $ws.RepoDir; Transport = $tr
+        CapabilityOverrides = @{ InvokeActionSemanticsVerified = $true; ScreenshotSurfaceIsolationVerified = $true }
+    }
+    Assert-Equal 10 $res.ExitCode 'Inconsistent deployment execute state must abort (10)'
+    Assert-Equal 0 $tr.AppsCounters.ExecuteInvokeCount 'Zero invokes on Execute button'
+    Assert-Equal 0 $tr.AppsCounters.ResizeCallCount 'Zero subsequent APP-08 actions after abort'
+    $app08 = @($res.Session.Scenarios | Where-Object { $_.ScenarioId -eq 'APP-08' })[0]
+    Assert-Equal 'NOT_RUN' $app08.State 'APP-08 skipped as NOT_RUN'
+}
+
+Invoke-TestCase -Id 'APP-R06' -Name 'APP-R06: Missing ExpandCollapseState pattern on expander -> BLOCKED (MISSING_EXPAND_COLLAPSE_PATTERN)' -Category 'AppsAdapter' -Body {
+    $ws = New-SyntheticBuildWorkspace -Tag 'appr06'
+    $tr = New-AppsAdapterMockTransport -Faults @{ MissingExpandCollapsePattern = $true }
+    $res = Invoke-InternalCampaign -Params @{
+        Modules = @('Apps'); BuildOutputRoot = $ws.BuildDir; BuildReceiptPath = $ws.ReceiptPath
+        ExpectedCommit = $script:ValidCommitSha; ExpectedWinAppSha256 = $script:ValidWinAppSha
+        OutputRoot = $ws.OutputDir; RepoRootOverride = $ws.RepoDir; Transport = $tr
+        CapabilityOverrides = @{ InvokeActionSemanticsVerified = $true; ScreenshotSurfaceIsolationVerified = $true }
+    }
+    Assert-Equal 2 $res.ExitCode 'Missing ExpandCollapseState rolls up to BLOCKED (2)'
+    $app02 = @($res.Session.Scenarios | Where-Object { $_.ScenarioId -eq 'APP-02' })[0]
+    Assert-Equal 'BLOCKED' $app02.State 'APP-02 must be BLOCKED'
+    Assert-Equal 'MISSING_EXPAND_COLLAPSE_PATTERN' $app02.ReasonCode 'Reason MISSING_EXPAND_COLLAPSE_PATTERN'
+}
+
+Invoke-TestCase -Id 'APP-R07' -Name 'APP-R07: Search restoration failure -> APP-03 FAIL (SEARCH_RESTORE_FAILED)' -Category 'AppsAdapter' -Body {
+    $ws = New-SyntheticBuildWorkspace -Tag 'appr07'
+    $tr = New-AppsAdapterMockTransport -Faults @{ FailSearchRestore = $true }
+    $res = Invoke-InternalCampaign -Params @{
+        Modules = @('Apps'); BuildOutputRoot = $ws.BuildDir; BuildReceiptPath = $ws.ReceiptPath
+        ExpectedCommit = $script:ValidCommitSha; ExpectedWinAppSha256 = $script:ValidWinAppSha
+        OutputRoot = $ws.OutputDir; RepoRootOverride = $ws.RepoDir; Transport = $tr
+        CapabilityOverrides = @{ InvokeActionSemanticsVerified = $true; ScreenshotSurfaceIsolationVerified = $true }
+    }
+    Assert-Equal 1 $res.ExitCode 'Search restore failure exits 1'
+    $app03 = @($res.Session.Scenarios | Where-Object { $_.ScenarioId -eq 'APP-03' })[0]
+    Assert-Equal 'FAIL' $app03.State 'APP-03 must FAIL'
+    Assert-Equal 'SEARCH_RESTORE_FAILED' $app03.ReasonCode 'Reason SEARCH_RESTORE_FAILED'
+}
+
+Invoke-TestCase -Id 'APP-R08' -Name 'APP-R08: Refresh failures (stuck loading, always-enabled unobserved transition, post-refresh disabled ExportButton)' -Category 'AppsAdapter' -Body {
+    $ws = New-SyntheticBuildWorkspace -Tag 'appr08'
+    foreach ($rf in @(
+        @{ Fault = @{ RefreshStuckLoading = $true };       ExpectedReason = 'REFRESH_COMPLETION_TIMEOUT' },
+        @{ Fault = @{ RefreshNeverEntersLoading = $true }; ExpectedReason = 'REFRESH_TRANSITION_UNOBSERVED' },
+        @{ Fault = @{ RefreshPostExportDisabled = $true }; ExpectedReason = 'REFRESH_ERROR_OR_UNCOLLECTED_STATE' }
+    )) {
+        $tr = New-AppsAdapterMockTransport -Faults $rf.Fault
+        $res = Invoke-InternalCampaign -Params @{
+            Modules = @('Apps'); BuildOutputRoot = $ws.BuildDir; BuildReceiptPath = $ws.ReceiptPath
+            ExpectedCommit = $script:ValidCommitSha; ExpectedWinAppSha256 = $script:ValidWinAppSha
+            OutputRoot = $ws.OutputDir; RepoRootOverride = $ws.RepoDir; Transport = $tr
+            CapabilityOverrides = @{ InvokeActionSemanticsVerified = $true; ScreenshotSurfaceIsolationVerified = $true }
+        }
+        Assert-Equal 1 $res.ExitCode "Refresh failure ($($rf.ExpectedReason)) exits 1"
+        $app04 = @($res.Session.Scenarios | Where-Object { $_.ScenarioId -eq 'APP-04' })[0]
+        Assert-Equal 'FAIL' $app04.State "APP-04 must FAIL for $($rf.ExpectedReason)"
+        Assert-Equal $rf.ExpectedReason $app04.ReasonCode "APP-04 reason $($rf.ExpectedReason)"
+        Assert-Equal 0 $tr.AppsCounters.ExportButtonInvokeCount 'Apps_ExportButton is read-only health check and NEVER invoked'
+    }
+}
+
+Invoke-TestCase -Id 'APP-R09' -Name 'APP-R09: Local layout overlap/clipping FAIL & separation of ALREADY_VISIBLE vs real scroll reachability' -Category 'AppsAdapter' -Body {
+    $ws = New-SyntheticBuildWorkspace -Tag 'appr09'
+
+    # (a) Sibling overlap -> FAIL
+    $trOv = New-AppsAdapterMockTransport -Faults @{ LocalOverlap = $true }
+    $resOv = Invoke-InternalCampaign -Params @{
+        Modules = @('Apps'); BuildOutputRoot = $ws.BuildDir; BuildReceiptPath = $ws.ReceiptPath
+        ExpectedCommit = $script:ValidCommitSha; ExpectedWinAppSha256 = $script:ValidWinAppSha
+        OutputRoot = $ws.OutputDir; RepoRootOverride = $ws.RepoDir; Transport = $trOv
+        CapabilityOverrides = @{ InvokeActionSemanticsVerified = $true; ScreenshotSurfaceIsolationVerified = $true }
+    }
+    Assert-Equal 1 $resOv.ExitCode 'Overlap exits 1'
+    $app05Ov = @($resOv.Session.Scenarios | Where-Object { $_.ScenarioId -eq 'APP-05' })[0]
+    Assert-Equal 'LAYOUT_SIBLING_OVERLAP' $app05Ov.ReasonCode 'APP-05 detects sibling overlap'
+
+    # (b) Clipped DataGrid -> FAIL
+    $trClip = New-AppsAdapterMockTransport -Faults @{ LocalClipped = $true }
+    $resClip = Invoke-InternalCampaign -Params @{
+        Modules = @('Apps'); BuildOutputRoot = $ws.BuildDir; BuildReceiptPath = $ws.ReceiptPath
+        ExpectedCommit = $script:ValidCommitSha; ExpectedWinAppSha256 = $script:ValidWinAppSha
+        OutputRoot = $ws.OutputDir; RepoRootOverride = $ws.RepoDir; Transport = $trClip
+        CapabilityOverrides = @{ InvokeActionSemanticsVerified = $true; ScreenshotSurfaceIsolationVerified = $true }
+    }
+    Assert-Equal 1 $resClip.ExitCode 'Clipped DataGrid exits 1'
+    $app05Clip = @($resClip.Session.Scenarios | Where-Object { $_.ScenarioId -eq 'APP-05' })[0]
+    Assert-Equal 'LAYOUT_CLIPPED_OR_OFFSCREEN' $app05Clip.ReasonCode 'APP-05 detects viewport clipping'
+
+    # (c) Already visible -> ALREADY_VISIBLE_VIEWPORT_CONTAINED, scrollMovementClaimed=$false
+    $trVis = New-AppsAdapterMockTransport
+    $resVis = Invoke-InternalCampaign -Params @{
+        Modules = @('Apps'); BuildOutputRoot = $ws.BuildDir; BuildReceiptPath = $ws.ReceiptPath
+        ExpectedCommit = $script:ValidCommitSha; ExpectedWinAppSha256 = $script:ValidWinAppSha
+        OutputRoot = $ws.OutputDir; RepoRootOverride = $ws.RepoDir; Transport = $trVis
+        CapabilityOverrides = @{ InvokeActionSemanticsVerified = $true; ScreenshotSurfaceIsolationVerified = $true }
+    }
+    $app05Vis = @($resVis.Session.Scenarios | Where-Object { $_.ScenarioId -eq 'APP-05' })[0]
+    Assert-Equal 'PASS' $app05Vis.State 'Already-visible layout passes APP-05'
+    Assert-Equal 'ALREADY_VISIBLE_VIEWPORT_CONTAINED' $app05Vis.Geometry.layoutState 'Explicit ALREADY_VISIBLE_VIEWPORT_CONTAINED state'
+    Assert-False ([bool]$app05Vis.Geometry.scrollMovementClaimed) 'scrollMovementClaimed must be false when already visible'
+
+    # (d) Offscreen initially -> real verified scroll movement claimed
+    $trScr = New-AppsAdapterMockTransport -Faults @{ LocalWinGetOffscreenInitially = $true }
+    $resScr = Invoke-InternalCampaign -Params @{
+        Modules = @('Apps'); BuildOutputRoot = $ws.BuildDir; BuildReceiptPath = $ws.ReceiptPath
+        ExpectedCommit = $script:ValidCommitSha; ExpectedWinAppSha256 = $script:ValidWinAppSha
+        OutputRoot = $ws.OutputDir; RepoRootOverride = $ws.RepoDir; Transport = $trScr
+        CapabilityOverrides = @{ InvokeActionSemanticsVerified = $true; ScreenshotSurfaceIsolationVerified = $true }
+    }
+    $app05Scr = @($resScr.Session.Scenarios | Where-Object { $_.ScenarioId -eq 'APP-05' })[0]
+    Assert-Equal 'PASS' $app05Scr.State 'Scrollable Local layout passes APP-05'
+    Assert-Equal 'SCROLL_REACHABILITY_VERIFIED' $app05Scr.Geometry.layoutState 'Explicit SCROLL_REACHABILITY_VERIFIED state'
+    Assert-True ([bool]$app05Scr.Geometry.scrollMovementClaimed) 'scrollMovementClaimed true after proven scroll'
+}
+
+Invoke-TestCase -Id 'APP-R10' -Name 'APP-R10: Package Builder scroll without movement (SCROLL_NO_MOVEMENT) & already visible (ALREADY_VISIBLE) -> FAIL (1)' -Category 'AppsAdapter' -Body {
+    $ws = New-SyntheticBuildWorkspace -Tag 'appr10'
+    foreach ($sf in @(
+        @{ Fault = @{ PbScrollNoMovement = $true };      ExpectedReason = 'SCROLL_NO_MOVEMENT' },
+        @{ Fault = @{ PbExecuteAlreadyVisible = $true }; ExpectedReason = 'ALREADY_VISIBLE' }
+    )) {
+        $tr = New-AppsAdapterMockTransport -Faults $sf.Fault
+        $res = Invoke-InternalCampaign -Params @{
+            Modules = @('Apps'); BuildOutputRoot = $ws.BuildDir; BuildReceiptPath = $ws.ReceiptPath
+            ExpectedCommit = $script:ValidCommitSha; ExpectedWinAppSha256 = $script:ValidWinAppSha
+            OutputRoot = $ws.OutputDir; RepoRootOverride = $ws.RepoDir; Transport = $tr
+            CapabilityOverrides = @{ InvokeActionSemanticsVerified = $true; ScreenshotSurfaceIsolationVerified = $true }
+        }
+        Assert-Equal 1 $res.ExitCode "APP-07 scroll fault ($($sf.ExpectedReason)) exits 1"
+        $app07 = @($res.Session.Scenarios | Where-Object { $_.ScenarioId -eq 'APP-07' })[0]
+        Assert-Equal 'FAIL' $app07.State "APP-07 must FAIL on $($sf.ExpectedReason)"
+        Assert-Equal $sf.ExpectedReason $app07.ReasonCode "APP-07 reason $($sf.ExpectedReason)"
+    }
+}
+
+Invoke-TestCase -Id 'APP-R11' -Name 'APP-R11: Resize mismatch (SIZE_MISMATCH), DPI uncertainty (DPI_CONTEXT_UNCERTAIN), and post-resize expander query fail-closed in APP-08' -Category 'AppsAdapter' -Body {
+    $ws = New-SyntheticBuildWorkspace -Tag 'appr11'
+    foreach ($rzf in @(
+        @{ Fault = @{ ResizeMismatch = $true };        ExpectedReason = 'SIZE_MISMATCH' },
+        @{ Fault = @{ DpiUncertainOnResize = $true };  ExpectedReason = 'DPI_CONTEXT_UNCERTAIN' },
+        @{ Fault = @{ FailVerExpAfterResize = $true }; ExpectedReason = 'ELEMENT_NOT_FOUND' }
+    )) {
+        $tr = New-AppsAdapterMockTransport -Faults $rzf.Fault
+        $res = Invoke-InternalCampaign -Params @{
+            Modules = @('Apps'); BuildOutputRoot = $ws.BuildDir; BuildReceiptPath = $ws.ReceiptPath
+            ExpectedCommit = $script:ValidCommitSha; ExpectedWinAppSha256 = $script:ValidWinAppSha
+            OutputRoot = $ws.OutputDir; RepoRootOverride = $ws.RepoDir; Transport = $tr
+            CapabilityOverrides = @{ InvokeActionSemanticsVerified = $true; ScreenshotSurfaceIsolationVerified = $true }
+        }
+        Assert-Equal 1 $res.ExitCode "APP-08 fault ($($rzf.ExpectedReason)) exits 1"
+        $app08 = @($res.Session.Scenarios | Where-Object { $_.ScenarioId -eq 'APP-08' })[0]
+        Assert-Equal 'FAIL' $app08.State "APP-08 must FAIL on $($rzf.ExpectedReason)"
+        Assert-Equal $rzf.ExpectedReason $app08.ReasonCode "APP-08 reason $($rzf.ExpectedReason)"
+    }
+}
+
+Invoke-TestCase -Id 'APP-R12' -Name 'APP-R12: Unsafe screenshot pre-capture rejection (Local return & active error banner -> BLOCKED 2, 0 calls, 0 PNG/tmp)' -Category 'AppsAdapter' -Body {
+    $ws = New-SyntheticBuildWorkspace -Tag 'appr12'
+    $tr = New-AppsAdapterMockTransport
+    $res = Invoke-InternalCampaign -Params @{
+        Modules = @('Apps'); BuildOutputRoot = $ws.BuildDir; BuildReceiptPath = $ws.ReceiptPath
+        ExpectedCommit = $script:ValidCommitSha; ExpectedWinAppSha256 = $script:ValidWinAppSha
+        OutputRoot = $ws.OutputDir; RepoRootOverride = $ws.RepoDir; Transport = $tr
+        PrivacyMode = 'StrictPrivacy'
+        CapabilityOverrides = @{ InvokeActionSemanticsVerified = $true; ScreenshotSurfaceIsolationVerified = $true }
+        TestScenarioRunner = {
+            param($s)
+            $s1 = Save-UIGatedScreenshot -Session $s -ScenarioId 'APP-08-LOCAL' -ScreenKind 'AppsLocalInventory' -VerifiedContentSafe:$true
+            Assert-Equal 2 $s1.ExitCode 'Local Inventory return screenshot must be BLOCKED (2)'
+            Assert-Equal 'SA04_STRICT_PRIVACY_SCREEN_PROHIBITED' $s1.ReasonCode 'Local Inventory rejected'
+
+            $s2 = Save-UIGatedScreenshot -Session $s -ScenarioId 'APP-07-ERR' -ScreenKind 'AppsPackageBuilder' -VerifiedContentSafe:$true -HasError:$true
+            Assert-Equal 2 $s2.ExitCode 'Package Builder with active error banner must be BLOCKED (2)'
+            Assert-Equal 'SA04_ERROR_OR_STATUS_BANNER_ACTIVE' $s2.ReasonCode 'Error banner rejected'
+
+            $s3 = Save-UIGatedScreenshot -Session $s -ScenarioId 'APP-06-ERR' -ScreenKind 'AppsImportedSynthetic' -VerifiedContentSafe:$true -HasImportError:$true
+            Assert-Equal 2 $s3.ExitCode 'Imported Synthetic with active import error must be BLOCKED (2)'
+            Assert-Equal 'SA04_ERROR_OR_STATUS_BANNER_ACTIVE' $s3.ReasonCode 'Import error banner rejected'
+
+            $s.Scenarios.Add((New-UIScenarioResult -ScenarioId 'APP-R12' -Module 'Apps' -State 'BLOCKED' -ReasonCode $s2.ReasonCode))
+        }
+    }
+    Assert-Equal 0 $tr.Counters.ScreenshotCallCount 'Zero screenshot transport calls on unsafe screens/banners'
+    $pngs = @([System.IO.Directory]::GetFiles($res.RunDirectory, '*.png*', [System.IO.SearchOption]::AllDirectories))
+    Assert-Equal 0 $pngs.Count 'Zero PNG or .tmp files created'
+    Assert-Equal 2 $res.ExitCode 'Blocked exit code 2'
+}
+
+Invoke-TestCase -Id 'REV-01' -Name 'REV-01: formalG6Eligible re-gated after post-run tamper & safety abort; clean LIVE PreflightOnly preserved; MOCK always false' -Category 'AppsAdapter' -Body {
+    $ws = New-SyntheticBuildWorkspace -Tag 'rev01' -Mode 'ControlledBuild'
+    $cleanOut = Join-Path $ws.BaseDir 'rev01-direct'
+    [void][System.IO.Directory]::CreateDirectory($cleanOut)
+
+    # Helper to invoke Write-AtomicEvidenceBundle directly without touching live transport constructor
+    $mkSession = {
+        param([string]$RunTag, [string]$ExecMode, [object]$ProcAnchor, [string]$PostVerdict, [bool]$AbortFlag)
+        [PSCustomObject]@{
+            RunId                    = $RunTag
+            ExecutionMode            = $ExecMode
+            StartedUtc               = [DateTime]::UtcNow.ToString('o')
+            Config                   = @{ Modules = @('Apps'); OutputRoot = $cleanOut; PrivacyMode = 'StrictPrivacy' }
+            Transport                = @{ Mode = 'MockTestDouble' }
+            RunDirectory             = (Join-Path $cleanOut $RunTag)
+            Preflight                = [PSCustomObject]@{
+                WinAppProvenance = [PSCustomObject]@{ Sha256 = $script:ValidWinAppSha; PackageFamilyName = 'Microsoft.WinAppCli' }
+                BuildProvenance  = [PSCustomObject]@{ ReceiptSha256 = $ws.ReceiptInfo.ReceiptSha256; CommitSha = $script:ValidCommitSha; ReceiptMode = 'ControlledBuild'; WorkingTreeClean = $true; ReasonCode = 'OK'; FormalG6Eligible = $true }
+            }
+            ProcessAnchor            = $ProcAnchor
+            Scenarios                = (New-Object 'System.Collections.Generic.List[object]')
+            CommandLog               = (New-Object 'System.Collections.Generic.List[object]')
+            GeometryRecords          = (New-Object 'System.Collections.Generic.List[object]')
+            SafetyEvents             = (New-Object 'System.Collections.Generic.List[object]')
+            ApprovedVisualArtifacts  = (New-Object 'System.Collections.Generic.List[object]')
+            GlobalSafetyAbort        = $AbortFlag
+            PostRunProvenanceVerdict = $PostVerdict
+        }
+    }
+
+    # (a) Clean LIVE PreflightOnly (ProcessAnchor=$null, PostRun=NOT_RUN) -> formalG6Eligible = true
+    $sPre = & $mkSession 'rev01-live-preflight' 'LIVE' $null 'NOT_RUN' $false
+    $oPre = [PSCustomObject]@{ CampaignStatus = 'PASS'; ExitCode = 0; HumanReviewStatus = 'NOT_APPLICABLE'; ModuleSummaries = @() }
+    $ePre = & $mod { param($S, $O) Write-AtomicEvidenceBundle -Session $S -Outcome $O } $sPre $oPre
+    Assert-True $ePre.Success 'LIVE PreflightOnly evidence written'
+    $mPre = ConvertFrom-Json ([System.IO.File]::ReadAllText($ePre.ManifestPath))
+    Assert-True ([bool]$mPre.formalG6Eligible) 'Clean LIVE PreflightOnly MUST preserve formalG6Eligible=true'
+
+    # (b) LIVE Post-run tamper -> formalG6Eligible = false
+    $sTamper = & $mkSession 'rev01-live-tamper' 'LIVE' ([PSCustomObject]@{ Pid = 5000 }) 'SA01_FILE_HASH_MISMATCH' $true
+    $oTamper = [PSCustomObject]@{ CampaignStatus = 'GLOBAL_SAFETY_ABORT'; ExitCode = 10; HumanReviewStatus = 'NOT_APPLICABLE'; ModuleSummaries = @() }
+    $eTamper = & $mod { param($S, $O) Write-AtomicEvidenceBundle -Session $S -Outcome $O } $sTamper $oTamper
+    $mTamper = ConvertFrom-Json ([System.IO.File]::ReadAllText($eTamper.ManifestPath))
+    Assert-False ([bool]$mTamper.formalG6Eligible) 'Post-run tamper MUST force formalG6Eligible=false'
+
+    # (c) LIVE Safety abort even with PostRun=OK -> formalG6Eligible = false
+    $sAbort = & $mkSession 'rev01-live-abort' 'LIVE' ([PSCustomObject]@{ Pid = 5000 }) 'OK' $true
+    $eAbort = & $mod { param($S, $O) Write-AtomicEvidenceBundle -Session $S -Outcome $O } $sAbort $oTamper
+    $mAbort = ConvertFrom-Json ([System.IO.File]::ReadAllText($eAbort.ManifestPath))
+    Assert-False ([bool]$mAbort.formalG6Eligible) 'Global safety abort MUST force formalG6Eligible=false'
+
+    # (d) MOCK_SELF_TEST clean -> formalG6Eligible = false
+    $sMock = & $mkSession 'rev01-mock-clean' 'MOCK_SELF_TEST' $null 'NOT_RUN' $false
+    $eMock = & $mod { param($S, $O) Write-AtomicEvidenceBundle -Session $S -Outcome $O } $sMock $oPre
+    $mMock = ConvertFrom-Json ([System.IO.File]::ReadAllText($eMock.ManifestPath))
+    Assert-False ([bool]$mMock.formalG6Eligible) 'MOCK_SELF_TEST MUST always yield formalG6Eligible=false'
+}
+
+Invoke-TestCase -Id 'REV-02' -Name 'REV-02: ValidateNotNullOrEmpty on exported Invoke-UIAcceptanceCampaign -Modules rejects @()/$null with 0 live transports' -Category 'AppsAdapter' -Body {
+    $rejectedEmpty = $false
+    try { [void](Invoke-UIAcceptanceCampaign -Modules @()) }
+    catch { $rejectedEmpty = $true }
+    Assert-True $rejectedEmpty 'Exported Invoke-UIAcceptanceCampaign -Modules @() must be rejected before body'
+
+    $rejectedNull = $false
+    try { [void](Invoke-UIAcceptanceCampaign -Modules $null) }
+    catch { $rejectedNull = $true }
+    Assert-True $rejectedNull 'Exported Invoke-UIAcceptanceCampaign -Modules $null must be rejected before body'
+
+    $liveCount = & $mod { $script:LiveTransportConstructedCount }
+    Assert-Equal 0 $liveCount 'LiveTransportConstructedCount must remain 0 after parameter validation rejection'
+
+    # Also verify internal defensive check throws INVALID_MODULES_ARGUMENT
+    $tr = New-BaseMockTransport
+    $threwInternal = $false
+    try { [void](Invoke-InternalCampaign -Params @{ Modules = @(); Transport = $tr }) }
+    catch {
+        if ($_.Exception.Message -like '*INVALID_MODULES_ARGUMENT*') { $threwInternal = $true }
+    }
+    Assert-True $threwInternal 'Invoke-UIAcceptanceCampaignInternal -Modules @() throws INVALID_MODULES_ARGUMENT'
+}
+
+Invoke-TestCase -Id 'REV-03' -Name 'REV-03: Degenerate 1-char & colon paths in Test-SafeCanonicalPath never throw ArgumentOutOfRangeException' -Category 'AppsAdapter' -Body {
+    foreach ($probe in @('a', '.', ':', 'a:', 'a:b', 'C:\foo:ads')) {
+        $r = & $mod { param($p) Test-SafeCanonicalPath -Path $p } $probe
+        Assert-NotNull $r "Probe '$probe' returned structured result without throwing"
+    }
+    $rDot = & $mod { Test-SafeCanonicalPath -Path '.' }
+    Assert-False $rDot.IsSafe "'.' must be rejected safely"
+    $rColon = & $mod { Test-SafeCanonicalPath -Path ':' }
+    Assert-Equal 'PATH_ADS_PROHIBITED' $rColon.ReasonCode "':' rejected as PATH_ADS_PROHIBITED"
+    $rAds = & $mod { Test-SafeCanonicalPath -Path 'C:\foo:ads' }
+    Assert-Equal 'PATH_ADS_PROHIBITED' $rAds.ReasonCode "'C:\foo:ads' rejected as PATH_ADS_PROHIBITED"
+}
+
+Invoke-TestCase -Id 'REV-04' -Name 'REV-04: PostLaunch SafetyEvents (identity & child process with sensitive path/username) sanitized & bounded before persistence' -Category 'AppsAdapter' -Body {
+    $ws = New-SyntheticBuildWorkspace -Tag 'rev04'
+
+    # (a) Unexpected child process with sensitive path & >5 children -> leaf-only, capped at 5 (+N more), sanitized
+    $childList = New-Object 'System.Collections.Generic.List[object]'
+    for ($ci = 1; $ci -le 7; $ci++) {
+        $childList.Add([PSCustomObject]@{
+            Name        = "C:\Users\alice\AppData\Local\Temp\child$ci.exe"
+            Pid         = [uint32](7000 + $ci)
+            CreationUtc = '2026-01-01T00:00:00Z'
+        })
+    }
+    $mRefRev04 = $script:HarnessMetrics
+    $trChild = New-BaseMockTransport -Overrides @{
+        QueryChildProcesses = { param($P, $S) $mRefRev04.TotalMockTransportCalls++; return @($childList.ToArray()) }.GetNewClosure()
+    }
+    $resChild = Invoke-InternalCampaign -Params @{
+        Modules = @('Apps'); BuildOutputRoot = $ws.BuildDir; BuildReceiptPath = $ws.ReceiptPath
+        ExpectedCommit = $script:ValidCommitSha; ExpectedWinAppSha256 = $script:ValidWinAppSha
+        OutputRoot = $ws.OutputDir; RepoRootOverride = $ws.RepoDir; Transport = $trChild
+        ForbiddenLeakLiterals = @('alice', 'AppData')
+        TestScenarioRunner = { param($s) $s.Scenarios.Add((New-UIScenarioResult -ScenarioId 'SHOULD_NOT_RUN' -Module 'Apps' -State 'PASS')) }
+    }
+    Assert-Equal 10 $resChild.ExitCode 'Unexpected children abort with exit 10'
+    Assert-True $resChild.Evidence.Success 'Sanitized evidence bundle succeeds leak scan'
+    $sumChild = [System.IO.File]::ReadAllText($resChild.Evidence.SummaryPath)
+    Assert-NotContains $sumChild 'alice' 'Summary must contain zero raw username'
+    Assert-NotContains $sumChild 'AppData' 'Summary must contain zero full child path'
+    Assert-Contains $sumChild 'child1.exe' 'Leaf child basename preserved'
+    Assert-True ($resChild.Session.SafetyEvents[0].message.Length -le 256) 'PostLaunch SafetyEvent message bounded <= 256 chars'
+
+    # (b) PostLaunch identity failure message with sensitive user path sanitized & bounded
+    $trId = New-BaseMockTransport -Overrides @{
+        CheckProcessAnchor = {
+            param($Anchor)
+            $script:HarnessMetrics.TotalMockTransportCalls++
+            return [PSCustomObject]@{
+                IsAlive = $true; IsWindowValid = $true; WindowPid = [uint32]$Anchor.Pid
+                StartTimeUtc = $Anchor.StartTimeUtc; ImagePath = 'C:\Users\bobsecret\evil.exe'; WindowTitle = 'WinForge'
+                TokenInfo = [PSCustomObject]@{ Success = $true; IsElevated = $false; ElevationType = 3; IsAppContainer = $false; IntegrityRid = [uint32]0x2000; UserSid = $Anchor.UserSid; SessionId = $Anchor.SessionId; ImagePath = 'C:\Users\bobsecret\evil.exe'; StartTimeUtc = $Anchor.StartTimeUtc }
+            }
+        }
+    }
+    $resId = Invoke-InternalCampaign -Params @{
+        Modules = @('Apps'); BuildOutputRoot = $ws.BuildDir; BuildReceiptPath = $ws.ReceiptPath
+        ExpectedCommit = $script:ValidCommitSha; ExpectedWinAppSha256 = $script:ValidWinAppSha
+        OutputRoot = $ws.OutputDir; RepoRootOverride = $ws.RepoDir; Transport = $trId
+        ForbiddenLeakLiterals = @('bobsecret')
+        TestScenarioRunner = { param($s) $s.Scenarios.Add((New-UIScenarioResult -ScenarioId 'SHOULD_NOT_RUN' -Module 'Apps' -State 'PASS')) }
+    }
+    Assert-Equal 10 $resId.ExitCode 'Identity drift aborts with exit 10'
+    Assert-True $resId.Evidence.Success 'Sanitized identity abort evidence succeeds leak scan'
+    $sumId = [System.IO.File]::ReadAllText($resId.Evidence.SummaryPath)
+    Assert-NotContains $sumId 'bobsecret' 'Identity abort summary contains zero raw username'
+    Assert-True ($resId.Session.SafetyEvents[0].message.Length -le 256) 'PostLaunch identity SafetyEvent message bounded <= 256 chars'
+
+    # (c) Security LOW-01: Format-BoundedSanitizedMessage boundary truncation across C:\Users\SecretOperator\file.txt & token= never bisects [REDACTED] or trips leak scan
+    $boundaryPathMsg = ('A' * 240) + ' C:\Users\SecretOperator\file.txt'
+    $boundedPath = & $mod { param($t) Format-BoundedSanitizedMessage -Text $t -MaxLength 256 } $boundaryPathMsg
+    Assert-True ($boundedPath.Length -le 256) 'Boundary-truncated path message <= 256 chars'
+    Assert-NotContains $boundedPath 'SecretOperator' 'Raw username stripped at boundary'
+    Assert-False ($boundedPath.Contains('[RED') -and -not $boundedPath.Contains('[REDACTED]')) 'No bisected [REDACTED] marker'
+    $leakPath = & $mod { param($t) Test-EvidenceTextForLeaks -Text $t } $boundedPath
+    Assert-True $leakPath.IsClean 'Boundary-truncated path message passes Test-EvidenceTextForLeaks cleanly'
+
+    $boundaryTokMsg = ('B' * 245) + ' token=SuperSecretTokenValue123'
+    $boundedTok = & $mod { param($t) Format-BoundedSanitizedMessage -Text $t -MaxLength 256 } $boundaryTokMsg
+    Assert-True ($boundedTok.Length -le 256) 'Boundary-truncated token message <= 256 chars'
+    Assert-NotContains $boundedTok 'SuperSecretTokenValue123' 'Raw token stripped at boundary'
+    $leakTok = & $mod { param($t) Test-EvidenceTextForLeaks -Text $t } $boundedTok
+    Assert-True $leakTok.IsClean 'Boundary-truncated token message passes Test-EvidenceTextForLeaks cleanly'
+}
+
 }
 finally {
     if ([System.IO.Directory]::Exists($script:TempWorkRoot)) {
@@ -2240,15 +3346,17 @@ finally {
 }
 
 # ============================================================================
-# SUMMARY REPORT: 29-CASE MATRIX + 12 NEGATIVE CONTROLS + TRIPWIRES
+# SUMMARY REPORT: 29-CASE MATRIX + 12 NEGATIVE CONTROLS + SLICE B + TRIPWIRES
 # ============================================================================
-$allExecuted = @($script:TestResults.ToArray()) + @($script:NcResults.ToArray()) + @($script:PrimitiveResults.ToArray())
+$allExecuted = @($script:TestResults.ToArray()) + @($script:NcResults.ToArray()) + @($script:PrimitiveResults.ToArray()) + @($script:AppsAdapterResults.ToArray())
 $passedAll = @($allExecuted | Where-Object { $_.Status -eq 'PASS' }).Count
 $failedAll = @($allExecuted | Where-Object { $_.Status -eq 'FAIL' }).Count
 $matrixPassed = @($script:TestResults.ToArray() | Where-Object { $_.Status -eq 'PASS' }).Count
 $matrixFailed = @($script:TestResults.ToArray() | Where-Object { $_.Status -eq 'FAIL' }).Count
 $ncPassed = @($script:NcResults.ToArray() | Where-Object { $_.Status -eq 'PASS' }).Count
 $ncFailed = @($script:NcResults.ToArray() | Where-Object { $_.Status -eq 'FAIL' }).Count
+$appsAdapterPassed = @($script:AppsAdapterResults.ToArray() | Where-Object { $_.Status -eq 'PASS' }).Count
+$appsAdapterFailed = @($script:AppsAdapterResults.ToArray() | Where-Object { $_.Status -eq 'FAIL' }).Count
 
 $finalTripwires = & $mod {
     [PSCustomObject]@{
@@ -2261,23 +3369,21 @@ $finalTripwires = & $mod {
 Write-Host ''
 Write-Host '=========================================================================='
 Write-Host ("RUNTIME CLASSIFICATION : {0}" -f $runtimeBanner)
-Write-Host ("MATRIX (29 TOTAL)      : Implemented/Executed=22 | Passed={0} | Failed={1} | Deferred=7 (4 Slice B, 3 Slice E)" -f $matrixPassed, $matrixFailed)
+Write-Host ("MATRIX (29 TOTAL)      : Implemented/Executed=26 | Passed={0} | Failed={1} | Deferred=3 (3 Slice E)" -f $matrixPassed, $matrixFailed)
 Write-Host ("SA01-SA09 NEG CONTROLS : Implemented/Executed=12 | Passed={0} | Failed={1}" -f $ncPassed, $ncFailed)
 Write-Host ("ENGINE PRIMITIVES (B/E): Implemented/Executed={0} | Passed={1} | Failed={2}" -f $script:PrimitiveResults.Count, @($script:PrimitiveResults.ToArray() | Where-Object { $_.Status -eq 'PASS' }).Count, @($script:PrimitiveResults.ToArray() | Where-Object { $_.Status -eq 'FAIL' }).Count)
+Write-Host ("SLICE B APPS & REV REG : Implemented/Executed={0} | Passed={1} | Failed={2}" -f $script:AppsAdapterResults.Count, $appsAdapterPassed, $appsAdapterFailed)
 Write-Host ("TOTAL EXECUTED         : {0} | Passed={1} | Failed={2}" -f $allExecuted.Count, $passedAll, $failedAll)
 Write-Host ("TRIPWIRE ATTESTATION   : LiveTransport={0} | LiveWinApp={1} | LiveWinForge={2} | MockCalls={3}" -f $finalTripwires.LiveTransport, $finalTripwires.LiveWinApp, $finalTripwires.LiveWinForge, $script:HarnessMetrics.TotalMockTransportCalls)
 Write-Host '=========================================================================='
 Write-Host ''
-Write-Host '29-Case Matrix Mapping (Slice A = 22 Executed | Slice B = 4 Deferred | Slice E = 3 Deferred):'
+Write-Host '29-Case Matrix Mapping (Slice A = 22 Executed | Slice B = 4 Executed | Slice E = 3 Deferred):'
 $deferredMap = @{
-    1  = 'DEFERRED_SLICE_B (Apps adapter; engine primitive PRIM-B1 verified)'
-    5  = 'DEFERRED_SLICE_B (Apps adapter; engine primitive PRIM-B1 verified)'
-    6  = 'DEFERRED_SLICE_B (Apps adapter; engine primitive PRIM-B1 verified)'
-    11 = 'DEFERRED_SLICE_B (Apps adapter; engine primitive PRIM-B1 verified)'
     22 = 'DEFERRED_SLICE_E (Logs adapter; engine primitive NC-03 verified)'
     25 = 'DEFERRED_SLICE_E (Multi-module adapters; engine primitive PRIM-E1 verified)'
     26 = 'DEFERRED_SLICE_E (Multi-module adapters; engine primitive PRIM-E1 verified)'
 }
+$sliceBCases = @(1, 5, 6, 11)
 $matrixLookup = @{}
 foreach ($r in $script:TestResults) { $matrixLookup[$r.Id] = $r.Status }
 for ($n = 1; $n -le 29; $n++) {
@@ -2287,7 +3393,8 @@ for ($n = 1; $n -le 29; $n++) {
     else {
         $key = 'M-{0:D2}' -f $n
         $st = if ($matrixLookup.ContainsKey($key)) { $matrixLookup[$key] } else { 'MISSING' }
-        Write-Host ("  #{0,-2} : {1} (Slice A)" -f $n, $st)
+        $sliceTag = if ($sliceBCases -contains $n) { 'Slice B' } else { 'Slice A' }
+        Write-Host ("  #{0,-2} : {1} ({2})" -f $n, $st, $sliceTag)
     }
 }
 
@@ -2297,7 +3404,14 @@ foreach ($nc in $script:NcResults) {
     Write-Host ("  {0,-6} : [{1}] {2}" -f $nc.Id, $nc.Status, $nc.Name)
 }
 
-if ($failedAll -gt 0 -or $allExecuted.Count -eq 0 -or $matrixPassed -ne 22 -or $ncPassed -ne 12 -or
+Write-Host ''
+Write-Host ("Slice B Apps Adapter & Reviewer-Note Regressions ({0}/{1}):" -f $appsAdapterPassed, $script:AppsAdapterResults.Count)
+foreach ($ar in $script:AppsAdapterResults) {
+    Write-Host ("  {0,-7} : [{1}] {2}" -f $ar.Id, $ar.Status, $ar.Name)
+}
+
+if ($failedAll -gt 0 -or $allExecuted.Count -eq 0 -or $matrixPassed -ne 26 -or $ncPassed -ne 12 -or
+    $appsAdapterPassed -ne $script:AppsAdapterResults.Count -or $script:AppsAdapterResults.Count -lt 16 -or
     $finalTripwires.LiveTransport -ne 0 -or $finalTripwires.LiveWinApp -ne 0 -or $finalTripwires.LiveWinForge -ne 0 -or
     $script:HarnessMetrics.TotalMockTransportCalls -le 0) {
     Write-Host ''

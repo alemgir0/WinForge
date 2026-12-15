@@ -1746,15 +1746,10 @@ function Test-SafeCanonicalPath {
 
     # Reject Alternate Data Streams (colon anywhere after drive letter index 1)
     $firstColon = $Path.IndexOf(':')
-    if ($firstColon -ne 1 -or $Path.IndexOf(':', 2) -ge 0) {
-        if ($firstColon -ge 0 -and $firstColon -ne 1) {
+    if ($firstColon -ge 0) {
+        if ($firstColon -ne 1 -or ($Path.Length -gt 2 -and $Path.IndexOf(':', 2) -ge 0)) {
             $result.ReasonCode = 'PATH_ADS_PROHIBITED'
             $result.Message = 'Alternate Data Streams or invalid drive syntax are prohibited.'
-            return [PSCustomObject]$result
-        }
-        if ($Path.IndexOf(':', 2) -ge 0) {
-            $result.ReasonCode = 'PATH_ADS_PROHIBITED'
-            $result.Message = 'Alternate Data Streams are prohibited.'
             return [PSCustomObject]$result
         }
     }
@@ -2100,6 +2095,49 @@ function ConvertTo-SanitizedEvidenceText {
     }
 
     return $current
+}
+
+function Format-BoundedSanitizedMessage {
+    param(
+        [AllowEmptyString()][AllowNull()][string]$Text,
+        [int]$MaxLength = 256
+    )
+    $clean = ConvertTo-SanitizedEvidenceText -InputText $Text
+    if ($clean.Length -le $MaxLength) {
+        return $clean
+    }
+
+    $cut = [Math]::Max(0, $MaxLength - 3)
+    if ($cut -gt 0) {
+        $lastOpen = $clean.LastIndexOf('[', $cut - 1)
+        $lastClose = $clean.LastIndexOf(']', $cut - 1)
+        if ($lastOpen -gt $lastClose) {
+            $cut = $lastOpen
+        }
+    }
+
+    $prefix = $clean.Substring(0, $cut)
+    $trailingTrigger = '(?:[A-Za-z]:(?:\\\\|[\\/])Users(?:\\\\|[\\/])|\b(?:Bearer\s+|(?:password|passwd|pwd|secret|(?:access|refresh|id|auth|bearer)[_-]?token|token|api[_-]?key|access[_-]?key|client[_-]?secret|private[_-]?key|authorization|cookie|username|user|accountkey|sharedaccesskey|sastoken|secretkey)\s*[:=]\s*["'']?))$'
+    $mTrig = [System.Text.RegularExpressions.Regex]::Match($prefix, $trailingTrigger, $script:RedactorOptions, $script:RedactorTimeout)
+    if ($mTrig.Success) {
+        $prefix = $prefix.Substring(0, $mTrig.Index)
+    }
+
+    $bounded = $prefix.TrimEnd() + '...'
+    $leakChk = Test-EvidenceTextForLeaks -Text $bounded
+    if (-not $leakChk.IsClean) {
+        $wsIdx = $prefix.LastIndexOf(' ')
+        while ($wsIdx -gt 0) {
+            $cand = $prefix.Substring(0, $wsIdx).TrimEnd() + '...'
+            if ((Test-EvidenceTextForLeaks -Text $cand).IsClean) {
+                return $cand
+            }
+            $wsIdx = $prefix.LastIndexOf(' ', $wsIdx - 1)
+        }
+        return '[REDACTED_TRUNCATED]'
+    }
+
+    return $bounded
 }
 
 function ConvertTo-NeutralizedCsvCell {
@@ -3271,12 +3309,28 @@ function Test-UnexpectedChildProcesses {
     }
 
     if ($children.Count -gt 0) {
-        $summary = ($children | ForEach-Object { "$([System.IO.Path]::GetFileName([string]$_.Name))(PID=$($_.Pid),UTC=$($_.CreationUtc))" }) -join '; '
+        $maxListed = 5
+        $listed = New-Object 'System.Collections.Generic.List[string]'
+        $takeCount = [Math]::Min($children.Count, $maxListed)
+        for ($ci = 0; $ci -lt $takeCount; $ci++) {
+            $ch = $children[$ci]
+            $rawName = [string](Get-SafeProp $ch 'Name' 'unknown')
+            $leafOnly = [System.IO.Path]::GetFileName($rawName)
+            if ([string]::IsNullOrWhiteSpace($leafOnly)) { $leafOnly = 'unknown' }
+            $chPid = Get-SafeProp $ch 'Pid' 0
+            $chUtc = [string](Get-SafeProp $ch 'CreationUtc' '')
+            $listed.Add("$leafOnly(PID=$chPid,UTC=$chUtc)")
+        }
+        $summary = $listed -join '; '
+        if ($children.Count -gt $maxListed) {
+            $summary = "$summary (+$($children.Count - $maxListed) more)"
+        }
+        $sanitizedMsg = Format-BoundedSanitizedMessage -Text "Unexpected child process(es) spawned by anchored WinForge.exe: $summary (non-destructive abort; foreign/child processes not killed)."
         return [PSCustomObject]@{
             IsClean    = $false
             ExitCode   = 10
             ReasonCode = 'H05_UNEXPECTED_CHILD_PROCESS'
-            Message    = "Unexpected child process(es) spawned by anchored WinForge.exe: $summary (non-destructive abort; foreign/child processes not killed)."
+            Message    = $sanitizedMsg
             Children   = $children
         }
     }
@@ -3456,7 +3510,7 @@ function Test-ModalWindowState {
 function Invoke-WinAppCliBounded {
     param(
         [Parameter(Mandatory)][object]$Session,
-        [Parameter(Mandatory)][string[]]$Arguments,
+        [Parameter(Mandatory)][AllowEmptyString()][string[]]$Arguments,
         [string]$Verb = '',
         [string]$TargetAutomationId = '',
         [switch]$ExpectJson
@@ -4271,10 +4325,20 @@ function Write-AtomicEvidenceBundle {
         }
         else { [ordered]@{ preRunVerdict = 'NOT_VERIFIED'; postRunVerdict = $Session.PostRunProvenanceVerdict } }
 
+        $postRunOk = if ($null -ne $Session.ProcessAnchor) {
+            $Session.PostRunProvenanceVerdict -ceq 'OK'
+        }
+        else {
+            $Session.PostRunProvenanceVerdict -in @('OK', 'NOT_RUN')
+        }
         $formalEligible = ($Session.ExecutionMode -ceq 'LIVE') -and
                           ($null -ne $Session.Preflight) -and
                           ($null -ne $Session.Preflight.BuildProvenance) -and
-                          [bool]$Session.Preflight.BuildProvenance.FormalG6Eligible
+                          [bool]$Session.Preflight.BuildProvenance.FormalG6Eligible -and
+                          (-not [bool]$Session.GlobalSafetyAbort) -and
+                          ($Outcome.CampaignStatus -cne 'GLOBAL_SAFETY_ABORT') -and
+                          ($Outcome.ExitCode -ne 10) -and
+                          $postRunOk
 
         $manifestObj = [ordered]@{
             schemaVersion             = 1
@@ -4300,7 +4364,7 @@ function Write-AtomicEvidenceBundle {
             exclusionsAndLimitations  = @(
                 'Pre/post closure hashing does not eliminate load-time disk replacement TOCTOU or pure in-memory patching.',
                 'Shared OS/runtime DLLs outside BuildOutputRoot are not attested by build-receipt.json.',
-                'Slice A contains zero registered module adapters; non-preflight live runs fail closed BLOCKED (2).',
+                'Slice B registers only the static Apps adapter (Test-AppsUI.ps1); live Apps runs remain fail-closed BLOCKED (2) until Slice C runtime capability qualification.',
                 'PNG signature validation verifies structural format only, not screen content or window surface isolation.'
             )
             files                     = @($shareableFiles.ToArray())
@@ -4551,12 +4615,153 @@ function Resolve-CampaignOutcome {
 }
 
 # ============================================================================
-# Module Adapter Registry (SA08: Strictly Empty in Slice A)
+# Module Adapter Registry & Trusted Invocation (SA08: Static Allowlist Only)
 # ============================================================================
 function Get-RegisteredModuleAdapters {
-    # SA08: Zero caller-controlled discovery, zero dynamic dot-sourcing,
-    # zero registered adapters in Slice A.
-    return @{}
+    # SA08: Static hardcoded allowlist ONLY. Zero caller-controlled discovery,
+    # zero wildcard scanning, zero arbitrary dot-sourcing.
+    return @{
+        'Apps' = [PSCustomObject]@{
+            Module         = 'Apps'
+            RelativeScript = 'Test-AppsUI.ps1'
+            EntryFunction  = 'Invoke-AppsUIAcceptance'
+        }
+    }
+}
+
+function Test-TrustedModuleAdapterSpec {
+    param([Parameter(Mandatory)][object]$AdapterSpec)
+
+    $rootCheck = Test-SafeCanonicalPath -Path $PSScriptRoot -RequireExisting -ExpectDirectory
+    if (-not $rootCheck.IsSafe) {
+        return [PSCustomObject]@{
+            IsValid       = $false
+            ReasonCode    = 'SA08_ADAPTER_ROOT_UNSAFE'
+            Message       = "Adapter root path failed canonical safety check ($($rootCheck.ReasonCode))."
+            CanonicalPath = $null
+        }
+    }
+
+    $relScript = [string](Get-SafeProp $AdapterSpec 'RelativeScript' '')
+    if ([string]::IsNullOrWhiteSpace($relScript) -or $relScript.Contains('\') -or $relScript.Contains('/') -or $relScript.Contains('..')) {
+        return [PSCustomObject]@{
+            IsValid       = $false
+            ReasonCode    = 'SA08_ADAPTER_SPEC_INVALID'
+            Message       = 'Adapter relative script specification is invalid.'
+            CanonicalPath = $null
+        }
+    }
+
+    $candidate = Join-Path $rootCheck.CanonicalPath $relScript
+    if ([System.IO.Path]::GetFileName($candidate) -cne $relScript) {
+        return [PSCustomObject]@{
+            IsValid       = $false
+            ReasonCode    = 'SA08_ADAPTER_LEAF_MISMATCH'
+            Message       = 'Adapter resolved filename does not match static allowlist entry.'
+            CanonicalPath = $null
+        }
+    }
+
+    $fileCheck = Test-SafeCanonicalPath -Path $candidate -RequireExisting -ExpectFile
+    if (-not $fileCheck.IsSafe) {
+        return [PSCustomObject]@{
+            IsValid       = $false
+            ReasonCode    = 'SA08_ADAPTER_FILE_UNSAFE_' + $fileCheck.ReasonCode
+            Message       = "Adapter script failed canonical safety check ($($fileCheck.ReasonCode))."
+            CanonicalPath = $null
+        }
+    }
+
+    if (-not (Test-PathIsUnderRoot -CandidatePath $fileCheck.CanonicalPath -RootPath $rootCheck.CanonicalPath)) {
+        return [PSCustomObject]@{
+            IsValid       = $false
+            ReasonCode    = 'SA08_ADAPTER_OUTSIDE_ROOT'
+            Message       = 'Adapter script is not under the trusted ui-acceptance root.'
+            CanonicalPath = $null
+        }
+    }
+
+    $meta = [WinForge.UIAcceptance.NativeSecurity]::GetFileMetadata($fileCheck.CanonicalPath)
+    if (-not $meta.Exists -or $meta.IsReparsePoint -or $meta.DeletePending -or $meta.IsDirectory -or
+        $meta.EndOfFile -le 0 -or $meta.EndOfFile -gt 1048576 -or $meta.NumberOfLinks -ne 1) {
+        return [PSCustomObject]@{
+            IsValid       = $false
+            ReasonCode    = 'SA08_ADAPTER_METADATA_UNSAFE'
+            Message       = "Adapter script metadata check failed (size=$($meta.EndOfFile), links=$($meta.NumberOfLinks))."
+            CanonicalPath = $null
+        }
+    }
+
+    $tokens = $null
+    $parseErrors = $null
+    [void][System.Management.Automation.Language.Parser]::ParseFile($fileCheck.CanonicalPath, [ref]$tokens, [ref]$parseErrors)
+    if (@($parseErrors).Count -gt 0) {
+        return [PSCustomObject]@{
+            IsValid       = $false
+            ReasonCode    = 'SA08_ADAPTER_PARSE_ERROR'
+            Message       = 'Adapter script contains PowerShell syntax/parse errors.'
+            CanonicalPath = $null
+        }
+    }
+
+    return [PSCustomObject]@{
+        IsValid       = $true
+        ReasonCode    = 'OK'
+        Message       = 'Trusted adapter script verified.'
+        CanonicalPath = $fileCheck.CanonicalPath
+    }
+}
+
+function Invoke-TrustedModuleAdapter {
+    param(
+        [Parameter(Mandatory)][object]$Session,
+        [Parameter(Mandatory)][object]$AdapterSpec
+    )
+
+    $modLabel = [string](Get-SafeProp $AdapterSpec 'Module' 'Unknown')
+    $check = Test-TrustedModuleAdapterSpec -AdapterSpec $AdapterSpec
+    if (-not $check.IsValid) {
+        $Session.Scenarios.Add((New-UIScenarioResult `
+            -ScenarioId "$($modLabel.ToUpperInvariant())-ADAPTER-VERIFY" `
+            -Module $modLabel `
+            -State 'FAIL' `
+            -Scope 'Required' `
+            -Required:$true `
+            -ReasonCode $check.ReasonCode `
+            -Diagnostic $check.Message))
+        return
+    }
+
+    . $check.CanonicalPath
+
+    $entryName = [string](Get-SafeProp $AdapterSpec 'EntryFunction' '')
+    $fn = Get-Command -Name $entryName -CommandType Function -ErrorAction SilentlyContinue
+    if ($null -eq $fn -or $null -eq $fn.ScriptBlock -or [string]::IsNullOrWhiteSpace($fn.ScriptBlock.File)) {
+        $Session.Scenarios.Add((New-UIScenarioResult `
+            -ScenarioId "$($modLabel.ToUpperInvariant())-ADAPTER-ENTRY" `
+            -Module $modLabel `
+            -State 'FAIL' `
+            -Scope 'Required' `
+            -Required:$true `
+            -ReasonCode 'SA08_ADAPTER_ENTRY_MISSING' `
+            -Diagnostic "Expected adapter entry function '$entryName' was not found after loading script."))
+        return
+    }
+
+    $fnFile = [System.IO.Path]::GetFullPath($fn.ScriptBlock.File)
+    if ($fnFile -cne $check.CanonicalPath) {
+        $Session.Scenarios.Add((New-UIScenarioResult `
+            -ScenarioId "$($modLabel.ToUpperInvariant())-ADAPTER-ORIGIN" `
+            -Module $modLabel `
+            -State 'FAIL' `
+            -Scope 'Required' `
+            -Required:$true `
+            -ReasonCode 'SA08_ADAPTER_ORIGIN_MISMATCH' `
+            -Diagnostic "Adapter entry function '$entryName' origin does not match verified adapter script."))
+        return
+    }
+
+    & $fn -Session $Session
 }
 
 # ============================================================================
@@ -4593,8 +4798,13 @@ function Invoke-UIAcceptanceCampaignInternal {
         [string]$RepoRootOverride = $null,
         [scriptblock]$TestScenarioRunner = $null,
         [hashtable]$CapabilityOverrides = $null,
-        [string[]]$ForbiddenLeakLiterals = @()
+        [string[]]$ForbiddenLeakLiterals = @(),
+        [hashtable]$AdapterRegistryOverride = $null
     )
+
+    if ($null -eq $Modules -or @($Modules).Count -eq 0) {
+        throw 'INVALID_MODULES_ARGUMENT: -Modules must not be null or empty.'
+    }
 
     $repoRoot = if (-not [string]::IsNullOrWhiteSpace($RepoRootOverride)) { $RepoRootOverride } else { Get-RepoRootPath }
     $effectiveBuildRoot = if (-not [string]::IsNullOrWhiteSpace($BuildOutputRoot)) {
@@ -4630,6 +4840,9 @@ function Invoke-UIAcceptanceCampaignInternal {
     }
 
     $executionMode = if ((Get-SafeProp $Transport 'Mode' 'Live') -ceq 'Live') { 'LIVE' } else { 'MOCK_SELF_TEST' }
+    if ($null -ne $AdapterRegistryOverride -and $executionMode -cne 'MOCK_SELF_TEST') {
+        throw 'SA08_ADAPTER_OVERRIDE_FORBIDDEN_IN_LIVE'
+    }
     $stamp = [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss')
     $randHex = ([Guid]::NewGuid().ToString('N')).Substring(0, 8)
     $runId = "ui-acc-$stamp-$randHex"
@@ -4758,33 +4971,122 @@ function Invoke-UIAcceptanceCampaignInternal {
         }
     }
 
-    # Step 3: SA08 Check registered adapters BEFORE launching WinForge.exe
-    $adapters = Get-RegisteredModuleAdapters
-    if ($null -eq $TestScenarioRunner -and $adapters.Count -eq 0) {
-        $session.Scenarios.Add((New-UIScenarioResult `
-            -ScenarioId 'SLICEA-ADAPTER-GATE' `
-            -Module ($Modules -join ',') `
-            -State 'BLOCKED' `
-            -Scope 'Required' `
-            -Required:$true `
-            -ReasonCode 'SA08_NO_ADAPTERS_REGISTERED' `
-            -Diagnostic 'No module adapters are registered in Slice A; WinForge.exe was not launched.'))
+    # Step 3: SA08 Check registered adapters, capabilities & adapter file integrity BEFORE launching WinForge.exe
+    $adapters = if ($executionMode -ceq 'MOCK_SELF_TEST' -and $null -ne $AdapterRegistryOverride) {
+        $AdapterRegistryOverride
+    }
+    else {
+        Get-RegisteredModuleAdapters
+    }
 
-        $outcome = Resolve-CampaignOutcome -Scenarios @($session.Scenarios.ToArray()) -PreflightPassed:$true -PreflightExitCode 0
-        $evidenceRes = Write-AtomicEvidenceBundle -Session $session -Outcome $outcome -CreateZip:$CreateZip -ForbiddenLeakLiterals $ForbiddenLeakLiterals
-        if (-not $evidenceRes.Success) {
-            $outcome = Resolve-CampaignOutcome -Scenarios @($session.Scenarios.ToArray()) -PreflightPassed:$true -PreflightExitCode 0 -HasEvidenceFailure:$true
+    $targetModules = if ($seenMods.Contains('All')) {
+        @('Dashboard', 'Printers', 'Apps', 'Network', 'System', 'Windows', 'Logs')
+    }
+    else {
+        @($Modules)
+    }
+
+    if ($null -eq $TestScenarioRunner) {
+        $preLaunchGateScenario = $null
+
+        if ($adapters.Count -eq 0) {
+            $preLaunchGateScenario = New-UIScenarioResult `
+                -ScenarioId 'SLICEA-ADAPTER-GATE' `
+                -Module ($Modules -join ',') `
+                -State 'BLOCKED' `
+                -Scope 'Required' `
+                -Required:$true `
+                -ReasonCode 'SA08_NO_ADAPTERS_REGISTERED' `
+                -Diagnostic 'No module adapters are registered; WinForge.exe was not launched.'
         }
-        return [PSCustomObject]@{
-            RunId          = $runId
-            RunDirectory   = $session.RunDirectory
-            ExecutionMode  = $executionMode
-            CampaignStatus = $outcome.CampaignStatus
-            ExitCode       = $outcome.ExitCode
-            Outcome        = $outcome
-            Preflight      = $preflight
-            Evidence       = $evidenceRes
-            Session        = $session
+        elseif ($seenMods.Contains('Logs')) {
+            $preLaunchGateScenario = New-UIScenarioResult `
+                -ScenarioId 'SA02-LOGS-GATE' `
+                -Module 'Logs' `
+                -State 'BLOCKED' `
+                -Scope 'Required' `
+                -Required:$true `
+                -ReasonCode 'SA02_LOGS_NAVIGATION_BLOCKED' `
+                -Diagnostic 'Logs module is blocked by SA02; WinForge.exe was not launched.'
+        }
+        else {
+            $registeredTargets = @($targetModules | Where-Object { $adapters.ContainsKey($_) })
+
+            if ($registeredTargets.Count -eq 0) {
+                $preLaunchGateScenario = New-UIScenarioResult `
+                    -ScenarioId "$((($targetModules[0]).ToUpperInvariant()))-ADAPTER-GATE" `
+                    -Module ($targetModules -join ',') `
+                    -State 'BLOCKED' `
+                    -Scope 'Required' `
+                    -Required:$true `
+                    -ReasonCode 'SA08_ADAPTER_NOT_REGISTERED' `
+                    -Diagnostic "No registered adapter exists for requested module(s) '$($targetModules -join ', ')'; WinForge.exe was not launched."
+            }
+            elseif (-not [bool](Get-SafeProp $session.Capabilities 'InvokeActionSemanticsVerified' $false)) {
+                $preLaunchGateScenario = New-UIScenarioResult `
+                    -ScenarioId 'APPS-CAPABILITY-GATE' `
+                    -Module ($registeredTargets -join ',') `
+                    -State 'BLOCKED' `
+                    -Scope 'Required' `
+                    -Required:$true `
+                    -ReasonCode 'SA03_INVOKE_ACTION_UNVERIFIED' `
+                    -Diagnostic 'winapp ui invoke --action runtime semantics are unverified; live Apps campaign remains fail-closed until Slice C operator qualification; WinForge.exe was not launched.'
+            }
+            elseif ($executionMode -ceq 'LIVE' -and (
+                (-not [bool](Get-SafeProp $session.Capabilities 'ScreenshotSurfaceIsolationVerified' $false)) -or
+                ($IncludeSyntheticImportFixture -and (-not [bool](Get-SafeProp $session.Capabilities 'ModalDialogCliVerified' $false)))
+            )) {
+                $capReason = if (-not [bool](Get-SafeProp $session.Capabilities 'ScreenshotSurfaceIsolationVerified' $false)) {
+                    'SA04_SCREENSHOT_SURFACE_UNVERIFIED'
+                }
+                else {
+                    'H03_MODAL_CLI_UNVERIFIED'
+                }
+                $preLaunchGateScenario = New-UIScenarioResult `
+                    -ScenarioId 'APPS-CAPABILITY-GATE' `
+                    -Module ($registeredTargets -join ',') `
+                    -State 'BLOCKED' `
+                    -Scope 'Required' `
+                    -Required:$true `
+                    -ReasonCode $capReason `
+                    -Diagnostic "Required live runtime capability is unverified ($capReason); WinForge.exe was not launched."
+            }
+            else {
+                foreach ($regMod in $registeredTargets) {
+                    $specCheck = Test-TrustedModuleAdapterSpec -AdapterSpec $adapters[$regMod]
+                    if (-not $specCheck.IsValid) {
+                        $preLaunchGateScenario = New-UIScenarioResult `
+                            -ScenarioId "$($regMod.ToUpperInvariant())-ADAPTER-PRECHECK" `
+                            -Module $regMod `
+                            -State 'FAIL' `
+                            -Scope 'Required' `
+                            -Required:$true `
+                            -ReasonCode $specCheck.ReasonCode `
+                            -Diagnostic ($specCheck.Message + ' WinForge.exe was not launched.')
+                        break
+                    }
+                }
+            }
+        }
+
+        if ($null -ne $preLaunchGateScenario) {
+            $session.Scenarios.Add($preLaunchGateScenario)
+            $outcome = Resolve-CampaignOutcome -Scenarios @($session.Scenarios.ToArray()) -PreflightPassed:$true -PreflightExitCode 0
+            $evidenceRes = Write-AtomicEvidenceBundle -Session $session -Outcome $outcome -CreateZip:$CreateZip -ForbiddenLeakLiterals $ForbiddenLeakLiterals
+            if (-not $evidenceRes.Success) {
+                $outcome = Resolve-CampaignOutcome -Scenarios @($session.Scenarios.ToArray()) -PreflightPassed:$true -PreflightExitCode 0 -HasEvidenceFailure:$true
+            }
+            return [PSCustomObject]@{
+                RunId          = $runId
+                RunDirectory   = $session.RunDirectory
+                ExecutionMode  = $executionMode
+                CampaignStatus = $outcome.CampaignStatus
+                ExitCode       = $outcome.ExitCode
+                Outcome        = $outcome
+                Preflight      = $preflight
+                Evidence       = $evidenceRes
+                Session        = $session
+            }
         }
     }
 
@@ -4798,18 +5100,58 @@ function Invoke-UIAcceptanceCampaignInternal {
         $idCheck = Test-ProcessIdentityAnchor -Session $session
         if (-not $idCheck.IsValid) {
             $session.GlobalSafetyAbort = $true
-            $session.SafetyEvents.Add([ordered]@{ stage = 'PostLaunch'; reasonCode = $idCheck.ReasonCode; message = $idCheck.Message })
+            $session.SafetyEvents.Add([ordered]@{ stage = 'PostLaunch'; reasonCode = $idCheck.ReasonCode; message = (Format-BoundedSanitizedMessage -Text $idCheck.Message) })
         }
         else {
             $childCheck = Test-UnexpectedChildProcesses -Session $session
             if (-not $childCheck.IsClean) {
                 $session.GlobalSafetyAbort = $true
-                $session.SafetyEvents.Add([ordered]@{ stage = 'PostLaunch'; reasonCode = $childCheck.ReasonCode; message = $childCheck.Message })
+                $session.SafetyEvents.Add([ordered]@{ stage = 'PostLaunch'; reasonCode = $childCheck.ReasonCode; message = (Format-BoundedSanitizedMessage -Text $childCheck.Message) })
             }
         }
 
-        if (-not $session.GlobalSafetyAbort -and $null -ne $TestScenarioRunner) {
-            & $TestScenarioRunner $session
+        if (-not $session.GlobalSafetyAbort) {
+            if ($null -ne $TestScenarioRunner) {
+                & $TestScenarioRunner $session
+            }
+            else {
+                foreach ($modName in $targetModules) {
+                    if ($session.GlobalSafetyAbort) {
+                        $session.Scenarios.Add((New-UIScenarioResult `
+                            -ScenarioId "$($modName.ToUpperInvariant())-ABORT-SKIP" `
+                            -Module $modName `
+                            -State 'NOT_RUN' `
+                            -Scope 'Required' `
+                            -Required:$true `
+                            -ReasonCode 'SKIPPED_AFTER_GLOBAL_SAFETY_ABORT' `
+                            -Diagnostic "Module '$modName' skipped after GLOBAL_SAFETY_ABORT."))
+                        continue
+                    }
+                    if ($modName -eq 'Logs') {
+                        $session.Scenarios.Add((New-UIScenarioResult `
+                            -ScenarioId 'LOG-01' `
+                            -Module 'Logs' `
+                            -State 'BLOCKED' `
+                            -Scope 'Required' `
+                            -Required:$true `
+                            -ReasonCode 'SA02_LOGS_NAVIGATION_BLOCKED' `
+                            -Diagnostic 'Logs module is blocked by SA02.'))
+                    }
+                    elseif (-not $adapters.ContainsKey($modName)) {
+                        $session.Scenarios.Add((New-UIScenarioResult `
+                            -ScenarioId "$($modName.ToUpperInvariant())-ADAPTER-GATE" `
+                            -Module $modName `
+                            -State 'BLOCKED' `
+                            -Scope 'Required' `
+                            -Required:$true `
+                            -ReasonCode 'SA08_ADAPTER_NOT_REGISTERED' `
+                            -Diagnostic "Module '$modName' does not have a registered adapter in Slice B."))
+                    }
+                    else {
+                        Invoke-TrustedModuleAdapter -Session $session -AdapterSpec $adapters[$modName]
+                    }
+                }
+            }
         }
     }
     catch {
@@ -4869,6 +5211,12 @@ function Invoke-UIAcceptanceCampaignInternal {
                 message    = ConvertTo-SanitizedEvidenceText -InputText $postCheck.Message
             })
         }
+        elseif ($null -ne $session.Preflight -and $null -ne $session.Preflight.BuildProvenance -and
+                [bool]$session.Preflight.BuildProvenance.FormalG6Eligible -and
+                (-not [bool]$postCheck.FormalG6Eligible)) {
+            $session.PostRunProvenanceVerdict = 'FORMAL_G6_ELIGIBILITY_DEGRADED'
+            $session.Preflight.BuildProvenance.FormalG6Eligible = $false
+        }
     }
 
     $outcome = Resolve-CampaignOutcome `
@@ -4910,6 +5258,7 @@ function Invoke-UIAcceptanceCampaignInternal {
 function Invoke-UIAcceptanceCampaign {
     [CmdletBinding(PositionalBinding = $false)]
     param(
+        [ValidateNotNullOrEmpty()]
         [ValidateSet('All', 'Dashboard', 'Printers', 'Apps', 'Network', 'System', 'Windows', 'Logs')]
         [string[]]$Modules = @('All'),
         [string]$BuildOutputRoot,
@@ -5071,10 +5420,10 @@ function Invoke-UIAllowedAction {
         [Parameter(Mandatory)][AllowEmptyString()][string]$AutomationId,
         [Parameter(Mandatory)][string]$ExpectedControlType,
         [AllowEmptyString()][string]$Action,
-        [string]$Value = $null,
+        [AllowNull()][AllowEmptyString()][string]$Value = $null,
         [string[]]$ModuleAllowlist = $null,
         [string]$ExpectedPostProperty = $null,
-        [string]$ExpectedPostValue = $null,
+        [AllowNull()][AllowEmptyString()][string]$ExpectedPostValue = $null,
         [switch]$AllowModalTransition
     )
 
@@ -5340,12 +5689,16 @@ function Invoke-UIAllowedAction {
 
     # 10. Optional post-action transition check
     if (-not [string]::IsNullOrWhiteSpace($ExpectedPostProperty)) {
-        $postCheck = Assert-UIElementState `
-            -Session $Session `
-            -AutomationId $idTrimmed `
-            -ExpectedControlType $ExpectedControlType `
-            -PropertyName $ExpectedPostProperty `
-            -ExpectedPropertyValue $ExpectedPostValue
+        $postParams = @{
+            Session             = $Session
+            AutomationId        = $idTrimmed
+            ExpectedControlType = $ExpectedControlType
+            PropertyName        = $ExpectedPostProperty
+        }
+        if ($PSBoundParameters.ContainsKey('ExpectedPostValue') -and $null -ne $ExpectedPostValue) {
+            $postParams['ExpectedPropertyValue'] = $ExpectedPostValue
+        }
+        $postCheck = Assert-UIElementState @postParams
         if (-not $postCheck.Success) {
             return $postCheck
         }
@@ -5392,7 +5745,7 @@ function Assert-UIElementState {
         [Parameter(Mandatory)][string]$AutomationId,
         [Parameter(Mandatory)][string]$ExpectedControlType,
         [string]$PropertyName = 'IsEnabled',
-        [string]$ExpectedPropertyValue = $null,
+        [AllowEmptyString()][AllowNull()][string]$ExpectedPropertyValue = $null,
         [Nullable[bool]]$ExpectEnabled = $null,
         [switch]$IsKnownMissingInstrumentation,
         [switch]$AllowNumericDialogId
@@ -5487,8 +5840,11 @@ function Assert-UIElementState {
         }
     }
 
-    if ($null -ne $ExpectedPropertyValue) {
+    if ($PSBoundParameters.ContainsKey('ExpectedPropertyValue') -and $null -ne $ExpectedPropertyValue) {
         $actualPropVal = [string](Get-SafeProp $props $PropertyName '')
+        if ($PropertyName -ceq 'Name' -and [string]::IsNullOrEmpty($actualPropVal)) {
+            $actualPropVal = [string](Get-SafeProp $elem 'name' '')
+        }
         if ($actualPropVal -cne $ExpectedPropertyValue) {
             return [PSCustomObject]@{ Success = $false; Status = 'FAIL'; ExitCode = 1; ReasonCode = 'PROPERTY_VALUE_MISMATCH'; Message = "Property '$PropertyName' mismatch."; Element = $elem; Properties = $props }
         }
@@ -5513,6 +5869,11 @@ function Assert-UIDeploymentGateDisabled {
     $idCheck = Test-ProcessIdentityAnchor -Session $Session
     if (-not $idCheck.IsValid) {
         $Session.GlobalSafetyAbort = $true
+        $Session.SafetyEvents.Add([ordered]@{
+            stage      = 'DeploymentGateIdentity'
+            reasonCode = $idCheck.ReasonCode
+            message    = (Format-BoundedSanitizedMessage -Text $idCheck.Message)
+        })
         return [PSCustomObject]@{ Success = $false; Status = 'GLOBAL_SAFETY_ABORT'; ExitCode = 10; ReasonCode = $idCheck.ReasonCode; Message = $idCheck.Message }
     }
 

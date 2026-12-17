@@ -10,7 +10,7 @@ public sealed class LogSensitiveDataRedactorTests
     [InlineData("Authorization: Negotiate YIIGYAYGKwYBBQUCoIIGVDCCBlCg")]
     [InlineData("Cookie: session=abc123; csrf=xyz789")]
     [InlineData("Header token=super-secret-value-99")]
-    [InlineData("api_key: abcd-1234-efgh-5678")]
+    [InlineData("api_key: fake-api-key-value")]
     [InlineData("{\"secret\":\"json-secret-1\",\"access_token\":\"tok-777\"}")]
     [InlineData("{\"secret\":\"abc\\\"escaped-secret-end\"}")]
     [InlineData("Server=localhost;Database=db;Password=MyPass!23;Trusted_Connection=False")]
@@ -24,7 +24,7 @@ public sealed class LogSensitiveDataRedactorTests
         Assert.DoesNotContain("YIIGYAYGKwYBBQUCoIIGVDCCBlCg", redacted, StringComparison.Ordinal);
         Assert.DoesNotContain("xyz789", redacted, StringComparison.Ordinal);
         Assert.DoesNotContain("super-secret-value-99", redacted, StringComparison.Ordinal);
-        Assert.DoesNotContain("abcd-1234-efgh-5678", redacted, StringComparison.Ordinal);
+        Assert.DoesNotContain("fake-api-key-value", redacted, StringComparison.Ordinal);
         Assert.DoesNotContain("json-secret-1", redacted, StringComparison.Ordinal);
         Assert.DoesNotContain("escaped-secret-end", redacted, StringComparison.Ordinal);
         Assert.DoesNotContain("tok-777", redacted, StringComparison.Ordinal);

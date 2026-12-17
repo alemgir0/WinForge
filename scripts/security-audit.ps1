@@ -122,7 +122,13 @@ Write-Host '=== 2. Secret & Sensitive-Data Scan ===' -ForegroundColor Cyan
 $gitleaksCmd = Get-Command gitleaks -ErrorAction SilentlyContinue
 if ($gitleaksCmd) {
     Write-Host "  Running gitleaks ($($gitleaksCmd.Source))..." -ForegroundColor DarkCyan
-    & gitleaks detect --source $repoRoot --no-git --redact
+    $gitleaksArgs = @('detect', '--source', $repoRoot, '--no-git', '--redact')
+    $gitleaksConfig = Join-Path $repoRoot '.gitleaks.toml'
+    if (Test-Path -LiteralPath $gitleaksConfig -PathType Leaf) {
+        # Default rules + exclusion of generated, git-ignored output dirs only (see .gitleaks.toml)
+        $gitleaksArgs += @('--config', $gitleaksConfig)
+    }
+    & gitleaks @gitleaksArgs
     if ($LASTEXITCODE -ne 0) {
         $secretStatus = 'FINDINGS'
         $hardFailures.Add("gitleaks detected potential secrets (exit code $LASTEXITCODE).")
@@ -142,7 +148,7 @@ $secretPatterns = @(
 
 $scanFiles = Get-ChildItem -Path $repoRoot -Recurse -File -ErrorAction SilentlyContinue | Where-Object {
     $_.FullName -notmatch '\\(\.git|bin|obj|TestResults|publish|dist|\.dotnet|\.dotnet-home|\.dotnet_cli)\\' -and
-    $_.Extension -in @('.cs', '.csproj', '.xaml', '.json', '.md', '.ps1', '.psd1', '.py', '.xml', '.config', '.props', '.targets', '.yml', '.yaml', '.bat', '.cmd', '.slnx')
+    $_.Extension -in @('.cs', '.csproj', '.xaml', '.json', '.md', '.ps1', '.psm1', '.psd1', '.py', '.xml', '.config', '.props', '.targets', '.yml', '.yaml', '.bat', '.cmd', '.slnx')
 }
 
 $secretHits = New-Object System.Collections.Generic.List[string]

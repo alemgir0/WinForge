@@ -1,0 +1,13 @@
+# Gitleaks configuration for WinForge (used by scripts/security-audit.ps1).
+# Keeps every default rule. Only generated, git-ignored build/test output directories are excluded:
+# they contain copies of synthetic test fixtures (TRX display names, review patches), never source.
+# Do not add source paths or per-secret exceptions here without operator approval.
+
+title = "WinForge gitleaks config"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Generated, git-ignored test/build output (TestResults/, bin/, obj/)"
+paths = ['''(^|[\\/])(TestResults|bin|obj)[\\/]''']

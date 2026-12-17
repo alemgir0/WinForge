@@ -2,7 +2,15 @@
 
 Persistent execution state for autonomous and operator-assisted WinForge v2 development sessions.
 
-## Current Baseline Snapshot
+## Faz 0 Stabilization (2026-12-17, `fix/faz0-stabilization`)
+
+- **Base**: `main @ 9540261` (`cb74586`, `98dddd3`, `13426db`, `9540261` landed after the snapshot below; `BLK-01` working-tree commit resolved by `cb74586`) + fast-forward `vm-wip-20261215 @ 45f464c`.
+- **Spec / status**: [docs/specs/FAZ0_STABILIZATION.md](specs/FAZ0_STABILIZATION.md).
+- **Done (host-verified)**: harness PS 5.1 root causes fixed (Turkish-I regex, closure global resolution); `winget.exe` fixed alias path + `WorkingDirectory`; `validate.ps1` AST + harness steps; `.psm1` added to the secret scan; v1 narrow security patch + `tests/Test-V1Hardening.ps1`.
+- **Blocked**: `Agent-01` VM steps (no Hyper-V permission in session); gitleaks pre-existing findings need an operator decision.
+- **Next**: Slice C (`fix/` branch) → `v1.1-stable` gate → Faz 1.
+
+## Current Baseline Snapshot (Historical, 2026-12-07)
 
 - **Active Development Computer**: `AGENT-01` (Windows 11 / OS `10.0.26200.0`, Build `26200.9974`, `25H2`; historical source & Hyper-V host: `YAVUZ`)
 - **Repository**: `C:\Users\agent-01\source\WinForge-dev` *(historical `YAVUZ` checkout: `C:\Full\Half\WinForge-dev`)*

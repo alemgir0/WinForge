@@ -46,4 +46,4 @@ Authoritative inventory of implemented, in-progress, planned, blocked, and exclu
 
 | Asset | Status | Policy |
 | --- | --- | --- |
-| `WinForge.ps1`, `Launch-WinForge.bat`, `modules/*.ps1`, `data/*.psd1`, `tools/package-release.ps1` | Working v1 | Preserved intact; must retain Windows PowerShell 5.1 compatibility unless explicitly changed |
+| `WinForge.ps1`, `Launch-WinForge.bat`, `modules/*.ps1`, `data/*.psd1`, `tools/package-release.ps1` | Working v1 — **frozen-legacy** (2026-12-17) | Security patches only, no new features; must retain Windows PowerShell 5.1 compatibility. Faz 0 patch: data-only catalog loading, catalog-allowlisted tweak rollback targets, junction-skipping Temp cleanup with residual TOCTOU race documented in `docs/specs/FAZ0_STABILIZATION.md` (`tests/Test-V1Hardening.ps1`) |

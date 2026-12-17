@@ -15,6 +15,12 @@ Separates **Local Safe Automated Verification** (dev PC, unprivileged, non-mutat
 | **G7 — Elevated Live Spooler Qualification** | `docs/RELEASE_CHECKLIST.md` §1.C | Designated Windows test host (elevated) | Live TCP/IP port & queue creation/removal + zero-leak cleanup invariants; A4/Letter physical scenario is separate hardware evidence | Offline installer execution safety |
 | **G8 — Disposable-VM Adversarial Security (M040A.1)** | Operator-only ([MILESTONE_040A1_VM_ACCEPTANCE_MANUAL.md](MILESTONE_040A1_VM_ACCEPTANCE_MANUAL.md) Addendum 3 + `scripts/vm-acceptance.ps1 -Mode VerifyPackage` / `-Mode AnalyzeTrx`) | Disposable Hyper-V Windows 11 VM (`YAVUZ` / operator Hyper-V host) | 10/10 `Category=StagingSecurity` pass, 0 skips, 84 ACL rows (`Win32=5`), directory-guard (`Win32=32`), owned cleanup + 2 separate `Category=StagingSecurityDiagnostic` observations | Launch-boundary safety (M040B still required) |
 
+### G6 UI Acceptance Harness Status (2026-12-17)
+
+- **Harness self-test (MOCK, offline)**: `tests/Test-UIAcceptanceHarness.ps1` — official on PS 7, supplemental on PS 5.1. Host: `56/56` on both. Always run it with `-File` and check the process exit code (`validate.ps1 -Level FullSafe|SecurityRelease` runs it).
+- **Live Apps campaign**: fail-closed `BLOCKED (ExitCode=2, SA03_INVOKE_ACTION_UNVERIFIED)` until Slice C qualification ([specs/SLICE_C_SA03_SA04.md](specs/SLICE_C_SA03_SA04.md), which also defines Slice A–E and SA01–SA09).
+- **VM prerequisite**: run the harness from a local NTFS copy on `Agent-01` (adapter trust checks reject UNC, reparse-point and multi-hardlink paths) with network mode `Offline`.
+
 ## Complete Roadmap & Delivery-Order Acceptance Matrix
 
 | Delivery Order / Subsystem | G1–G3 Safe Suite | G4 Security Audit | G5 Read-Only Win | G6 UI Check | G7 Elevated / HW | G8 VM Security | Overall Acceptance |

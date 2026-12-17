@@ -1,5 +1,15 @@
 # WinForge v2 Session Handoff
 
+## 0. Current State (2026-12-17 — Faz 0 Stabilization on `fix/faz0-stabilization`)
+
+- **Host / repository**: Windows 11 dev host `YAVUZ`, `C:\Dev\active\winforge` (supersedes the `AGENT-01` dev-host paths in §1). `Agent-01` is now the Hyper-V **test VM** driven from this host (`C:\IT-Workspace\Scripts\Set-TestVMNetworkMode.ps1`, in-guest `Set-TestVMProdBlock.ps1`, which needs `-BlockedCidrs` for `-Mode Enable`).
+- **Branch**: `fix/faz0-stabilization` = `main @ 9540261` + fast-forward `vm-wip-20261215 @ 45f464c` + uncommitted Faz 0 changes. Nothing committed, pushed or tagged. Remotes: `origin`, `gitea`.
+- **Spec and status**: [docs/specs/FAZ0_STABILIZATION.md](specs/FAZ0_STABILIZATION.md). Slice C design: [docs/specs/SLICE_C_SA03_SA04.md](specs/SLICE_C_SA03_SA04.md).
+- **Host evidence (2026-12-17)**: `test-safe.ps1` `1138 PASS / 0 FAIL / 57 NotExecuted (1195)`; UI harness `56/56` on PS 7 and PS 5.1 (direct `-File` and wrapper); `Test-V1Hardening.ps1` `15/15` on PS 5.1 and PS 7; AST check `23` files `0` errors; NuGet audit `0` vulnerabilities (`18` projects).
+- **Open**:
+  - Resolved (operator decision 2026-12-17): gitleaks `8.30.1` had `5` pre-existing synthetic findings. The redactor fixture value was changed to a low-entropy synthetic value (`LogSensitiveDataRedactorTests` `20/20`); `.gitleaks.toml` keeps all default rules and excludes only generated `TestResults/`, `bin/`, `obj/` (negative control: `src/` and `binary/` still detected). `security-audit.ps1` → `PASS`.
+  - `Agent-01` (operator-run, admin host shell, 2026-12-17): checkpoint `pre-faz0-20261217`; network `Offline`; harness PS 5.1 `56/56`; `Test-V1Hardening.ps1` `15/15`; `C:\WinForge-Setup` dev-VM kit imported to `scripts/vm-setup/`. Remaining: `-PreflightOnly` / LIVE SA03 evidence from a non-elevated desktop session (needs a clean commit for `ControlledBuild`).
+
 ## 1. Current Project State (2026-12-07 — `AGENT-01` Baseline Sync + Batch 3 Committed @ `540ac03` + Batch 4 Slice 9 In Progress)
 
 - **Active Development Host**: `AGENT-01` (`Windows 11` / OS `10.0.26200.0`, Build `26200.9974`, `25H2`; historical source & Hyper-V host: `YAVUZ`).

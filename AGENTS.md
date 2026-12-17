@@ -12,6 +12,7 @@ The repository currently contains the stable PowerShell-based v1 implementation.
 - Do not rewrite or migrate existing v1 modules unless the task explicitly requires it.
 - New v2 development belongs under `src/` and `tests/`.
 - Keep v1 usable while v2 is developed.
+- v1 is frozen-legacy (2026-12-17): only security fixes, no new features; verify with `tests/Test-V1Hardening.ps1` on PS 5.1 and PS 7.
 - Prefer incremental migration over big-bang rewrites.
 
 ## Target Stack

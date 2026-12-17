@@ -52,3 +52,19 @@ weaken security invariants or acceptance gates.
 - **Preventive Rule:** Omit unsupported MCP tool aliases from `.agents/agents/*/agent.md` (use session-scoped read-only `define_subagent` fallback if edited mid-session), and place `AutomationProperties.AutomationId` only on peer-backed WPF controls.
 - **Files / Evidence:** `.agents/agents/*/agent.md`, `src/WinForge.App/Views/*.xaml`, `scripts/workflows/review-diff-workflow.py`
 - **Applicable Future Tasks:** subagents, wpf-ui-testing, automation-id, batch-1-ui
+
+## 2026-12-17 -- Use case-sensitive `-cmatch`/`-cnotmatch`/`-creplace` for ASCII letter-range regexes that must run on Windows PowerShell 5.1.
+- **Expected:** `'Apps_ImportButton' -notmatch '^[A-Za-z][A-Za-z0-9_]+$'` is `False` on every runtime.
+- **Actual:** On Windows PowerShell 5.1 with `tr-TR` culture it is `True`; PS 7 returns `False`. 13 UI harness tests failed on PS 5.1 only. The earlier "ExecutionPolicy" hypothesis was wrong (a Restricted policy would have run 0 tests, not 36).
+- **Root Cause / Uncertainty:** PowerShell `-match` is case-insensitive; .NET Framework regex IgnoreCase uses the current culture, which lower-cases `I` to dotless `ı` (U+0131), outside `[a-z]`. .NET 10 case folding does not do this.
+- **Preventive Rule:** Use case-sensitive regex operators (patterns list both cases) or `[StringComparison]::Ordinal*` for identifiers; run PowerShell tests under PS 5.1 and PS 7 with `tr-TR` culture.
+- **Files / Evidence:** `scripts/ui-acceptance/UIAcceptance.Common.psm1`, `docs/specs/FAZ0_STABILIZATION.md`
+- **Applicable Future Tasks:** powershell-5.1, turkish-i, ui-acceptance, faz1-i18n
+
+## 2026-12-17 -- Run PowerShell self-test harnesses with `-File` and check the exit code; do not rely on script-scope functions inside `.GetNewClosure()` blocks.
+- **Expected:** The UI harness gives the same result whether started with `powershell -File`, `& <script>` or PS Direct `Invoke-Command -FilePath`.
+- **Actual:** Wrapper/PS Direct invocation produced `36 PASS / 20 FAIL` (matching the `Agent-01` VM run) on PS 5.1 and PS 7, and the wrapper process still exited `0`.
+- **Root Cause / Uncertainty:** Closures from `.GetNewClosure()` resolve commands from the global scope; the harness helper `New-MockWindowSnapshot` was visible there only when the script ran via `-File`. A script that calls `exit 1` from `& <script>` does not make the outer process fail.
+- **Preventive Rule:** Publish helpers used inside closures to `function:global:` (and remove them before exit) or capture them as variables; invoke harnesses with `-File` and assert `$LASTEXITCODE`.
+- **Files / Evidence:** `tests/Test-UIAcceptanceHarness.ps1`, `scripts/validate.ps1`
+- **Applicable Future Tasks:** ui-acceptance, vm-acceptance, ps-direct

@@ -2,6 +2,8 @@
 
 Observed environment configuration, verified capabilities, sandbox boundaries, MCP connectivity, curated external tool evaluations, and missing machine-level tool install commands for active development host `AGENT-01` (with historical `YAVUZ` bootstrap observations preserved below).
 
+> **Update 2026-12-17**: Active development now happens on host `YAVUZ` at `C:\Dev\active\winforge` (Windows PowerShell 5.1 + PowerShell 7, culture `tr-TR`). `Agent-01` is the Hyper-V **test VM** managed from this host with `C:\IT-Workspace\Scripts\Set-TestVMNetworkMode.ps1` (`Status|Offline|IsolatedSwitch|Online`) and the in-guest `Set-TestVMProdBlock.ps1` (`-Mode Enable -BlockedCidrs <prod CIDRs>` is mandatory before any `Online` test). Hyper-V cmdlets need membership in Administrators / Hyper-V Administrators. Section 0 below is historical.
+
 ## 0. Active Development Host (`AGENT-01`, Verified 2026-12-07)
 
 - **Computer / User**: `AGENT-01` / `agent-01` (historical source & Hyper-V host: `YAVUZ`)

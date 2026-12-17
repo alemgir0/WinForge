@@ -2188,7 +2188,7 @@ function Test-EvidenceTextForLeaks {
             foreach ($m in $entry.Regex.Matches($Text)) {
                 $val = $m.Value
                 # Skip only exact redaction placeholders; never skip attacker-crafted partial strings
-                if ($val -match '^("[A-Za-z0-9_-]+"\s*:\s*"\[REDACTED\]"|[A-Za-z0-9_-]+\s*[:=]\s*\[REDACTED\]|Bearer\s+\[REDACTED\])$') {
+                if ($val -cmatch '^("[A-Za-z0-9_-]+"\s*:\s*"\[REDACTED\]"|[A-Za-z0-9_-]+\s*[:=]\s*\[REDACTED\]|Bearer\s+\[REDACTED\])$') {
                     continue
                 }
                 $findings.Add("SECRET_PATTERN:$($entry.Replacement)")
@@ -2198,7 +2198,7 @@ function Test-EvidenceTextForLeaks {
         foreach ($entry in $script:UserAndExtendedPiiRegexes) {
             foreach ($m in $entry.Regex.Matches($Text)) {
                 $val = $m.Value
-                if ($val -match '^([A-Za-z]:(\\\\|[\\/])Users(\\\\|[\\/])\[REDACTED\]|"(username|user)"\s*:\s*"\[REDACTED_USER\]"|(username|user)\s*[:=]\s*\[REDACTED_USER\])$') {
+                if ($val -cmatch '^([A-Za-z]:(\\\\|[\\/])Users(\\\\|[\\/])\[REDACTED\]|"(username|user)"\s*:\s*"\[REDACTED_USER\]"|(username|user)\s*[:=]\s*\[REDACTED_USER\])$') {
                     continue
                 }
                 $findings.Add("PII_PATTERN:$($entry.Replacement)")
@@ -5477,7 +5477,7 @@ function Invoke-UIAllowedAction {
     }
 
     # 3. Exact AutomationId-only selector check (rejects plain text, spaces, slugs, empty)
-    if ([string]::IsNullOrWhiteSpace($idTrimmed) -or ($idTrimmed -notmatch '^[A-Za-z][A-Za-z0-9_]+$') -or (-not $idTrimmed.Contains('_'))) {
+    if ([string]::IsNullOrWhiteSpace($idTrimmed) -or ($idTrimmed -cnotmatch '^[A-Za-z][A-Za-z0-9_]+$') -or (-not $idTrimmed.Contains('_'))) {
         return [PSCustomObject]@{
             Success    = $false
             Status     = 'FAIL'
@@ -5763,7 +5763,7 @@ function Assert-UIElementState {
         }
     }
 
-    $validId = ($AutomationId -match '^[A-Za-z][A-Za-z0-9_]*$') -or ($AllowNumericDialogId -and ($AutomationId -match '^\d+$'))
+    $validId = ($AutomationId -cmatch '^[A-Za-z][A-Za-z0-9_]*$') -or ($AllowNumericDialogId -and ($AutomationId -match '^\d+$'))
     if (-not $validId) {
         return [PSCustomObject]@{
             Success    = $false
@@ -6465,7 +6465,7 @@ function Save-UIGatedScreenshot {
     }
 
     # Gate passed — now create target directory & capture to atomic .<8hex>.tmp.png (preserves .png extension for live CLI)
-    $safeBase = ($ScenarioId -replace '[^A-Za-z0-9_-]', '_')
+    $safeBase = ($ScenarioId -creplace '[^A-Za-z0-9_-]', '_')
     $safeName = "$safeBase.png"
     $relPath = "$subDirName/$safeName"
     $destDir = Join-Path $Session.RunDirectory $subDirName

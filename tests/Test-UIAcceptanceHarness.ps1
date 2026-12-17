@@ -399,6 +399,10 @@ function New-MockWindowSnapshot {
     }
 }
 
+# Mock transport closures (.GetNewClosure()) resolve commands from the global scope. Publish this helper there so the
+# harness behaves the same under `-File`, `& <script>` and PS Direct `Invoke-Command -FilePath`; removed before exit.
+Set-Item -Path 'function:global:New-MockWindowSnapshot' -Value ${function:New-MockWindowSnapshot}
+
 function New-BaseMockTransport {
     param(
         [hashtable]$Overrides = @{}
@@ -3416,9 +3420,11 @@ if ($failedAll -gt 0 -or $allExecuted.Count -eq 0 -or $matrixPassed -ne 26 -or $
     $script:HarnessMetrics.TotalMockTransportCalls -le 0) {
     Write-Host ''
     Write-Host 'SELF-TEST VERDICT: FAILED (FAIL-CLOSED EXIT 1)'
+    Remove-Item -Path 'function:global:New-MockWindowSnapshot' -ErrorAction SilentlyContinue
     exit 1
 }
 
 Write-Host ''
 Write-Host ("SELF-TEST VERDICT: PASSED ({0})" -f $runtimeBanner)
+Remove-Item -Path 'function:global:New-MockWindowSnapshot' -ErrorAction SilentlyContinue
 exit 0

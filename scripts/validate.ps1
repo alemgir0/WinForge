@@ -4,10 +4,11 @@
 
 .DESCRIPTION
     Supports four verification levels:
-      - Fast:            Focused project build, focused safe tests, whitespace/diff check.
-      - Module:          Module build, module tests, App tests, architecture boundary checks.
+      - Fast:            PowerShell AST syntax check, focused project build, focused safe tests, whitespace/diff check.
+      - Module:          PowerShell AST syntax check, module build, module tests, App tests, architecture boundary checks.
       - FullSafe:        Solution restore, build (0 warnings), full safe test suite + skip inventory,
-                         architecture checks, changed-file hygiene check.
+                         architecture checks, PowerShell AST syntax check, UI acceptance harness MOCK self-test
+                         (tests/Test-UIAcceptanceHarness.ps1), changed-file hygiene check.
       - SecurityRelease: FullSafe + NuGet vulnerability audit, secret scan, security classification,
                          and release integrity summary (via scripts/security-audit.ps1).
 
@@ -106,6 +107,48 @@ function Test-ArchitectureBoundaries {
     Write-Host '  [OK] Architecture boundaries verified.' -ForegroundColor Green
 }
 
+function Get-RepoPowerShellFiles {
+    # Tracked + untracked (non-ignored) PowerShell sources; excludes bin/obj/publish via .gitignore.
+    $relPaths = & git -C $repoRoot ls-files --cached --others --exclude-standard -- '*.ps1' '*.psm1' '*.psd1'
+    if ($LASTEXITCODE -ne 0) { throw "git ls-files failed with exit code $LASTEXITCODE." }
+    foreach ($rel in @($relPaths | Sort-Object -Unique)) {
+        $full = Join-Path $repoRoot $rel
+        if (Test-Path -LiteralPath $full -PathType Leaf) { $full }
+    }
+}
+
+function Test-PowerShellSyntax {
+    param([string[]]$Path)
+    Write-Host '==> Parsing PowerShell sources (AST syntax check)...' -ForegroundColor Cyan
+    $files = if ($PSBoundParameters.ContainsKey('Path')) { $Path } else { @(Get-RepoPowerShellFiles) }
+    $failures = New-Object System.Collections.Generic.List[string]
+    foreach ($file in $files) {
+        $tokens = $null
+        $parseErrors = $null
+        $null = [System.Management.Automation.Language.Parser]::ParseFile($file, [ref]$tokens, [ref]$parseErrors)
+        foreach ($e in @($parseErrors)) {
+            $failures.Add(("{0}:{1}:{2} {3}" -f $file, $e.Extent.StartLineNumber, $e.Extent.StartColumnNumber, $e.Message))
+        }
+    }
+    if ($failures.Count -gt 0) {
+        foreach ($f in $failures) { Write-Host "  [PARSE ERROR] $f" -ForegroundColor Red }
+        throw "PowerShell AST syntax check failed with $($failures.Count) error(s)."
+    }
+    Write-Host ("  [OK] {0} PowerShell file(s) parsed with 0 errors." -f @($files).Count) -ForegroundColor Green
+}
+
+function Invoke-UIAcceptanceHarness {
+    # Offline MOCK self-test of the G6 UI acceptance engine; never launches WinForge.exe or WinApp CLI.
+    Write-Host '==> Running UI acceptance harness self-test (MOCK)...' -ForegroundColor Cyan
+    $harness = Join-Path $repoRoot 'tests\Test-UIAcceptanceHarness.ps1'
+    $hostExe = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+    & $hostExe -NoProfile -NonInteractive -File $harness
+    if ($LASTEXITCODE -ne 0) {
+        throw "UI acceptance harness self-test failed with exit code $LASTEXITCODE."
+    }
+    Write-Host '  [OK] UI acceptance harness self-test passed.' -ForegroundColor Green
+}
+
 function Test-GitDiffHygiene {
     Write-Host '==> Checking Git whitespace/diff hygiene...' -ForegroundColor Cyan
     & git -C $repoRoot diff --check
@@ -131,6 +174,7 @@ $failWarn = -not $AllowWarnings
 
 switch ($Level) {
     'Fast' {
+        Test-PowerShellSyntax
         $rawProject = if ($Project) { $Project } elseif ($Module) { $moduleMap[$Module].Test } else { $null }
         $resolvedProject = if ($rawProject -and -not [System.IO.Path]::IsPathRooted($rawProject)) { Join-Path $repoRoot $rawProject } else { $rawProject }
         $targetBuild = if ($resolvedProject) { $resolvedProject } else { $solutionPath }
@@ -152,6 +196,7 @@ switch ($Level) {
             throw 'Level=Module requires -Module <Core|Platform|Printers|Apps|Network|System|Windows|Logs|App>.'
         }
         $m = $moduleMap[$Module]
+        Test-PowerShellSyntax
         $buildTargets = @($m.Test)
         if ($Module -ne 'App') {
             $buildTargets += $moduleMap['App'].Test
@@ -186,6 +231,8 @@ switch ($Level) {
         & $testSafeScript @tArgs
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+        Test-PowerShellSyntax
+        Invoke-UIAcceptanceHarness
         Test-GitDiffHygiene
         Write-Host '==> Changed-file inventory (git status --short):' -ForegroundColor Cyan
         & git -C $repoRoot status --short
@@ -202,6 +249,8 @@ switch ($Level) {
         & $testSafeScript -NoBuild -CollectCoverage:$CollectCoverage.IsPresent
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+        Test-PowerShellSyntax
+        Invoke-UIAcceptanceHarness
         Test-GitDiffHygiene
 
         & $securityAuditScript -SkipRestore:$SkipRestore.IsPresent

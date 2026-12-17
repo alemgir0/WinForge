@@ -16,11 +16,69 @@ Set-StrictMode -Version 2.0
 # GOREV: Gecici Dosya Temizligi
 # ================================================================
 
+function Get-WFTempCandidateFiles {
+    # Kok altindaki eski dosyalari reparse point (junction/symlink) IZLEMEDEN listeler.
+    # Reparse point dizin/dosyalar atlanir ve sayilir; kok disina cikan yol kabul edilmez.
+    param(
+        [Parameter(Mandatory = $true)][string]$RootPath,
+        [Parameter(Mandatory = $true)][datetime]$Cutoff
+    )
+
+    $reparse = [System.IO.FileAttributes]::ReparsePoint
+    $rootFull = [System.IO.Path]::GetFullPath($RootPath).TrimEnd('\')
+    $rootPrefix = $rootFull + '\'
+    $files = New-Object System.Collections.Generic.List[System.IO.FileInfo]
+    $skipped = 0
+
+    $rootItem = Get-Item -LiteralPath $rootFull -Force -ErrorAction SilentlyContinue
+    if ($null -eq $rootItem -or -not $rootItem.PSIsContainer -or (($rootItem.Attributes -band $reparse) -ne 0)) {
+        return [pscustomobject]@{ Files = @(); SkippedReparse = 1; RootRejected = $true }
+    }
+
+    $stack = New-Object System.Collections.Generic.Stack[string]
+    $stack.Push($rootFull)
+    while ($stack.Count -gt 0) {
+        $dir = $stack.Pop()
+        $children = @(Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue)
+        foreach ($child in $children) {
+            if (($child.Attributes -band $reparse) -ne 0) { $skipped++; continue }
+            if (-not $child.FullName.StartsWith($rootPrefix, [System.StringComparison]::OrdinalIgnoreCase)) { $skipped++; continue }
+            if ($child.PSIsContainer) { $stack.Push($child.FullName); continue }
+            if ($child.LastWriteTime -lt $Cutoff) { $files.Add($child) }
+        }
+    }
+
+    return [pscustomobject]@{ Files = $files.ToArray(); SkippedReparse = $skipped; RootRejected = $false }
+}
+
+function Test-WFPathHasNoReparseAncestor {
+    # Silmeden hemen once: kokten dosyaya kadar hicbir yol bileseni reparse point olmamali.
+    # Listeleme ile silme arasindaki junction degisimi penceresini daraltir (tamamen kapatmaz).
+    param(
+        [Parameter(Mandatory = $true)][string]$RootPath,
+        [Parameter(Mandatory = $true)][string]$FilePath
+    )
+    $reparse = [System.IO.FileAttributes]::ReparsePoint
+    $rootFull = [System.IO.Path]::GetFullPath($RootPath).TrimEnd('\')
+    $current = [System.IO.Path]::GetFullPath($FilePath)
+    if (-not $current.StartsWith($rootFull + '\', [System.StringComparison]::OrdinalIgnoreCase)) { return $false }
+    while ($current.Length -ge $rootFull.Length) {
+        try { $attr = [System.IO.File]::GetAttributes($current) } catch { return $false }
+        if (($attr -band $reparse) -ne 0) { return $false }
+        if ($current.Length -eq $rootFull.Length) { break }
+        $current = [System.IO.Path]::GetDirectoryName($current)
+        if ($null -eq $current) { return $false }
+    }
+    return $true
+}
+
 function Clear-WFTempFiles {
-    $targets = @(
+    param([object[]]$Targets)
+
+    $targets = if ($PSBoundParameters.ContainsKey('Targets')) { $Targets } else { @(
         [ordered]@{ Label = 'Kullanici Temp'; Path = $env:TEMP }
         [ordered]@{ Label = 'Sistem Temp';    Path = "$env:SystemRoot\Temp" }
-    )
+    ) }
 
     $olderThanDays = 7
     $cutoff        = (Get-Date).AddDays(-$olderThanDays)
@@ -41,8 +99,16 @@ function Clear-WFTempFiles {
         Write-Host "  $($target.Label): $($target.Path)" -ForegroundColor Cyan
 
         try {
-            $files = Get-ChildItem -LiteralPath $target.Path -Recurse -File -Force -ErrorAction SilentlyContinue |
-                     Where-Object { $_.LastWriteTime -lt $cutoff }
+            $scan = Get-WFTempCandidateFiles -RootPath $target.Path -Cutoff $cutoff
+            if ($scan.RootRejected) {
+                Write-Host '    Dizin reparse point (junction/symlink); guvenlik icin atlaniyor.' -ForegroundColor Yellow
+                Write-WFLog -Message "Temp kok dizini reparse point, atlandi: $($target.Path)" -Level 'WARN' -Source 'Maintenance'
+                continue
+            }
+            if ($scan.SkippedReparse -gt 0) {
+                Write-WFLog -Message "Temp temizlik: $($scan.SkippedReparse) reparse point izlenmeden atlandi ($($target.Path))." -Level 'INFO' -Source 'Maintenance'
+            }
+            $files = $scan.Files
 
             $fileCount = @($files).Count
             if ($fileCount -eq 0) {
@@ -54,6 +120,8 @@ function Clear-WFTempFiles {
 
             foreach ($file in $files) {
                 try {
+                    # Listeleme ile silme arasinda dosya veya bir ust dizin reparse point'e donustuyse silme
+                    if (-not (Test-WFPathHasNoReparseAncestor -RootPath $target.Path -FilePath $file.FullName)) { continue }
                     $size = $file.Length
                     Remove-Item -LiteralPath $file.FullName -Force -ErrorAction Stop
                     $totalFreed   += $size

@@ -29,8 +29,7 @@ function Get-WFAppCatalog {
     }
 
     try {
-        $content = [System.IO.File]::ReadAllText($catalogPath, [System.Text.Encoding]::UTF8)
-        $catalog = ([scriptblock]::Create($content)).Invoke()[0]
+        $catalog = Import-WFDataFile -Path $catalogPath
         return $catalog
     }
     catch {

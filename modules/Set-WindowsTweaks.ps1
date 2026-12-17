@@ -154,8 +154,7 @@ function Get-WFTweakCatalog {
         return $null
     }
     try {
-        $content = [System.IO.File]::ReadAllText($path, [System.Text.Encoding]::UTF8)
-        return ([scriptblock]::Create($content)).Invoke()[0]
+        return Import-WFDataFile -Path $path
     }
     catch {
         Write-WFLog -Message "TweakCatalog.psd1 yuklenemedi: $($_.Exception.Message)" -Level 'ERROR' -Source 'TweakEngine'
@@ -422,6 +421,63 @@ function Set-WFSingleTweak {
 # ROLLBACK
 # ================================================================
 
+function Get-WFSnapshotField {
+    # StrictMode 2.0 guvenli alan okuma (JSON PSCustomObject veya hashtable; eksik alan -> $null)
+    param($Object, [string]$Name)
+    if ($null -eq $Object) { return $null }
+    if ($Object -is [System.Collections.IDictionary]) { return $Object[$Name] }
+    $prop = $Object.PSObject.Properties[$Name]
+    if ($null -ne $prop) { return $prop.Value }
+    return $null
+}
+
+function Test-WFSnapshotAgainstCatalog {
+    # Snapshot JSON'u katalogla dogrular (allowlist). Uyumsuzlukta sebep metni, uyumluysa $null doner.
+    # Rollback yalniz katalogdaki Path/Property/RevertMode ciftlerine yazabilir; JSON'daki keyfi yollar reddedilir.
+    param($Tweak, $Snapshot)
+
+    if ($null -eq $Snapshot -or -not [string]::Equals([string](Get-WFSnapshotField $Snapshot 'TweakId'), [string]$Tweak.Id, [System.StringComparison]::Ordinal)) {
+        return 'Snapshot TweakId katalogla eslesmiyor'
+    }
+    $catActions = @($Tweak.Actions)
+    $snapActions = @(Get-WFSnapshotField $Snapshot 'Actions')
+    if ($snapActions.Count -eq 0 -or $snapActions.Count -gt $catActions.Count) {
+        return 'Snapshot action sayisi katalogla uyumsuz'
+    }
+
+    $seen = @{}
+    foreach ($actionSnap in $snapActions) {
+        $idx = 0
+        $snapIndex = Get-WFSnapshotField $actionSnap 'Index'
+        if ($null -eq $snapIndex -or -not [int]::TryParse([string]$snapIndex, [ref]$idx) -or
+            $idx -lt 0 -or $idx -ge $catActions.Count -or $seen.ContainsKey($idx)) {
+            return 'Snapshot action indeksi gecersiz'
+        }
+        $seen[$idx] = $true
+
+        $catAction = $catActions[$idx]
+        $catTypeRaw = Get-WFSnapshotField $catAction 'Type'
+        $catType = if ($null -ne $catTypeRaw) { [string]$catTypeRaw } else { 'Registry' }
+        $snapPath = [string](Get-WFSnapshotField $actionSnap 'Path')
+        $snapProperty = [string](Get-WFSnapshotField $actionSnap 'Property')
+        $snapRevertMode = Get-WFSnapshotField $actionSnap 'RevertMode'
+        if ($catType -eq 'Powercfg') {
+            if (-not [string]::IsNullOrEmpty($snapPath) -or $null -ne $snapRevertMode) {
+                return "Action $idx katalogda Powercfg; snapshot registry hedefi iceriyor"
+            }
+            continue
+        }
+
+        $ord = [System.StringComparison]::OrdinalIgnoreCase
+        if (-not [string]::Equals($snapPath, [string](Get-WFSnapshotField $catAction 'Path'), $ord) -or
+            -not [string]::Equals($snapProperty, [string](Get-WFSnapshotField $catAction 'Property'), $ord) -or
+            -not [string]::Equals([string]$snapRevertMode, [string](Get-WFSnapshotField $catAction 'RevertMode'), [System.StringComparison]::Ordinal)) {
+            return "Action $idx Path/Property/RevertMode katalogla eslesmiyor"
+        }
+    }
+    return $null
+}
+
 function Undo-WFSingleTweak {
     # Snapshot'tan gercek eski durumu geri yukler.
     # Snapshot yoksa katalog DefaultValue fallback'i kullanilir.
@@ -445,6 +501,12 @@ function Undo-WFSingleTweak {
         catch {
             Write-WFLog -Message "[$($Tweak.Id)] Snapshot okunamadi: $($_.Exception.Message)" -Level 'ERROR' -Source 'TweakEngine'
             return [ordered]@{ Result = 'Failed'; Reason = 'Snapshot okunamadi'; ItemsReverted = 0; ItemsFailed = 0 }
+        }
+
+        $catalogMismatch = Test-WFSnapshotAgainstCatalog -Tweak $Tweak -Snapshot $snap
+        if ($null -ne $catalogMismatch) {
+            Write-WFLog -Message "[$($Tweak.Id)] Snapshot reddedildi (katalog allowlist): $catalogMismatch | $snapFile" -Level 'ERROR' -Source 'TweakEngine'
+            return [ordered]@{ Result = 'Failed'; Reason = 'Snapshot katalogla uyumsuz; geri alma yapilmadi'; ItemsReverted = 0; ItemsFailed = 0 }
         }
 
         $reverted = 0
@@ -472,11 +534,13 @@ function Undo-WFSingleTweak {
                         }
                     }
                     'UseDefaultValue' {
-                        if ($null -ne $actionSnap.DefaultValue) {
+                        # DefaultValue her zaman katalogdan alinir (snapshot JSON'una guvenilmez)
+                        $catDefault = @($Tweak.Actions)[[int]$actionSnap.Index].DefaultValue
+                        if ($null -ne $catDefault) {
                             # ValueType: snapshot'ta PreviousValueType'tan al; yoksa catalog'dan
                             $defType = if ($null -ne $actionSnap.PreviousValueType) { $actionSnap.PreviousValueType } else { 'DWord' }
-                            Set-WFRegistryValue -Path $actionSnap.Path -Property $actionSnap.Property -ValueType $defType -Value $actionSnap.DefaultValue
-                            Write-WFLog -Message "[$($Tweak.Id)] UseDefaultValue: $($actionSnap.Property) = $($actionSnap.DefaultValue)" -Level 'INFO' -Source 'TweakEngine'
+                            Set-WFRegistryValue -Path $actionSnap.Path -Property $actionSnap.Property -ValueType $defType -Value $catDefault
+                            Write-WFLog -Message "[$($Tweak.Id)] UseDefaultValue: $($actionSnap.Property) = $catDefault" -Level 'INFO' -Source 'TweakEngine'
                         }
                         else {
                             Remove-WFRegistryValue -Path $actionSnap.Path -Property $actionSnap.Property

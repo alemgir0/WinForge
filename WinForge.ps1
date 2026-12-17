@@ -262,6 +262,37 @@ function Format-WFTable {
     }
 }
 
+function Import-WFDataFile {
+    <#
+    .SYNOPSIS .psd1 katalog dosyasini kod CALISTIRMADAN yalniz veri olarak okur.
+    .DESCRIPTION UTF-8 okunur (BOM'suz Turkce metin 5.1'de bozulmaz); icerik tek bir hashtable
+                 literal olmalidir. HashtableAst.SafeGetValue() komut/degisken iceren girdiyi reddeder.
+    #>
+    param([Parameter(Mandatory = $true)][string]$Path)
+
+    $content = [System.IO.File]::ReadAllText($Path, [System.Text.Encoding]::UTF8)
+    $tokens = $null
+    $parseErrors = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseInput($content, [ref]$tokens, [ref]$parseErrors)
+    if (@($parseErrors).Count -gt 0) {
+        throw "Veri dosyasi ayristirilamadi: $Path ($($parseErrors[0].Message))"
+    }
+
+    $statements = @($ast.EndBlock.Statements)
+    $hashAst = $null
+    if ($null -eq $ast.BeginBlock -and $null -eq $ast.ProcessBlock -and $statements.Count -eq 1 -and
+        $statements[0] -is [System.Management.Automation.Language.PipelineAst] -and
+        @($statements[0].PipelineElements).Count -eq 1 -and
+        $statements[0].PipelineElements[0] -is [System.Management.Automation.Language.CommandExpressionAst]) {
+        $hashAst = $statements[0].PipelineElements[0].Expression
+    }
+    if ($hashAst -isnot [System.Management.Automation.Language.HashtableAst]) {
+        throw "Veri dosyasi tek bir hashtable literal icermiyor: $Path"
+    }
+
+    return $hashAst.SafeGetValue()
+}
+
 # ================================================================
 # LOG: OTURUM ACILISI
 # ================================================================

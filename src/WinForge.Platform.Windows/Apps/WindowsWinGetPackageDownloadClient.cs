@@ -7,6 +7,7 @@ namespace WinForge.Platform.Windows.Apps;
 
 internal sealed record WinGetProcessInvocation(
     string FileName,
+    string WorkingDirectory,
     bool UseShellExecute,
     bool CreateNoWindow,
     IReadOnlyList<string> ArgumentList);
@@ -71,8 +72,19 @@ public sealed partial class WindowsWinGetPackageDownloadClient : IOfflinePackage
                 ErrorMessage: "Moving 'latest' version markers are prohibited; an exact version must be pinned.");
         }
 
+        string? winGetPath = ResolveWinGetExecutablePath(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+        if (winGetPath is null)
+        {
+            return new PackageDownloadAdapterResult(
+                PackageDownloadStatus.Failed,
+                [],
+                ErrorCode: "WinGetPathUnresolved",
+                ErrorMessage: "The per-user WinGet App Execution Alias path could not be resolved; bare-name PATH lookup is not used.");
+        }
+
         Directory.CreateDirectory(request.StagingDirectory);
-        var invocation = BuildInvocation(request);
+        var invocation = BuildInvocation(request, winGetPath);
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeoutCts.CancelAfter(_timeout);
@@ -93,6 +105,15 @@ public sealed partial class WindowsWinGetPackageDownloadClient : IOfflinePackage
         catch (OperationCanceledException)
         {
             throw;
+        }
+        catch (FileNotFoundException ex)
+        {
+            return new PackageDownloadAdapterResult(
+                PackageDownloadStatus.Failed,
+                [],
+                ErrorCode: "WinGetNotFound",
+                ErrorMessage: "WinGet App Execution Alias was not found at the fixed per-user path; install or repair App Installer for this user.",
+                ExitCode: ex.HResult);
         }
         catch (Exception ex)
         {
@@ -130,7 +151,22 @@ public sealed partial class WindowsWinGetPackageDownloadClient : IOfflinePackage
         return InspectStagingAfterSuccess(request);
     }
 
-    internal static WinGetProcessInvocation BuildInvocation(PackageDownloadRequest request)
+    /// <summary>
+    /// Resolves the fixed per-user WinGet App Execution Alias path
+    /// (%LOCALAPPDATA%\Microsoft\WindowsApps\winget.exe) instead of a bare-name PATH/current-directory lookup.
+    /// Returns null when the profile path is unavailable or not fully qualified.
+    /// </summary>
+    internal static string? ResolveWinGetExecutablePath(string? localAppDataPath)
+    {
+        if (string.IsNullOrWhiteSpace(localAppDataPath) || !Path.IsPathFullyQualified(localAppDataPath))
+        {
+            return null;
+        }
+
+        return Path.Combine(localAppDataPath, "Microsoft", "WindowsApps", "winget.exe");
+    }
+
+    internal static WinGetProcessInvocation BuildInvocation(PackageDownloadRequest request, string winGetExecutablePath)
     {
         var args = new List<string>
         {
@@ -150,7 +186,8 @@ public sealed partial class WindowsWinGetPackageDownloadClient : IOfflinePackage
         };
 
         return new WinGetProcessInvocation(
-            FileName: "winget.exe",
+            FileName: winGetExecutablePath,
+            WorkingDirectory: Environment.SystemDirectory,
             UseShellExecute: false,
             CreateNoWindow: true,
             ArgumentList: args);
@@ -624,9 +661,15 @@ public sealed partial class WindowsWinGetPackageDownloadClient : IOfflinePackage
             WinGetProcessInvocation invocation,
             CancellationToken cancellationToken)
         {
+            if (!File.Exists(invocation.FileName))
+            {
+                throw new FileNotFoundException("WinGet App Execution Alias was not found at the fixed per-user path.");
+            }
+
             var startInfo = new ProcessStartInfo
             {
                 FileName = invocation.FileName,
+                WorkingDirectory = invocation.WorkingDirectory,
                 UseShellExecute = invocation.UseShellExecute,
                 CreateNoWindow = invocation.CreateNoWindow,
                 RedirectStandardOutput = true,

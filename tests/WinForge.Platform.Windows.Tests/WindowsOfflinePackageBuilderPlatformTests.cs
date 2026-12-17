@@ -45,6 +45,42 @@ public sealed class WindowsOfflinePackageBuilderPlatformTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData(@"relative\AppData\Local")]
+    [InlineData(@"C:relative")]
+    [InlineData(@"\rooted-without-drive")]
+    public void ResolveWinGetExecutablePath_RejectsMissingOrNonFullyQualifiedProfilePath(string? localAppData)
+    {
+        Assert.Null(WindowsWinGetPackageDownloadClient.ResolveWinGetExecutablePath(localAppData));
+    }
+
+    [Fact]
+    public void ResolveWinGetExecutablePath_ReturnsFixedAppExecutionAliasPath()
+    {
+        Assert.Equal(
+            @"C:\Users\test\AppData\Local\Microsoft\WindowsApps\winget.exe",
+            WindowsWinGetPackageDownloadClient.ResolveWinGetExecutablePath(@"C:\Users\test\AppData\Local"));
+    }
+
+    [Fact]
+    public async Task DownloadClient_MissingWinGetAlias_ReportsDistinctWinGetNotFoundCode()
+    {
+        var runner = new FakeWinGetProcessRunner((_, _) =>
+            throw new FileNotFoundException("WinGet App Execution Alias was not found at the fixed per-user path."));
+        var client = new WindowsWinGetPackageDownloadClient(runner, TimeSpan.FromSeconds(30));
+
+        var result = await client.DownloadAsync(new PackageDownloadRequest(
+            "7zip.7zip", "winget", "26.05", PackageArchitecture.X64,
+            Path.Combine(_tempDir, "staging_missing"), "wix", "en-US", InstallationScope.Machine));
+
+        Assert.Equal(PackageDownloadStatus.Failed, result.Status);
+        Assert.Equal("WinGetNotFound", result.ErrorCode);
+        Assert.Empty(result.DownloadedFiles);
+    }
+
     [Fact]
     public async Task DownloadClient_UsesStructuredArgumentList_NeverPassesProhibitedFlags_AndParsesYamlManifest()
     {
@@ -93,7 +129,13 @@ public sealed class WindowsOfflinePackageBuilderPlatformTests : IDisposable
             InstallationScope.Machine));
 
         Assert.NotNull(capturedInvocation);
-        Assert.Equal("winget.exe", capturedInvocation.FileName);
+        Assert.Equal(
+            Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Microsoft", "WindowsApps", "winget.exe"),
+            capturedInvocation.FileName);
+        Assert.True(Path.IsPathFullyQualified(capturedInvocation.FileName));
+        Assert.Equal(Environment.SystemDirectory, capturedInvocation.WorkingDirectory);
         Assert.False(capturedInvocation.UseShellExecute);
         Assert.True(capturedInvocation.CreateNoWindow);
 

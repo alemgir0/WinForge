@@ -109,10 +109,28 @@ function Test-ArchitectureBoundaries {
 
 function Get-RepoPowerShellFiles {
     # Tracked + untracked (non-ignored) PowerShell sources; excludes bin/obj/publish via .gitignore.
-    $relPaths = & git -C $repoRoot ls-files --cached --others --exclude-standard -- '*.ps1' '*.psm1' '*.psd1'
-    if ($LASTEXITCODE -ne 0) { throw "git ls-files failed with exit code $LASTEXITCODE." }
+    # NUL-separated output read as UTF-8 bytes: no core.quotepath octal escaping and no console
+    # code-page decoding, so non-ASCII (e.g. Turkish) file names are preserved on PS 5.1 and PS 7.
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = (Get-Command git -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+    $psi.Arguments = 'ls-files -z --cached --others --exclude-standard -- "*.ps1" "*.psm1" "*.psd1"'
+    $psi.WorkingDirectory = $repoRoot
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.StandardOutputEncoding = New-Object System.Text.UTF8Encoding($false)
+    $proc = [System.Diagnostics.Process]::Start($psi)
+    try {
+        $stderrTask = $proc.StandardError.ReadToEndAsync()
+        $stdout = $proc.StandardOutput.ReadToEnd()
+        $proc.WaitForExit()
+        $null = $stderrTask.GetAwaiter().GetResult()
+        if ($proc.ExitCode -ne 0) { throw "git ls-files failed with exit code $($proc.ExitCode)." }
+    }
+    finally { $proc.Dispose() }
+    $relPaths = $stdout.Split([char]0, [System.StringSplitOptions]::RemoveEmptyEntries)
     foreach ($rel in @($relPaths | Sort-Object -Unique)) {
-        $full = Join-Path $repoRoot $rel
+        $full = Join-Path $repoRoot ($rel -replace '/', '\')
         if (Test-Path -LiteralPath $full -PathType Leaf) { $full }
     }
 }

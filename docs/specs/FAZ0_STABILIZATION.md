@@ -16,7 +16,7 @@
 | ID | Item | Files | Status |
 | --- | --- | --- | --- |
 | B | UI harness 20 FAIL on Windows PowerShell 5.1 | `scripts/ui-acceptance/UIAcceptance.Common.psm1`, `tests/Test-UIAcceptanceHarness.ps1` | Done — host PS 7/5.1 `56/56`; `Agent-01` PS 5.1 (`en-US`, build `26300.10251`) `56/56`, exit 0 |
-| C | SA03/SA04 Slice C | `docs/specs/SLICE_C_SA03_SA04.md` (design only) | Evidenced BLOCKED pending VM run |
+| C | SA03/SA04 Slice C | `docs/specs/SLICE_C_SA03_SA04.md` (design only) | Done — evidenced BLOCKED on `Agent-01` (see Acceptance 5) |
 | D1 | `winget.exe` fixed path + `WorkingDirectory` | `src/WinForge.Platform.Windows/Apps/WindowsWinGetPackageDownloadClient.cs`, `tests/WinForge.Platform.Windows.Tests/WindowsOfflinePackageBuilderPlatformTests.cs` | Done |
 | D2 | `validate.ps1` PowerShell AST + harness step; `.psm1` secret-scan gap | `scripts/validate.ps1`, `scripts/security-audit.ps1` | Done |
 | A2 | v1 narrow security patch | `WinForge.ps1`, `modules/Set-WindowsTweaks.ps1`, `modules/Install-Applications.ps1`, `modules/Invoke-Maintenance.ps1`, `tests/Test-V1Hardening.ps1` | Done |
@@ -53,6 +53,13 @@ Each result is reported only from real command output as `PASS / FAIL / BLOCKED 
 3. `tests/Test-UIAcceptanceHarness.ps1` — `56/56` on host PS 7, host PS 5.1, `Agent-01` PS 5.1 (direct `-File` and wrapper invocation)
 4. `tests/Test-V1Hardening.ps1` — host PS 5.1 + PS 7, `Agent-01` PS 5.1
 5. `Agent-01`: `-PreflightOnly` PASS; LIVE Apps = documented `BLOCKED (ExitCode=2, SA03_INVOKE_ACTION_UNVERIFIED)`; network mode `Offline` (no `Online` mode is needed in Faz 0 because the SA03 gate blocks before `WinForge.exe` launches)
+   - **Evidence (operator-run, 2026-12-17, `Agent-01` desktop session, `Medium Mandatory Level`, PS `7.6.11`, network `Offline`)**:
+     - Clean clone from a git bundle: HEAD `0b0f5d6884667f5bcf724ee9af2aa14527700501`, `workingTreeClean=True`.
+     - winapp `0.8.0.0`, Authenticode `Valid` / `CN=Microsoft Corporation`, target SHA-256 `2F39DE49B8AE37017D1C7B168883834F7A7EB607FACC8C1DE62AB114454892E7` (operator-approved as `-ExpectedWinAppSha256`).
+     - Receipt `ControlledBuild`: `buildExitCode=0`, `closureFileCount=35`, `warningCount=6`, `formalG6Eligible=False`, receipt SHA-256 `E3DC8C8592EA743D50ACB51E2FF6972585382F6BB91AB6540B79C22B226F2CAD`.
+     - `-PreflightOnly` → `PASS (ExitCode=0)`, RunId `ui-acc-20261217-145106-5d99ab15`.
+     - LIVE Apps → `BLOCKED (ExitCode=2)`, RunId `ui-acc-20261217-145108-54cf27c3`, scenario `APPS-CAPABILITY-GATE`, `SA03_INVOKE_ACTION_UNVERIFIED`, `WinForge.exe was not launched`.
+   - **`warningCount=6` / `formalG6Eligible=False`**: all warnings are `NU1900` (NuGet vulnerability data unavailable: no route to `api.nuget.org` while `Offline`). Environment-only, not compiler/analyzer warnings; the same commit builds with `0` warnings on the networked host and `security-audit.ps1` NuGet audit is `PASSED` (`0` vulnerabilities, `18` projects). Faz 0 does not require formal G6 eligibility (SA03 blocks by design). **Slice C prerequisite**: a formal-G6 `ControlledBuild` needs either an `Online` run behind `Set-TestVMProdBlock.ps1 -Mode Enable -BlockedCidrs ...` or an operator-approved, documented handling of `NU1900`; do not silence warnings to obtain eligibility.
 6. Independent second-eye review → operator approval → operator merge + `v1.1-stable` tag
 
 ## Rollback

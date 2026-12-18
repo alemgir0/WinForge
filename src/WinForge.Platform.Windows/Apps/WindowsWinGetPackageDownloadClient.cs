@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Text.RegularExpressions;
@@ -145,6 +146,10 @@ public sealed partial class WindowsWinGetPackageDownloadClient : IOfflinePackage
                 ErrorCode: "WinGetPathInaccessible",
                 ErrorMessage: "The WinGet App Execution Alias path could not be inspected.",
                 ExitCode: ex.HResult);
+        }
+        catch (Win32Exception ex)
+        {
+            return ClassifyLaunchFailure(ex);
         }
         catch (Exception ex)
         {
@@ -715,6 +720,35 @@ public sealed partial class WindowsWinGetPackageDownloadClient : IOfflinePackage
         {
             throw new FileNotFoundException("WinGet App Execution Alias path is a directory, not an executable.");
         }
+    }
+
+    private const int ErrorFileNotFound = 2;
+    private const int ErrorPathNotFound = 3;
+    private const int ErrorAccessDenied = 5;
+    private const int ErrorAccessDisabledByPolicy = 1260;
+
+    /// <summary>
+    /// Maps a <see cref="Win32Exception"/> from <see cref="Process.Start()"/> to a specific error code using
+    /// <see cref="Win32Exception.NativeErrorCode"/>; the native code is preserved in <c>ExitCode</c>.
+    /// </summary>
+    internal static PackageDownloadAdapterResult ClassifyLaunchFailure(Win32Exception ex)
+    {
+        (string code, string message) = ex.NativeErrorCode switch
+        {
+            ErrorFileNotFound or ErrorPathNotFound =>
+                ("WinGetNotFound", "WinGet App Execution Alias could not be started: file or path not found; install or repair App Installer for this user."),
+            ErrorAccessDenied =>
+                ("WinGetAccessDenied", "Starting the WinGet App Execution Alias was denied (ERROR_ACCESS_DENIED)."),
+            ErrorAccessDisabledByPolicy =>
+                ("WinGetBlockedByPolicy", "Starting the WinGet App Execution Alias is blocked by policy (ERROR_ACCESS_DISABLED_BY_POLICY, e.g. AppLocker/WDAC)."),
+            _ => ("WinGetInvocationFailed", "Failed to launch winget download process.")
+        };
+        return new PackageDownloadAdapterResult(
+            PackageDownloadStatus.Failed,
+            [],
+            ErrorCode: code,
+            ErrorMessage: message,
+            ExitCode: ex.NativeErrorCode);
     }
 
     internal sealed class WinGetPathInaccessibleException : IOException

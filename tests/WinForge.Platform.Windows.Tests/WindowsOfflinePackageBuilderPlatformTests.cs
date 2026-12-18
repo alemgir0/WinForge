@@ -95,6 +95,27 @@ public sealed class WindowsOfflinePackageBuilderPlatformTests : IDisposable
         Assert.Equal("WinGetAccessDenied", result.ErrorCode);
     }
 
+    [Theory]
+    [InlineData(2, "WinGetNotFound")]
+    [InlineData(3, "WinGetNotFound")]
+    [InlineData(5, "WinGetAccessDenied")]
+    [InlineData(1260, "WinGetBlockedByPolicy")]
+    [InlineData(193, "WinGetInvocationFailed")]
+    public async Task DownloadClient_ProcessStartWin32Error_IsClassifiedByNativeErrorCode(int nativeError, string expectedCode)
+    {
+        var runner = new FakeWinGetProcessRunner((_, _) => throw new System.ComponentModel.Win32Exception(nativeError));
+        var client = new WindowsWinGetPackageDownloadClient(runner, TimeSpan.FromSeconds(30));
+
+        var result = await client.DownloadAsync(new PackageDownloadRequest(
+            "7zip.7zip", "winget", "26.05", PackageArchitecture.X64,
+            Path.Combine(_tempDir, "staging_w32_" + nativeError), "wix", "en-US", InstallationScope.Machine));
+
+        Assert.Equal(PackageDownloadStatus.Failed, result.Status);
+        Assert.Equal(expectedCode, result.ErrorCode);
+        Assert.Equal(nativeError, result.ExitCode);
+        Assert.Empty(result.DownloadedFiles);
+    }
+
     [Fact]
     public async Task DownloadClient_AliasPathIoFailure_ReportsWinGetPathInaccessible()
     {

@@ -105,7 +105,8 @@ $realKeyTreeText = (Get-V1FunctionText -File 'modules\Set-WindowsTweaks.ps1' -Na
 # ---- Mocks (registry writers record calls; logging is silent) -------------------------------
 $script:RegistryCalls = New-Object System.Collections.Generic.List[string]
 function Write-WFLog { param($Message, $Level, $Source) }
-function Set-WFRegistryValue { param($Path, $Property, $ValueType, $Value) $script:RegistryCalls.Add("SET|$Path|$Property|$ValueType|$Value") }
+$script:RegistryValues = New-Object System.Collections.Generic.List[object]
+function Set-WFRegistryValue { param($Path, $Property, $ValueType, $Value) $script:RegistryCalls.Add("SET|$Path|$Property|$ValueType|$Value"); $script:RegistryValues.Add($Value) }
 function Remove-WFRegistryValue { param($Path, $Property) $script:RegistryCalls.Add("REMOVEVALUE|$Path|$Property") }
 function Remove-WFRegistryKeyTree { param($Path) $script:RegistryCalls.Add("REMOVEKEYTREE|$Path") }
 
@@ -378,6 +379,69 @@ try {
         $threw = $null
         try { Remove-WFRegistryKeyTreeReal -Path $missing } catch { $threw = $_.Exception.Message }
         Assert-Equal $null $threw 'Remove-WFRegistryKeyTree does not throw on PS 5.1/7'
+    }
+
+    $arrayTweak = @{
+        Id = 'SyntheticArrays'; SupportsRollback = $true; RequiresExplorerRestart = $false; RequiresReboot = $false
+        Actions = @(
+            @{ Type = 'Registry'; Path = 'HKCU:\Software\WinForgeTest\Arrays'; Property = 'Bin'; ValueType = 'Binary'; DesiredValue = [byte[]]@(9); RevertMode = 'RestorePrevious' }
+            @{ Type = 'Registry'; Path = 'HKCU:\Software\WinForgeTest\Arrays'; Property = 'Multi'; ValueType = 'MultiString'; DesiredValue = @('z'); RevertMode = 'RestorePrevious' }
+        )
+    }
+    function Set-RawSnapshot {
+        param([string]$TweakId, [string]$Json)
+        Get-ChildItem -LiteralPath $Script:WF_BackupTweaks -File | Remove-Item -Force
+        [System.IO.File]::WriteAllText((Join-Path $Script:WF_BackupTweaks ("{0}_20261218_120000.json" -f $TweakId)), $Json)
+    }
+
+    Invoke-Case 'RB-13' 'Binary/MultiString previous values keep their shape (empty, one, many) through JSON and restore' {
+        $shapes = @(
+            @{ Label = 'empty';  Bin = '[]';        Multi = '[]';            BinCount = 0; MultiCount = 0 }
+            @{ Label = 'single'; Bin = '[7]';       Multi = '["a"]';         BinCount = 1; MultiCount = 1 }
+            @{ Label = 'many';   Bin = '[1,2,255]'; Multi = '["a","b","c"]'; BinCount = 3; MultiCount = 3 }
+        )
+        foreach ($s in $shapes) {
+            $script:RegistryCalls.Clear(); $script:RegistryValues.Clear()
+            $json = '{"TweakId":"SyntheticArrays","Actions":[' +
+                '{"Index":0,"Path":"HKCU:\\Software\\WinForgeTest\\Arrays","Property":"Bin","RevertMode":"RestorePrevious","Applied":true,"ValueExisted":true,"PreviousValueType":"Binary","PreviousValue":' + $s.Bin + '},' +
+                '{"Index":1,"Path":"HKCU:\\Software\\WinForgeTest\\Arrays","Property":"Multi","RevertMode":"RestorePrevious","Applied":true,"ValueExisted":true,"PreviousValueType":"MultiString","PreviousValue":' + $s.Multi + '}]}'
+            Set-RawSnapshot -TweakId 'SyntheticArrays' -Json $json
+            $r = Undo-WFSingleTweak -Tweak $arrayTweak
+            Assert-Equal 'Success' $r.Result "$($s.Label): result"
+            Assert-Equal 2 $script:RegistryValues.Count "$($s.Label): two writes"
+            $bin = $script:RegistryValues[0]; $multi = $script:RegistryValues[1]
+            Assert-True ($bin -is [byte[]]) "$($s.Label): Binary written as byte[] (got $(if ($null -eq $bin) { 'null' } else { $bin.GetType().Name }))"
+            Assert-Equal $s.BinCount $bin.Length "$($s.Label): Binary length"
+            Assert-True ($multi -is [string[]]) "$($s.Label): MultiString written as string[]"
+            Assert-Equal $s.MultiCount $multi.Length "$($s.Label): MultiString length"
+        }
+        Assert-Equal 255 $bin[2] 'Binary byte values preserved'
+    }
+
+    Invoke-Case 'RB-14' 'Single-element JSON array in a scalar field is rejected (no [x] -> x unrolling)' {
+        $ok = '"Index":0,"Path":"HKCU:\\Software\\WinForgeTest\\Allowed","Property":"Value1","RevertMode":"RestorePrevious","Applied":true,"ValueExisted":true,"PreviousValueType":"DWord","PreviousValue":5'
+        $variants = @(
+            @{ Label = 'PreviousValue [5] for DWord'; Body = $ok.Replace('"PreviousValue":5', '"PreviousValue":[5]') }
+            @{ Label = 'Applied [true]';              Body = $ok.Replace('"Applied":true', '"Applied":[true]') }
+            @{ Label = 'ValueExisted [true]';         Body = $ok.Replace('"ValueExisted":true', '"ValueExisted":[true]') }
+            @{ Label = 'PreviousValueType ["DWord"]'; Body = $ok.Replace('"PreviousValueType":"DWord"', '"PreviousValueType":["DWord"]') }
+            @{ Label = 'Index [0]';                   Body = $ok.Replace('"Index":0', '"Index":[0]') }
+            @{ Label = 'Path [..]';                   Body = $ok.Replace('"Path":"HKCU:\\Software\\WinForgeTest\\Allowed"', '"Path":["HKCU:\\Software\\WinForgeTest\\Allowed"]') }
+            @{ Label = 'String value ["x"]';          Body = $ok.Replace('"PreviousValueType":"DWord","PreviousValue":5', '"PreviousValueType":"String","PreviousValue":["x"]') }
+        )
+        $script:RegistryCalls.Clear()
+        Set-RawSnapshot -TweakId 'SyntheticRollback' -Json ('{"TweakId":"SyntheticRollback","Actions":[{' + $ok + '}]}')
+        Assert-Equal 'Success' (Undo-WFSingleTweak -Tweak $syntheticTweak).Result 'Scalar baseline accepted'
+        $script:RegistryCalls.Clear()
+        foreach ($v in $variants) {
+            Set-RawSnapshot -TweakId 'SyntheticRollback' -Json ('{"TweakId":"SyntheticRollback","Actions":[{' + $v.Body + '}]}')
+            Assert-Equal 'Failed' (Undo-WFSingleTweak -Tweak $syntheticTweak).Result $v.Label
+        }
+        Set-RawSnapshot -TweakId 'SyntheticRollback' -Json ('{"TweakId":["SyntheticRollback"],"Actions":[{' + $ok + '}]}')
+        Assert-Equal 'Failed' (Undo-WFSingleTweak -Tweak $syntheticTweak).Result 'TweakId ["..."]'
+        Set-RawSnapshot -TweakId 'SyntheticRollback' -Json ('{"TweakId":"SyntheticRollback","Actions":{' + $ok + '}}')
+        Assert-Equal 'Failed' (Undo-WFSingleTweak -Tweak $syntheticTweak).Result 'Actions object instead of array'
+        Assert-Equal 0 $script:RegistryCalls.Count 'Registry calls for rejected variants'
     }
 
     # ---- 3. Temp cleanup: handle chain (root + directories held without FILE_SHARE_DELETE) ------

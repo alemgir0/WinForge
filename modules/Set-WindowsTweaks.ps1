@@ -432,12 +432,19 @@ function Set-WFSingleTweak {
 # ================================================================
 
 function Get-WFSnapshotField {
-    # StrictMode 2.0 guvenli alan okuma (JSON PSCustomObject veya hashtable; eksik alan -> $null)
+    # StrictMode 2.0 guvenli alan okuma (JSON PSCustomObject veya hashtable; eksik alan -> $null).
+    # Deger OZGUN TURUYLE doner (virgul operatoru; PS 7'de Write-Output -NoEnumerate skaleri sarmalar): bos/tek
+    # ogeli diziler pipeline'da acilmaz, boylece
+    # [] -> $null, [x] -> x donusumu olmaz ve skaler alana konmus tek ogeli dizi tur kontrolunde reddedilir.
+    # Cagiran degeri DEGISKENE atamali; @(...) ile sarmalamamali (iç içe dizi olusur).
     param($Object, [string]$Name)
     if ($null -eq $Object) { return $null }
-    if ($Object -is [System.Collections.IDictionary]) { return $Object[$Name] }
+    if ($Object -is [System.Collections.IDictionary]) {
+        if (-not $Object.Contains($Name)) { return $null }
+        return , $Object[$Name]
+    }
     $prop = $Object.PSObject.Properties[$Name]
-    if ($null -ne $prop) { return $prop.Value }
+    if ($null -ne $prop) { return , $prop.Value }
     return $null
 }
 
@@ -446,37 +453,48 @@ function Test-WFSnapshotAgainstCatalog {
     # Rollback yalniz katalogdaki Path/Property/RevertMode ciftlerine yazabilir; JSON'daki keyfi yollar reddedilir.
     param($Tweak, $Snapshot)
 
-    if ($null -eq $Snapshot -or -not [string]::Equals([string](Get-WFSnapshotField $Snapshot 'TweakId'), [string]$Tweak.Id, [System.StringComparison]::Ordinal)) {
+    if ($null -eq $Snapshot) { return 'Snapshot TweakId katalogla eslesmiyor' }
+    $snapTweakId = Get-WFSnapshotField $Snapshot 'TweakId'
+    if (-not ($snapTweakId -is [string]) -or -not [string]::Equals($snapTweakId, [string]$Tweak.Id, [System.StringComparison]::Ordinal)) {
         return 'Snapshot TweakId katalogla eslesmiyor'
     }
     $catActions = @($Tweak.Actions)
-    $snapActions = @(Get-WFSnapshotField $Snapshot 'Actions')
-    if ($snapActions.Count -eq 0 -or $snapActions.Count -gt $catActions.Count) {
+    $snapActions = Get-WFSnapshotField $Snapshot 'Actions'
+    if (-not ($snapActions -is [System.Array]) -or $snapActions.Count -eq 0 -or $snapActions.Count -gt $catActions.Count) {
         return 'Snapshot action sayisi katalogla uyumsuz'
     }
 
     $seen = @{}
     foreach ($actionSnap in $snapActions) {
-        $idx = 0
+        if ($null -eq $actionSnap -or $actionSnap -is [System.Array] -or $actionSnap -is [string] -or $actionSnap -is [System.ValueType]) {
+            return 'Snapshot action nesne degil'
+        }
         $snapIndex = Get-WFSnapshotField $actionSnap 'Index'
-        if ($null -eq $snapIndex -or -not [int]::TryParse([string]$snapIndex, [ref]$idx) -or
-            $idx -lt 0 -or $idx -ge $catActions.Count -or $seen.ContainsKey($idx)) {
+        if (-not (Test-WFJsonInteger -Value $snapIndex -Min 0 -Max ($catActions.Count - 1))) {
             return 'Snapshot action indeksi gecersiz'
         }
+        $idx = [int]$snapIndex
+        if ($seen.ContainsKey($idx)) { return 'Snapshot action indeksi gecersiz' }
         $seen[$idx] = $true
 
         $catAction = $catActions[$idx]
         $catTypeRaw = Get-WFSnapshotField $catAction 'Type'
         $catType = if ($null -ne $catTypeRaw) { [string]$catTypeRaw } else { 'Registry' }
-        $snapPath = [string](Get-WFSnapshotField $actionSnap 'Path')
-        $snapProperty = [string](Get-WFSnapshotField $actionSnap 'Property')
+        $snapPathRaw = Get-WFSnapshotField $actionSnap 'Path'
+        $snapPropertyRaw = Get-WFSnapshotField $actionSnap 'Property'
         $snapRevertMode = Get-WFSnapshotField $actionSnap 'RevertMode'
         if ($catType -eq 'Powercfg') {
-            if (-not [string]::IsNullOrEmpty($snapPath) -or $null -ne $snapRevertMode) {
+            if ($null -ne $snapPathRaw -or $null -ne $snapRevertMode) {
                 return "Action $idx katalogda Powercfg; snapshot registry hedefi iceriyor"
             }
             continue
         }
+        # Skaler alanlar tam olarak string olmali ([string] donusumu tek ogeli diziyi gizlerdi)
+        if (-not ($snapPathRaw -is [string]) -or -not ($snapPropertyRaw -is [string]) -or -not ($snapRevertMode -is [string])) {
+            return "Action $idx Path/Property/RevertMode string degil"
+        }
+        $snapPath = $snapPathRaw
+        $snapProperty = $snapPropertyRaw
 
         $ord = [System.StringComparison]::OrdinalIgnoreCase
         if (-not [string]::Equals($snapPath, [string](Get-WFSnapshotField $catAction 'Path'), $ord) -or
@@ -505,7 +523,7 @@ function Test-WFSnapshotSchema {
     param($Tweak, $Snapshot)
 
     $catActions = @($Tweak.Actions)
-    foreach ($actionSnap in @(Get-WFSnapshotField $Snapshot 'Actions')) {
+    foreach ($actionSnap in (Get-WFSnapshotField $Snapshot 'Actions')) {
         $idx = [int](Get-WFSnapshotField $actionSnap 'Index')
         $catAction = $catActions[$idx]
         $applied = Get-WFSnapshotField $actionSnap 'Applied'
@@ -524,7 +542,8 @@ function Test-WFSnapshotSchema {
                     $prevType = Get-WFSnapshotField $actionSnap 'PreviousValueType'
                     $prev = Get-WFSnapshotField $actionSnap 'PreviousValue'
                     $typeOk = $false
-                    switch -CaseSensitive ([string]$prevType) {
+                    if (-not ($prevType -is [string])) { return "Action $idx 'PreviousValueType' string degil" }
+                    switch -CaseSensitive ($prevType) {
                         'DWord' { $typeOk = Test-WFJsonInteger -Value $prev -Min ([decimal][int]::MinValue) -Max ([decimal][uint32]::MaxValue) }
                         'QWord' { $typeOk = Test-WFJsonInteger -Value $prev -Min ([decimal][long]::MinValue) -Max ([decimal][long]::MaxValue) }
                         'String' { $typeOk = $prev -is [string] }
@@ -640,7 +659,7 @@ function Undo-WFSingleTweak {
         $catActions = @($Tweak.Actions)
 
         # Hedef (Path/Property/RevertMode/Type) her zaman katalogdan; snapshot yalniz dogrulanmis onceki durumu tasir.
-        foreach ($actionSnap in @(Get-WFSnapshotField $snap 'Actions')) {
+        foreach ($actionSnap in (Get-WFSnapshotField $snap 'Actions')) {
             $idx = [int](Get-WFSnapshotField $actionSnap 'Index')
             $catAction = $catActions[$idx]
             $catTypeRaw = Get-WFSnapshotField $catAction 'Type'
@@ -667,6 +686,9 @@ function Undo-WFSingleTweak {
                             # Onceki gercek degeri yaz (tip ve deger Test-WFSnapshotSchema ile dogrulandi)
                             $prevType = [string](Get-WFSnapshotField $actionSnap 'PreviousValueType')
                             $prevValue = Get-WFSnapshotField $actionSnap 'PreviousValue'
+                            # Dizi turleri ozgun bicimde (bos/tek ogeli dahil) registry tipine donusturulur
+                            if ($prevType -ceq 'Binary') { $prevValue = [byte[]]@($prevValue | ForEach-Object { [byte]$_ }) }
+                            elseif ($prevType -ceq 'MultiString') { $prevValue = [string[]]@($prevValue | ForEach-Object { [string]$_ }) }
                             Set-WFRegistryValue -Path $tPath -Property $tProperty -ValueType $prevType -Value $prevValue
                             Write-WFLog -Message "[$($Tweak.Id)] RestorePrevious: $tProperty = $prevValue" -Level 'INFO' -Source 'TweakEngine'
                         }

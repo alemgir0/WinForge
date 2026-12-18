@@ -10,7 +10,9 @@
       2. Secret & sensitive-data scan (gitleaks from the repo root with the repo-relative
          .gitleaks.toml, plus a deterministic built-in pattern scan across source, scripts,
          and docs). With -RequireGitleaks (validate.ps1 -Level SecurityRelease) a missing
-         gitleaks is BLOCKED, never PASSED by the built-in scan alone.
+         gitleaks is BLOCKED, never PASSED by the built-in scan alone. The built-in scan uses the same
+         repo-relative exclusions as .gitleaks.toml, and any Git-TRACKED file under a gitleaks-excluded
+         path is a hard failure (excluded paths may only hold generated, untracked output).
       3. Security-test gating & fail-closed invariant verification.
       4. Release reproducibility & integrity configuration checks.
 #>
@@ -19,13 +21,48 @@ param(
     [switch]$SkipRestore,
     [switch]$FailOnAuditUnavailable,
     [switch]$RequireGitleaks,
-    [string]$VmPackagePath
+    [string]$VmPackagePath,
+    # Test hooks (tests/Test-GitleaksScope.ps1): scan another repository root and run only section 2.
+    [string]$RepositoryRoot,
+    [switch]$SecretScanOnly
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-$repoRoot = Split-Path -Parent $PSScriptRoot
+$repoRoot = if ($RepositoryRoot) { (Resolve-Path -LiteralPath $RepositoryRoot).Path.TrimEnd('\') } else { Split-Path -Parent $PSScriptRoot }
+
+function Get-GitleaksAllowlistPathRegexes {
+    # Reads the allowlist path regexes (single-line TOML arrays of ''' literals) from .gitleaks.toml.
+    param([string]$ConfigPath)
+    $result = New-Object System.Collections.Generic.List[string]
+    if (-not (Test-Path -LiteralPath $ConfigPath -PathType Leaf)) { return ,$result.ToArray() }
+    $text = [System.IO.File]::ReadAllText($ConfigPath)
+    foreach ($m in [regex]::Matches($text, "(?m)^\s*paths\s*=\s*\[\s*(?<items>(?:'''.*?'''\s*,?\s*)+)\]\s*$")) {
+        foreach ($item in [regex]::Matches($m.Groups['items'].Value, "'''(?<re>.*?)'''")) { $result.Add($item.Groups['re'].Value) }
+    }
+    return ,$result.ToArray()
+}
+
+function Get-GitTrackedPaths {
+    # NUL-separated, UTF-8 'git ls-files' (repo-relative, '/' separators). Returns $null when git fails.
+    param([string]$Root)
+    $git = Get-Command git -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($null -eq $git) { return $null }
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $git.Source
+    $psi.Arguments = '-C "' + $Root + '" ls-files -z'
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.StandardOutputEncoding = New-Object System.Text.UTF8Encoding($false)
+    $p = [System.Diagnostics.Process]::Start($psi)
+    $stdout = $p.StandardOutput.ReadToEndAsync()
+    $null = $p.StandardError.ReadToEnd()
+    $p.WaitForExit()
+    if ($p.ExitCode -ne 0) { return $null }
+    return ,@($stdout.Result.Split([char]0, [System.StringSplitOptions]::RemoveEmptyEntries))
+}
 $solutionPath = Join-Path $repoRoot 'WinForge.slnx'
 
 $auditStatus = 'UNKNOWN'
@@ -35,6 +72,7 @@ $integrityStatus = 'PASSED'
 $vmPackageStatus = 'NOT_CHECKED'
 $hardFailures = New-Object System.Collections.Generic.List[string]
 
+if ($SecretScanOnly) { $auditStatus = 'SKIPPED' } else {
 Write-Host '=== 1. NuGet Vulnerability & Transitive Dependency Audit ===' -ForegroundColor Cyan
 $vulnOutput = & dotnet package list --project $solutionPath --vulnerable --include-transitive --format json 2>&1
 $vulnExit = $LASTEXITCODE
@@ -119,6 +157,7 @@ else {
         }
     }
 }
+} # end -not $SecretScanOnly
 
 Write-Host ''
 Write-Host '=== 2. Secret & Sensitive-Data Scan ===' -ForegroundColor Cyan
@@ -168,22 +207,33 @@ $secretPatterns = @(
     @{ Name = 'PersonalUserSid';    Regex = '\bS-1-5-21-\d{6,}-\d{6,}-\d{6,}-\d+\b' }
 )
 
-$scanFiles = Get-ChildItem -Path $repoRoot -Recurse -File -ErrorAction SilentlyContinue | Where-Object {
-    $_.FullName -notmatch '\\(\.git|bin|obj|TestResults|publish|dist|\.dotnet|\.dotnet-home|\.dotnet_cli)\\' -and
-    $_.Extension -in @('.cs', '.csproj', '.xaml', '.json', '.md', '.ps1', '.psm1', '.psd1', '.py', '.xml', '.config', '.props', '.targets', '.yml', '.yaml', '.bat', '.cmd', '.slnx')
+# Exclusions are evaluated on the REPO-RELATIVE path ('/' separators), never on the absolute path: a checkout
+# below a folder named bin/obj/TestResults must not exclude the whole repository. Scope = .gitleaks.toml
+# allowlist (case-sensitive, like gitleaks) + .git and root-level local tool caches/publish output.
+$allowlistRegexes = Get-GitleaksAllowlistPathRegexes -ConfigPath (Join-Path $repoRoot '.gitleaks.toml')
+$builtinRootExclude = '^(?:\.git|\.dotnet|\.dotnet-home|\.dotnet_cli|publish|dist)/'
+$scanExtensions = @('.cs', '.csproj', '.xaml', '.json', '.md', '.ps1', '.psm1', '.psd1', '.py', '.xml', '.config', '.props', '.targets', '.yml', '.yaml', '.bat', '.cmd', '.slnx')
+$scanFiles = New-Object System.Collections.Generic.List[object]
+foreach ($f in (Get-ChildItem -LiteralPath $repoRoot -Recurse -File -Force -ErrorAction SilentlyContinue)) {
+    if ($scanExtensions -notcontains $f.Extension) { continue }
+    $relPath = $f.FullName.Substring($repoRoot.Length + 1).Replace('\', '/')
+    if ([regex]::IsMatch($relPath, $builtinRootExclude)) { continue }
+    $excluded = $false
+    foreach ($re in $allowlistRegexes) { if ([regex]::IsMatch($relPath, $re)) { $excluded = $true; break } }
+    if (-not $excluded) { $scanFiles.Add([pscustomobject]@{ FullName = $f.FullName; Rel = $relPath }) }
 }
 
 $secretHits = New-Object System.Collections.Generic.List[string]
 foreach ($file in $scanFiles) {
-    $rel = $file.FullName.Substring($repoRoot.Length + 1)
+    $rel = $file.Rel
     # Exclude the scanner itself and security-audit pattern definitions
-    if ($rel -eq 'scripts\security-audit.ps1' -or $rel -eq '.agents\hooks\pre_tool_guard.py') { continue }
+    if ($rel -eq 'scripts/security-audit.ps1' -or $rel -eq '.agents/hooks/pre_tool_guard.py') { continue }
     $content = Get-Content -LiteralPath $file.FullName -Raw -ErrorAction SilentlyContinue
     if ([string]::IsNullOrEmpty($content)) { continue }
     foreach ($pat in $secretPatterns) {
         if ($content -match $pat.Regex) {
             # Allow synthetic test SIDs in unit test fixtures (e.g., 100-200-300 / 123456789)
-            if ($pat.Name -eq 'PersonalUserSid' -and $rel -match '^tests\\') { continue }
+            if ($pat.Name -eq 'PersonalUserSid' -and $rel -match '^tests/') { continue }
             $secretHits.Add("$($pat.Name) in $rel")
         }
     }
@@ -196,6 +246,45 @@ if ($secretHits.Count -gt 0) {
 }
 else {
     Write-Host "  [OK] Built-in secret scan clean across $($scanFiles.Count) text/source files." -ForegroundColor Green
+}
+
+# Gitleaks-excluded paths may only contain generated, UNTRACKED output. A tracked file there would be
+# skipped by both scanners, so it fails closed.
+if ($allowlistRegexes.Count -eq 0) {
+    if ($RequireGitleaks) {
+        $secretStatus = 'BLOCKED'
+        $hardFailures.Add('.gitleaks.toml allowlist paths could not be read; tracked-file scope check cannot run.')
+    }
+}
+else {
+    $tracked = Get-GitTrackedPaths -Root $repoRoot
+    if ($null -eq $tracked) {
+        if ($RequireGitleaks) {
+            $secretStatus = 'BLOCKED'
+            $hardFailures.Add('git ls-files failed; tracked-file scope check for gitleaks exclusions cannot run.')
+        }
+        else { Write-Host '  [NOTE] git ls-files unavailable; tracked-file scope check skipped.' -ForegroundColor Yellow }
+    }
+    else {
+        $trackedExcluded = @($tracked | Where-Object { $p = $_; @($allowlistRegexes | Where-Object { [regex]::IsMatch($p, $_) }).Count -gt 0 })
+        if ($trackedExcluded.Count -gt 0) {
+            $secretStatus = 'FINDINGS'
+            foreach ($p in ($trackedExcluded | Select-Object -First 20)) { Write-Host "  [TRACKED-EXCLUDED] $p" -ForegroundColor Red }
+            $hardFailures.Add("$($trackedExcluded.Count) Git-tracked file(s) under a gitleaks-excluded path (would never be secret-scanned).")
+        }
+        else {
+            Write-Host "  [OK] No Git-tracked file under gitleaks-excluded paths ($($tracked.Count) tracked)." -ForegroundColor Green
+        }
+    }
+}
+
+if ($SecretScanOnly) {
+    Write-Host "  Secret Scan               : $secretStatus"
+    if ($hardFailures.Count -gt 0) {
+        foreach ($f in $hardFailures) { Write-Host "  [FAIL] $f" -ForegroundColor Red }
+        exit 1
+    }
+    exit 0
 }
 
 Write-Host ''

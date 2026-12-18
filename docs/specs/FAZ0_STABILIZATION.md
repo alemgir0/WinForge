@@ -61,6 +61,21 @@ Reproduced on the host with Windows PowerShell 5.1 (`tr-TR` culture), no VM need
 
 Residual (new): compact JSON such as `{"User":"x"}` is redacted to `User=[REDACTED_USER]}` (two rules apply) and then reported as a leak — over-reporting, fail-closed, pre-existing and unrelated to the case fix.
 
+## Review Round 2 (Codex re-review of `522013b`, 2026-12-18: `DÜZELTME GEREKLİ`, round-1 findings closed, 1 P0 + 5 P1 + 1 P2 open)
+
+| Sev | Finding | Fix (commit) | Verification |
+| --- | --- | --- | --- |
+| P0 | Temp: root/directories could be renamed or swapped during deletion; scope was an `OrdinalIgnoreCase` path-prefix check | Root and every traversed directory opened **without `FILE_SHARE_DELETE`** and held open while their children are processed; listing through the directory handle; each child opened **relative to the verified parent handle** (`NtCreateFile` RootDirectory, `FILE_OPEN_REPARSE_POINT`), reparse/volume-serial checked, deleted through that handle (`f1f4388`) | TMP-03 (case-variant root), TMP-05 (rename of subdir and root from a hook right before a delete must fail; a `FILE_SHARE_DELETE` mutation makes TMP-05 FAIL) |
+| P1 | Snapshot trust: ancestor chain unchecked; ACL check and read on different opens; listing errors fell back to catalog defaults (fail-open) | Store + `backups` (write mask) and ancestors up to the volume root (delete/rename/DACL/owner mask, no reparse); ACL read from the same `FileStream` (`FileShare.Read`) as the JSON; `Get-WFSnapshotLookup` Found/None/Error, fallback only for verified absence; `Directory.GetFiles` with `IgnoreInaccessible=false` (PS 7 `Get-ChildItem` silently lists a denied directory as empty) (`9215cbf`) | RB-15 (listing denied, insecure ancestor, insecure snapshot file → `Failed`, 0 writes; verified absence → fallback) |
+| P1 | `Get-WFSnapshotField` pipeline unrolling: `[]`→`$null`, `[x]`→`x` | Value returned unenumerated (comma operator); exact type checks for TweakId/Actions/Index/Path/Property/RevertMode/PreviousValueType; Binary/MultiString written as `byte[]`/`string[]` (`27c6eb1`) | RB-13 (empty/single/many), RB-14 (`[x]` in scalar fields); both FAIL on the previous code |
+| P1 | Built-in scan excluded by absolute `FullName`; tracked files under gitleaks exclusions unscanned | Repo-relative exclusions = `.gitleaks.toml` allowlist; Git-tracked file under an excluded path = hard failure (`BLOCKED` if `git ls-files` fails at release level) (`6817ef8`) | `Test-GitleaksScope.ps1`: both scanners 4 detected / 3 excluded under parent `bin`; tracked `TestResults/` file → exit 1, untracked → exit 0; old audit FAILS it |
+| P1 | VM import: case-sensitive `.git` checks (`.GIT/hooks` accepted as product file — reproduced), loose ZIP/manifest matching, optional pinned hash, hash/extract on separate opens | Windows path rules for entries and manifest (separators, rooted/drive, ADS, `..`, trailing dot/space, 8.3, device names); 1:1 entry↔manifest; mandatory `-ExpectedArchiveSha256`; hash + `ZipArchive` on one `FileStream`; reflogs rejected (`23ffc4e`) | `Test-WorkspaceTransfer.ps1` WT-04/WT-05 (8 tampered variants, nothing created) |
+| P1 | VM export privacy: no inventory, history/reflog and evidence exported by default | Inventory before copy; credential/secret file patterns stop the export; default = working tree; `-IncludeGitHistory` (never `.git/logs`) and `-IncludeEvidence` opt-in; KURULUM/README updated (`23ffc4e`) | WT-01..WT-03 |
+| P2 | winget `Win32Exception` → generic `WinGetInvocationFailed` | `NativeErrorCode` 2/3 → `WinGetNotFound`, 5 → `WinGetAccessDenied`, 1260 → `WinGetBlockedByPolicy`; native code kept (`1a9abe0`) | Theory test (5 codes) |
+| — | Found during verification: PS 5.1 binds `Split([char]0, RemoveEmptyEntries)` to `Split(params char[])` (trailing empty entry; 514 vs 513 tracked) | `char[]` overload in `security-audit.ps1` / `validate.ps1` (`b4ecd0b`) | 513 tracked on both hosts |
+
+Not changed (operator instruction): `New-UIBuildReceipt.ps1` keeps NuGetAudit enabled; `NU1900` stays visible (see Acceptance 5).
+
 ## Acceptance (Exit Gate)
 
 Each result is reported only from real command output as `PASS / FAIL / BLOCKED / INCONCLUSIVE`.
@@ -68,9 +83,17 @@ Each result is reported only from real command output as `PASS / FAIL / BLOCKED 
 1. `pwsh -File scripts/validate.ps1 -Level SecurityRelease`
 2. `scripts/test-safe.ps1` — `>= 1130 PASS / 0 FAIL`
 3. `tests/Test-UIAcceptanceHarness.ps1` — `57/57` (expected-id gate) on host PS 7, host PS 5.1, `Agent-01` PS 5.1 (direct `-File` and wrapper invocation)
-4. `tests/Test-V1Hardening.ps1` — `25/25` host PS 5.1 + PS 7 (`tr-TR`), `Agent-01` PS 5.1
+4. `tests/Test-V1Hardening.ps1` — `28/28` host PS 5.1 + PS 7 (`tr-TR`), `Agent-01` PS 5.1 (`en-US`); `tests/Test-WorkspaceTransfer.ps1` `5/5` (PS 7)
 5. `Agent-01`: `-PreflightOnly` PASS; LIVE Apps = documented `BLOCKED (ExitCode=2, SA03_INVOKE_ACTION_UNVERIFIED)`; network mode `Offline` (no `Online` mode is needed in Faz 0 because the SA03 gate blocks before `WinForge.exe` launches)
-   - **Evidence round 0 — SUPERSEDED for review round 1** (`UIAcceptance.Common.psm1` changed; fresh run on the new HEAD required). Operator-run, 2026-12-17, `Agent-01` desktop session, `Medium Mandatory Level`, PS `7.6.11`, network `Offline`, commit `0b0f5d6`:
+   - **Evidence round 2 — CURRENT** (operator-run, 2026-12-18, `Agent-01`, network `Offline`, checkpoint `pre-faz0-20261217` kept), commit **`b4ecd0bc55bbde6dbcb2d32f99bbccb5755d95db`**:
+     - Git bundle SHA-256 (host = VM): `239BE57DE77C5063983A76EFA0B81AF9FA102D0A8B9B2CFBDF2AB64A9CBCCE7A`.
+     - PS Direct (PS 5.1.26100.10248, `en-US`): UI harness exit `0`, `Expected=57 | MissingOrNotPassed=0 | Unexpected=0`, `57/57` (`SUPPLEMENTAL_PS51_NON_OFFICIAL_ONLY`); `Test-V1Hardening.ps1` exit `0`, `28/28`; `Test-WorkspaceTransfer.ps1` (pwsh) exit `0`, `5/5`.
+     - Desktop session (`Medium`, git `2.56.1`, .NET SDK `10.0.303`): winapp `0.8.0.0` SHA-256 match `True` (operator-approved value above).
+     - Receipt `ControlledBuild`: exit `0`, `closureFileCount=35`, `workingTreeClean=True`, `buildExitCode=0`, `warningCount=6` (offline `NU1900`), `formalG6Eligible=False`; receipt SHA-256 `37DBF14BAC8E9FD49A5D66AA5467402EAB7BC9D4276984656A181399DD7BA2F8`.
+     - `-PreflightOnly` → `PASS (ExitCode=0)`, RunId `ui-acc-20261218-125018-5bbe82f4`.
+     - LIVE Apps → `BLOCKED (ExitCode=2)`, RunId `ui-acc-20261218-125020-9d64c549`. Reason code / `WinForge.exe` not launched: **Kontrol edilemedi** for this round (the B7 evidence excerpt was not provided); the code path is unchanged since round 0 (`SA03_INVOKE_ACTION_UNVERIFIED`), harness NC-04/APP-R03 cover it.
+   - Evidence round 1 (`522013b`, operator-run 2026-12-18): harness PS 5.1 `57/57`, v1 `25/25`, `-PreflightOnly` PASS, LIVE Apps `BLOCKED (2, SA03_INVOKE_ACTION_UNVERIFIED)` — superseded by round 2.
+   - **Evidence round 0 — SUPERSEDED** (`UIAcceptance.Common.psm1` changed in round 1). Operator-run, 2026-12-17, `Agent-01` desktop session, `Medium Mandatory Level`, PS `7.6.11`, network `Offline`, commit `0b0f5d6`:
      - Clean clone from a git bundle: HEAD `0b0f5d6884667f5bcf724ee9af2aa14527700501`, `workingTreeClean=True`.
      - winapp `0.8.0.0`, Authenticode `Valid` / `CN=Microsoft Corporation`, target SHA-256 `2F39DE49B8AE37017D1C7B168883834F7A7EB607FACC8C1DE62AB114454892E7` (operator-approved as `-ExpectedWinAppSha256`).
      - Receipt `ControlledBuild`: `buildExitCode=0`, `closureFileCount=35`, `warningCount=6`, `formalG6Eligible=False`, receipt SHA-256 `E3DC8C8592EA743D50ACB51E2FF6972585382F6BB91AB6540B79C22B226F2CAD`.

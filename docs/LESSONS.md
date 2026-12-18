@@ -92,3 +92,19 @@ weaken security invariants or acceptance gates.
 - **Preventive Rule:** Open with `FILE_FLAG_OPEN_REPARSE_POINT`, verify attributes and `GetFinalPathNameByHandle` through that handle, then delete through the same handle; verify the root's real path equals its lexical long path (covers ancestors). Test the race by swapping a directory for a junction after the scan.
 - **Files / Evidence:** `modules/Invoke-Maintenance.ps1`, `tests/Test-V1Hardening.ps1` (TMP-01..TMP-06)
 - **Applicable Future Tasks:** file-deletion, elevation, v2-maintenance
+
+## 2026-12-18 -- A held directory handle without FILE_SHARE_DELETE is the scope boundary, not a path prefix.
+- **Expected:** Handle-bound file deletes plus a case-insensitive "is under root" path check keep Temp cleanup inside the root.
+- **Actual:** Between checks the root or a parent could still be renamed/replaced; text-prefix scope does not bind identity.
+- **Root Cause / Uncertainty:** Anything re-resolved by path is racy; only open handles pin identity.
+- **Preventive Rule:** Open the root and each traversed directory without `FILE_SHARE_DELETE`, keep them open while processing children, list through the handle and open children relative to the parent handle (`NtCreateFile` RootDirectory). Test with a hook that renames the directory and root right before a delete (mutating to `FILE_SHARE_DELETE` must fail the test).
+- **Files / Evidence:** `modules/Invoke-Maintenance.ps1`, `tests/Test-V1Hardening.ps1` (TMP-05)
+- **Applicable Future Tasks:** file-deletion, elevation, v2-maintenance
+
+## 2026-12-18 -- PowerShell array/listing pitfalls that silently change data (PS 5.1 vs 7).
+- **Expected:** Helpers return arrays unchanged; `Get-ChildItem -ErrorAction Stop` fails on a denied directory; `[ordered]` keys are case-sensitive; `Split([char]0, RemoveEmptyEntries)` drops empty entries everywhere.
+- **Actual:** (1) `return $value` unrolls `[]`→`$null`, `[x]`→`x`; `Write-Output -NoEnumerate` on PS 7 wraps scalars. (2) PS 7 `Get-ChildItem` lists a denied directory as empty (no error). (3) `[ordered]@{}` is case-insensitive. (4) .NET Framework has no `Split(char, StringSplitOptions)`; PS 5.1 binds `Split(params char[])` and keeps a trailing empty entry.
+- **Root Cause / Uncertainty:** Pipeline enumeration; .NET `EnumerationOptions.IgnoreInaccessible` default; overload resolution differences between .NET Framework and .NET.
+- **Preventive Rule:** (1) `return , $value` and type-check JSON fields exactly. (2) Use `[IO.Directory]::GetFiles` with `EnumerationOptions{IgnoreInaccessible=$false}` on PS 6+ for security-relevant listings. (3) Use `OrderedDictionary([StringComparer]::Ordinal)` when case matters. (4) Use `Split([char[]]@([char]0), ...)`. Run every gate on PS 5.1 and PS 7.
+- **Files / Evidence:** `modules/Set-WindowsTweaks.ps1` (RB-13..15), `tests/Test-WorkspaceTransfer.ps1`, `scripts/security-audit.ps1` (`b4ecd0b`)
+- **Applicable Future Tasks:** powershell, v1-security, validation-scripts

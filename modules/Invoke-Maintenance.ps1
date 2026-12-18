@@ -16,27 +16,168 @@ Set-StrictMode -Version 2.0
 # GOREV: Gecici Dosya Temizligi
 # ================================================================
 
+function Initialize-WFSafeTempDelete {
+    # Handle-bound silme yardimcisi (PS 5.1 Add-Type/C# 5 ve PS 7 uyumlu). Tek seferlik derlenir.
+    if ($null -ne ('WinForge.V1.SafeTempDelete' -as [type])) { return }
+    Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
+
+namespace WinForge.V1
+{
+    public static class SafeTempDelete
+    {
+        const uint DELETE = 0x00010000;
+        const uint FILE_READ_ATTRIBUTES = 0x0080;
+        const uint SHARE_ALL = 0x7;
+        const uint OPEN_EXISTING = 3;
+        const uint FILE_FLAG_BACKUP_SEMANTICS = 0x02000000;
+        const uint FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000;
+        const uint FILE_ATTRIBUTE_DIRECTORY = 0x10;
+        const uint FILE_ATTRIBUTE_REPARSE_POINT = 0x400;
+        const int FileAttributeTagInfo = 9;
+        const int FileDispositionInfo = 4;
+        const int FileDispositionInfoEx = 21;
+        const uint FILE_DISPOSITION_FLAG_DELETE = 0x1;
+        const uint FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE = 0x10;
+        const int ERROR_INVALID_PARAMETER = 87;
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct FILE_ATTRIBUTE_TAG_INFO { public uint FileAttributes; public uint ReparseTag; }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr sa, uint disposition, uint flags, IntPtr template);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool GetFileInformationByHandleEx(SafeFileHandle h, int cls, out FILE_ATTRIBUTE_TAG_INFO info, uint size);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool SetFileInformationByHandle(SafeFileHandle h, int cls, ref uint info, uint size);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern uint GetFinalPathNameByHandleW(SafeFileHandle h, StringBuilder buf, uint size, uint flags);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern uint GetLongPathNameW(string shortPath, StringBuilder buf, uint size);
+
+        static string StripPrefix(string p)
+        {
+            if (p.StartsWith(@"\\?\UNC\", StringComparison.Ordinal)) return @"\\" + p.Substring(8);
+            if (p.StartsWith(@"\\?\", StringComparison.Ordinal)) return p.Substring(4);
+            return p;
+        }
+
+        static SafeFileHandle Open(string path, uint access, bool directory)
+        {
+            uint flags = FILE_FLAG_OPEN_REPARSE_POINT | (directory ? FILE_FLAG_BACKUP_SEMANTICS : 0u);
+            SafeFileHandle h = CreateFileW(path, access, SHARE_ALL, IntPtr.Zero, OPEN_EXISTING, flags, IntPtr.Zero);
+            if (h.IsInvalid) { int e = Marshal.GetLastWin32Error(); h.Dispose(); throw new Win32Exception(e, "CreateFileW: " + path); }
+            return h;
+        }
+
+        static uint Attributes(SafeFileHandle h)
+        {
+            FILE_ATTRIBUTE_TAG_INFO info;
+            if (!GetFileInformationByHandleEx(h, FileAttributeTagInfo, out info, (uint)Marshal.SizeOf(typeof(FILE_ATTRIBUTE_TAG_INFO))))
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "GetFileInformationByHandleEx");
+            return info.FileAttributes;
+        }
+
+        static string FinalPath(SafeFileHandle h)
+        {
+            StringBuilder sb = new StringBuilder(1024);
+            uint n = GetFinalPathNameByHandleW(h, sb, (uint)sb.Capacity, 0);
+            if (n > sb.Capacity) { sb = new StringBuilder((int)n + 1); n = GetFinalPathNameByHandleW(h, sb, (uint)sb.Capacity, 0); }
+            if (n == 0) throw new Win32Exception(Marshal.GetLastWin32Error(), "GetFinalPathNameByHandleW");
+            return StripPrefix(sb.ToString()).TrimEnd('\\');
+        }
+
+        static string LongPath(string path)
+        {
+            StringBuilder sb = new StringBuilder(1024);
+            uint n = GetLongPathNameW(path, sb, (uint)sb.Capacity);
+            if (n > sb.Capacity) { sb = new StringBuilder((int)n + 1); n = GetLongPathNameW(path, sb, (uint)sb.Capacity); }
+            if (n == 0) throw new Win32Exception(Marshal.GetLastWin32Error(), "GetLongPathNameW: " + path);
+            return sb.ToString().TrimEnd('\\');
+        }
+
+        // Returns the verified canonical root, or null when the root itself or ANY ancestor up to the volume
+        // root is a reparse point (junction/symlink/mount point): the real path of the opened root handle must
+        // equal the lexical long path.
+        public static string ResolveVerifiedRoot(string root)
+        {
+            string lexical = LongPath(System.IO.Path.GetFullPath(root));
+            using (SafeFileHandle h = Open(lexical, FILE_READ_ATTRIBUTES, true))
+            {
+                uint a = Attributes(h);
+                if ((a & FILE_ATTRIBUTE_REPARSE_POINT) != 0 || (a & FILE_ATTRIBUTE_DIRECTORY) == 0) return null;
+                string real = FinalPath(h);
+                return string.Equals(real, lexical, StringComparison.OrdinalIgnoreCase) ? real : null;
+            }
+        }
+
+        // Opens the file itself (never its reparse target), verifies through the SAME handle that it is a plain
+        // file whose real path is strictly under verifiedRoot, then deletes it through that handle. Returns:
+        // 0 deleted; -1 rejected (reparse/outside root/directory); otherwise the Win32 error code.
+        public static int DeleteFileUnderRoot(string verifiedRoot, string path, out long size)
+        {
+            size = 0;
+            SafeFileHandle h;
+            try { h = Open(path, DELETE | FILE_READ_ATTRIBUTES, false); }
+            catch (Win32Exception ex) { return ex.NativeErrorCode; }
+            using (h)
+            {
+                try
+                {
+                    uint a = Attributes(h);
+                    if ((a & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) != 0) return -1;
+                    string real = FinalPath(h);
+                    if (!real.StartsWith(verifiedRoot.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)) return -1;
+                    try { size = new System.IO.FileInfo(real).Length; } catch { size = 0; }
+
+                    uint flags = FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE;
+                    if (SetFileInformationByHandle(h, FileDispositionInfoEx, ref flags, 4)) return 0;
+                    int err = Marshal.GetLastWin32Error();
+                    if (err != ERROR_INVALID_PARAMETER) return err;
+                    uint del = 1; // older builds: FILE_DISPOSITION_INFO { BOOLEAN DeleteFile }
+                    if (SetFileInformationByHandle(h, FileDispositionInfo, ref del, 4)) return 0;
+                    return Marshal.GetLastWin32Error();
+                }
+                catch (Win32Exception ex) { return ex.NativeErrorCode; }
+            }
+        }
+    }
+}
+'@
+}
+
 function Get-WFTempCandidateFiles {
     # Kok altindaki eski dosyalari reparse point (junction/symlink) IZLEMEDEN listeler.
+    # Kok dizinin kendisi ve volume kokune kadar TUM ust bilesenleri dogrulanir: kok handle'inin gercek yolu
+    # (GetFinalPathNameByHandle) sozcuksel uzun yola esit degilse kok reddedilir (RootRejected).
     # Reparse point dizin/dosyalar atlanir ve sayilir; kok disina cikan yol kabul edilmez.
     param(
         [Parameter(Mandatory = $true)][string]$RootPath,
         [Parameter(Mandatory = $true)][datetime]$Cutoff
     )
 
+    Initialize-WFSafeTempDelete
     $reparse = [System.IO.FileAttributes]::ReparsePoint
-    $rootFull = [System.IO.Path]::GetFullPath($RootPath).TrimEnd('\')
-    $rootPrefix = $rootFull + '\'
     $files = New-Object System.Collections.Generic.List[System.IO.FileInfo]
     $skipped = 0
 
-    $rootItem = Get-Item -LiteralPath $rootFull -Force -ErrorAction SilentlyContinue
-    if ($null -eq $rootItem -or -not $rootItem.PSIsContainer -or (($rootItem.Attributes -band $reparse) -ne 0)) {
-        return [pscustomobject]@{ Files = @(); SkippedReparse = 1; RootRejected = $true }
+    $verifiedRoot = $null
+    try { $verifiedRoot = [WinForge.V1.SafeTempDelete]::ResolveVerifiedRoot($RootPath) } catch { $verifiedRoot = $null }
+    if ($null -eq $verifiedRoot) {
+        return [pscustomobject]@{ Files = @(); SkippedReparse = 1; RootRejected = $true; VerifiedRoot = $null }
     }
+    $rootPrefix = $verifiedRoot + '\'
 
     $stack = New-Object System.Collections.Generic.Stack[string]
-    $stack.Push($rootFull)
+    $stack.Push($verifiedRoot)
     while ($stack.Count -gt 0) {
         $dir = $stack.Pop()
         $children = @(Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue)
@@ -48,28 +189,24 @@ function Get-WFTempCandidateFiles {
         }
     }
 
-    return [pscustomobject]@{ Files = $files.ToArray(); SkippedReparse = $skipped; RootRejected = $false }
+    return [pscustomobject]@{ Files = $files.ToArray(); SkippedReparse = $skipped; RootRejected = $false; VerifiedRoot = $verifiedRoot }
 }
 
-function Test-WFPathHasNoReparseAncestor {
-    # Silmeden hemen once: kokten dosyaya kadar hicbir yol bileseni reparse point olmamali.
-    # Listeleme ile silme arasindaki junction degisimi penceresini daraltir (tamamen kapatmaz).
+function Remove-WFTempFileSafe {
+    # Ayri yol cozumleyen Remove-Item yerine: dosya FILE_FLAG_OPEN_REPARSE_POINT ile acilir, AYNI handle uzerinden
+    # reparse olmadigi ve gercek yolunun dogrulanmis kok altinda oldugu kontrol edilir, silme de o handle ile yapilir.
+    # Listeleme ile silme arasinda bir ust dizin junction'a cevrilse bile kok disindaki dosya silinemez.
+    # Donus: @{ Status = 'Deleted' | 'Rejected' | 'Error'; Size; Win32Error }
     param(
-        [Parameter(Mandatory = $true)][string]$RootPath,
+        [Parameter(Mandatory = $true)][string]$VerifiedRoot,
         [Parameter(Mandatory = $true)][string]$FilePath
     )
-    $reparse = [System.IO.FileAttributes]::ReparsePoint
-    $rootFull = [System.IO.Path]::GetFullPath($RootPath).TrimEnd('\')
-    $current = [System.IO.Path]::GetFullPath($FilePath)
-    if (-not $current.StartsWith($rootFull + '\', [System.StringComparison]::OrdinalIgnoreCase)) { return $false }
-    while ($current.Length -ge $rootFull.Length) {
-        try { $attr = [System.IO.File]::GetAttributes($current) } catch { return $false }
-        if (($attr -band $reparse) -ne 0) { return $false }
-        if ($current.Length -eq $rootFull.Length) { break }
-        $current = [System.IO.Path]::GetDirectoryName($current)
-        if ($null -eq $current) { return $false }
-    }
-    return $true
+    Initialize-WFSafeTempDelete
+    $size = [long]0
+    $code = [WinForge.V1.SafeTempDelete]::DeleteFileUnderRoot($VerifiedRoot, $FilePath, [ref]$size)
+    if ($code -eq 0) { return [pscustomobject]@{ Status = 'Deleted'; Size = $size; Win32Error = 0 } }
+    if ($code -eq -1) { return [pscustomobject]@{ Status = 'Rejected'; Size = 0; Win32Error = 0 } }
+    return [pscustomobject]@{ Status = 'Error'; Size = 0; Win32Error = $code }
 }
 
 function Clear-WFTempFiles {
@@ -85,6 +222,7 @@ function Clear-WFTempFiles {
     $totalFreed    = [long]0
     $totalDeleted  = 0
     $totalErrors   = 0
+    $totalRejected = 0
 
     Write-Host ''
     Write-Host "  $olderThanDays gunden eski gecici dosyalar hedefleniyor..." -ForegroundColor DarkGray
@@ -101,8 +239,8 @@ function Clear-WFTempFiles {
         try {
             $scan = Get-WFTempCandidateFiles -RootPath $target.Path -Cutoff $cutoff
             if ($scan.RootRejected) {
-                Write-Host '    Dizin reparse point (junction/symlink); guvenlik icin atlaniyor.' -ForegroundColor Yellow
-                Write-WFLog -Message "Temp kok dizini reparse point, atlandi: $($target.Path)" -Level 'WARN' -Source 'Maintenance'
+                Write-Host '    Dizin veya bir ust dizini reparse point (junction/symlink); guvenlik icin atlaniyor.' -ForegroundColor Yellow
+                Write-WFLog -Message "Temp kok dizini veya ust dizini reparse point, atlandi: $($target.Path)" -Level 'WARN' -Source 'Maintenance'
                 continue
             }
             if ($scan.SkippedReparse -gt 0) {
@@ -119,16 +257,20 @@ function Clear-WFTempFiles {
             Write-Host "    $fileCount dosya bulundu, siliniyor..." -ForegroundColor DarkGray
 
             foreach ($file in $files) {
-                try {
-                    # Listeleme ile silme arasinda dosya veya bir ust dizin reparse point'e donustuyse silme
-                    if (-not (Test-WFPathHasNoReparseAncestor -RootPath $target.Path -FilePath $file.FullName)) { continue }
-                    $size = $file.Length
-                    Remove-Item -LiteralPath $file.FullName -Force -ErrorAction Stop
-                    $totalFreed   += $size
-                    $totalDeleted++
-                } catch {
-                    $totalErrors++
-                    Write-WFLog -Message "Temp silme hatasi: $($file.FullName) - $($_.Exception.Message)" -Level 'WARN' -Source 'Maintenance'
+                $r = Remove-WFTempFileSafe -VerifiedRoot $scan.VerifiedRoot -FilePath $file.FullName
+                switch ($r.Status) {
+                    'Deleted' {
+                        $totalFreed += $r.Size
+                        $totalDeleted++
+                    }
+                    'Rejected' {
+                        $totalRejected++
+                        Write-WFLog -Message "Temp silme reddedildi (reparse veya kok disi gercek yol): $($file.FullName)" -Level 'WARN' -Source 'Maintenance'
+                    }
+                    default {
+                        $totalErrors++
+                        Write-WFLog -Message "Temp silme hatasi: $($file.FullName) - Win32 $($r.Win32Error)" -Level 'WARN' -Source 'Maintenance'
+                    }
                 }
             }
 
@@ -141,6 +283,9 @@ function Clear-WFTempFiles {
         }
     }
 
+    if ($totalRejected -gt 0) {
+        Write-Host "  Uyari: $totalRejected dosya guvenlik denetimi nedeniyle silinmedi (reparse point)." -ForegroundColor Yellow
+    }
     if ($totalErrors -gt 0) {
         Write-Host "  Not: $totalErrors dosya kullanimda oldugu icin silinemedi (normal)." -ForegroundColor DarkGray
         Write-WFLog -Message "Temp temizlik: $totalDeleted silindi, $totalErrors atlanik, $([math]::Round($totalFreed/1MB,1)) MB kazanildi." -Level 'INFO' -Source 'Maintenance'

@@ -3,11 +3,14 @@
     Offline regression tests for the v1 (frozen-legacy) PowerShell security patches.
 
 .DESCRIPTION
-    Covers the three Faz 0 v1 hardening fixes without touching the real registry or real Temp folders:
-      1. Import-WFDataFile (WinForge.ps1): catalogs are read as data only (no code execution), UTF-8 safe on PS 5.1.
-      2. Undo-WFSingleTweak / Test-WFSnapshotAgainstCatalog (Set-WindowsTweaks.ps1): rollback snapshot JSON is
-         allowlisted against the catalog; registry writers are mocked and must not be called on rejection.
-      3. Get-WFTempCandidateFiles / Clear-WFTempFiles (Invoke-Maintenance.ps1): directory junctions are never followed.
+    Covers the Faz 0 v1 hardening fixes without touching real registry values or real Temp folders:
+      1. Import-WFDataFile (WinForge.ps1): catalogs are read as data only. 'using' is rejected before parsing,
+         and the whole AST must consist of literal data nodes (UTF-8 safe on PS 5.1).
+      2. Undo-WFSingleTweak (Set-WindowsTweaks.ps1): rollback snapshot JSON is allowlisted against the catalog,
+         schema-validated before any write, and refused when the snapshot store is writable by untrusted
+         accounts. Registry writers are mocked and must not be called on rejection.
+      3. Temp cleanup (Invoke-Maintenance.ps1): root and ancestor reparse points are rejected, junctions are
+         never followed, and deletion is bound to a verified handle (simulated junction swap after the scan).
 
     Functions are extracted from the v1 sources via the PowerShell AST, so WinForge.ps1's interactive main loop
     never runs. Compatible with Windows PowerShell 5.1 and PowerShell 7. Exit code 0 = all PASS, 1 = any FAIL.
@@ -25,17 +28,21 @@ $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $script:Results = New-Object System.Collections.Generic.List[object]
 
-function Import-V1Function {
-    param([Parameter(Mandatory = $true)][string]$File, [Parameter(Mandatory = $true)][string[]]$Name)
+function Get-V1FunctionText {
+    param([Parameter(Mandatory = $true)][string]$File, [Parameter(Mandatory = $true)][string]$Name)
     $tokens = $null
     $parseErrors = $null
     $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $repoRoot $File), [ref]$tokens, [ref]$parseErrors)
     if (@($parseErrors).Count -gt 0) { throw "Parse error in ${File}: $($parseErrors[0].Message)" }
+    $fd = $ast.Find({ param($a) $a -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq $Name }, $true)
+    if ($null -eq $fd) { throw "Function '$Name' not found in $File" }
+    return $fd.Extent.Text
+}
+
+function Import-V1Function {
+    param([Parameter(Mandatory = $true)][string]$File, [Parameter(Mandatory = $true)][string[]]$Name)
     foreach ($n in $Name) {
-        $fd = $ast.Find({ param($a) $a -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq $n }, $true)
-        if ($null -eq $fd) { throw "Function '$n' not found in $File" }
-        # Define in script scope (functions are called from this script only)
-        . ([scriptblock]::Create($fd.Extent.Text))
+        . ([scriptblock]::Create((Get-V1FunctionText -File $File -Name $n)))
         Set-Item -Path "function:script:$n" -Value (Get-Item "function:$n").ScriptBlock
     }
 }
@@ -57,10 +64,42 @@ function Invoke-Case {
 function Assert-True { param($Condition, [string]$Message) if (-not $Condition) { throw "ASSERT_TRUE FAILED: $Message" } }
 function Assert-Equal { param($Expected, $Actual, [string]$Message) if ($Expected -ne $Actual) { throw "ASSERT_EQUAL FAILED ($Message): Expected='$Expected', Actual='$Actual'" } }
 
+function Assert-Rejected {
+    # Data file must be rejected with an error message matching $Pattern, and $Marker must not be created.
+    param([string]$Content, [string]$Pattern, [string]$Marker = $null, [string]$Label)
+    $file = Join-Path $workRoot ('df_' + [guid]::NewGuid().ToString('N') + '.psd1')
+    [System.IO.File]::WriteAllText($file, $Content)
+    $msg = $null
+    try { $null = Import-WFDataFile -Path $file } catch { $msg = $_.Exception.Message }
+    Assert-True ($null -ne $msg) "$Label rejected"
+    Assert-True ($msg -match $Pattern) "$Label message matches '$Pattern' (got: $msg)"
+    if ($Marker) { Assert-True (-not (Test-Path -LiteralPath $Marker)) "$Label did not execute code" }
+}
+
+function New-Junction {
+    # Creates a directory junction (no admin needed) and fails loudly if it was not created.
+    param([string]$Link, [string]$Target)
+    $out = & cmd.exe /c mklink /J "$Link" "$Target" 2>&1
+    $code = $LASTEXITCODE
+    $item = Get-Item -LiteralPath $Link -Force -ErrorAction SilentlyContinue
+    if ($code -ne 0 -or $null -eq $item -or (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -eq 0)) {
+        throw "Junction fixture NOT created ($Link -> $Target), mklink exit $code : $out"
+    }
+}
+
+function Remove-Junction {
+    param([string]$Link)
+    if (Test-Path -LiteralPath $Link) { $null = & cmd.exe /c rmdir "$Link" 2>&1 }
+}
+
 # ---- Load v1 functions under test -------------------------------------------------------------
 Import-V1Function -File 'WinForge.ps1' -Name 'Import-WFDataFile'
-Import-V1Function -File 'modules\Set-WindowsTweaks.ps1' -Name 'Get-WFSnapshotField', 'Test-WFSnapshotAgainstCatalog', 'Undo-WFSingleTweak', 'Get-WFLatestSnapshotFile'
-Import-V1Function -File 'modules\Invoke-Maintenance.ps1' -Name 'Get-WFTempCandidateFiles', 'Test-WFPathHasNoReparseAncestor', 'Clear-WFTempFiles'
+Import-V1Function -File 'modules\Set-WindowsTweaks.ps1' -Name 'Get-WFSnapshotField', 'Test-WFSnapshotAgainstCatalog', 'Test-WFJsonInteger', 'Test-WFSnapshotSchema', 'Test-WFSnapshotStoreSecure', 'Undo-WFSingleTweak', 'Get-WFLatestSnapshotFile', 'Get-WFRegistryParentPath'
+Import-V1Function -File 'modules\Invoke-Maintenance.ps1' -Name 'Initialize-WFSafeTempDelete', 'Get-WFTempCandidateFiles', 'Remove-WFTempFileSafe', 'Clear-WFTempFiles'
+
+# Real Remove-WFRegistryKeyTree under another name (the mock below keeps the original name for Undo tests).
+$realKeyTreeText = (Get-V1FunctionText -File 'modules\Set-WindowsTweaks.ps1' -Name 'Remove-WFRegistryKeyTree') -replace '^function Remove-WFRegistryKeyTree', 'function Remove-WFRegistryKeyTreeReal'
+. ([scriptblock]::Create($realKeyTreeText))
 
 # ---- Mocks (registry writers record calls; logging is silent) -------------------------------
 $script:RegistryCalls = New-Object System.Collections.Generic.List[string]
@@ -71,8 +110,26 @@ function Remove-WFRegistryKeyTree { param($Path) $script:RegistryCalls.Add("REMO
 
 $workRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("WinForge_V1Hardening_{0}" -f [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $workRoot -Force | Out-Null
-$Script:WF_BackupTweaks = Join-Path $workRoot 'backups_tweaks'
+$Script:WF_BackupTweaks = Join-Path $workRoot 'backups\tweaks'
 New-Item -ItemType Directory -Path $Script:WF_BackupTweaks -Force | Out-Null
+
+# A secure snapshot store, as required in production: no inherited ACEs (the user %TEMP% may carry e.g. sandbox
+# capability-SID write grants), only SYSTEM, Administrators and the current user.
+$secureAcl = New-Object System.Security.AccessControl.DirectorySecurity
+$secureAcl.SetAccessRuleProtection($true, $false)
+$me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+foreach ($sidValue in @('S-1-5-18', 'S-1-5-32-544', $me.Value)) {
+    $secureAcl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule(
+        (New-Object System.Security.Principal.SecurityIdentifier($sidValue)),
+        [System.Security.AccessControl.FileSystemRights]::FullControl,
+        ([System.Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [System.Security.AccessControl.InheritanceFlags]::ObjectInherit),
+        [System.Security.AccessControl.PropagationFlags]::None,
+        [System.Security.AccessControl.AccessControlType]::Allow)))
+}
+Set-Acl -LiteralPath (Join-Path $workRoot 'backups') -AclObject $secureAcl
+$tweaksAcl = Get-Acl -LiteralPath $Script:WF_BackupTweaks
+$tweaksAcl.SetAccessRuleProtection($false, $false)
+Set-Acl -LiteralPath $Script:WF_BackupTweaks -AclObject $tweaksAcl
 
 function New-SnapshotFile {
     param([string]$TweakId, [object[]]$Actions, [string]$SnapshotTweakId = $null)
@@ -88,6 +145,7 @@ $syntheticTweak = @{
     Actions = @(
         @{ Type = 'Registry'; Path = 'HKCU:\Software\WinForgeTest\Allowed'; Property = 'Value1'; ValueType = 'DWord'; DesiredValue = 0; RevertMode = 'RestorePrevious'; DefaultValue = 1 }
         @{ Type = 'Registry'; Path = 'HKCU:\Software\WinForgeTest\Allowed'; Property = 'Value2'; ValueType = 'DWord'; DesiredValue = 0; RevertMode = 'UseDefaultValue'; DefaultValue = 7 }
+        @{ Type = 'Registry'; Path = 'HKCU:\Software\WinForgeTest\Created'; Property = 'Value3'; ValueType = 'String'; DesiredValue = 'x'; RevertMode = 'DeleteKeyIfCreated' }
     )
 }
 
@@ -113,25 +171,47 @@ try {
 
     Invoke-Case 'DF-03' 'Data file with embedded command is rejected and never executed' {
         $marker = Join-Path $workRoot 'df03-marker.txt'
-        $evil = Join-Path $workRoot 'evil.psd1'
-        [System.IO.File]::WriteAllText($evil, "@{ A = `$(New-Item -ItemType File -Path '$marker') }")
-        $threw = $false
-        try { $null = Import-WFDataFile -Path $evil } catch { $threw = $true }
-        Assert-True $threw 'Import throws on non-constant value'
-        Assert-True (-not (Test-Path -LiteralPath $marker)) 'Embedded command did not run'
+        Assert-Rejected -Content "@{ A = `$(New-Item -ItemType File -Path '$marker') }" -Pattern 'literal|SubExpression' -Marker $marker -Label 'subexpression'
     }
 
     Invoke-Case 'DF-04' 'Data file with statements before the hashtable is rejected' {
         $marker = Join-Path $workRoot 'df04-marker.txt'
-        $evil = Join-Path $workRoot 'evil2.psd1'
-        [System.IO.File]::WriteAllText($evil, "New-Item -ItemType File -Path '$marker'`n@{ A = 1 }")
-        $threw = $false
-        try { $null = Import-WFDataFile -Path $evil } catch { $threw = $true }
-        Assert-True $threw 'Import throws on multiple statements'
-        Assert-True (-not (Test-Path -LiteralPath $marker)) 'Leading command did not run'
+        Assert-Rejected -Content "New-Item -ItemType File -Path '$marker'`n@{ A = 1 }" -Pattern 'literal' -Marker $marker -Label 'leading command'
     }
 
-    # ---- 2. Rollback allowlist ----------------------------------------------------------------
+    Invoke-Case 'DF-05' "'using' statements are rejected before parsing (module code never loads)" {
+        $marker = Join-Path $workRoot 'df05-marker.txt'
+        $mod = Join-Path $workRoot 'df05evil.psm1'
+        [System.IO.File]::WriteAllText($mod, "New-Item -ItemType File -Path '$marker' | Out-Null")
+        Assert-Rejected -Content "using module '$mod'`n@{ A = 1 }" -Pattern "'using'" -Marker $marker -Label 'using module'
+        Assert-Rejected -Content "USING namespace System.Text`n@{ A = 1 }" -Pattern "'using'" -Label 'USING namespace (case-insensitive)'
+        Assert-Rejected -Content "@{ A = 'x' } ; Using assembly System.Xml" -Pattern "'using'" -Label 'using after statement'
+    }
+
+    Invoke-Case 'DF-06' 'Non-literal AST nodes are rejected (param, trap, redirection, variables, types, scriptblocks)' {
+        $marker = Join-Path $workRoot 'df06-marker.txt'
+        Assert-Rejected -Content "param(`$x)`n@{ A = 1 }" -Pattern 'param' -Label 'param block'
+        Assert-Rejected -Content "begin { }`n@{ A = 1 }" -Pattern 'param|begin|ayristirilamadi' -Label 'begin block'
+        Assert-Rejected -Content "#requires -Version 5.1`n@{ A = 1 }" -Pattern 'requires' -Label '#requires'
+        Assert-Rejected -Content "trap { New-Item -ItemType File -Path '$marker' }`n@{ A = 1 }" -Pattern 'literal' -Marker $marker -Label 'trap'
+        Assert-Rejected -Content "@{ A = 1 } > '$marker'" -Pattern 'literal' -Marker $marker -Label 'redirection'
+        Assert-Rejected -Content "@{ A = `$env:USERNAME }" -Pattern 'literal' -Label 'environment variable'
+        Assert-Rejected -Content "@{ A = `"x`$(1)`" }" -Pattern 'literal' -Label 'expandable string'
+        Assert-Rejected -Content "@{ A = { 1 } }" -Pattern 'literal' -Label 'scriptblock literal'
+        Assert-Rejected -Content "@{ A = [System.IO.File] }" -Pattern 'literal' -Label 'type literal'
+        Assert-Rejected -Content "@{ A = (Get-Date) }" -Pattern 'literal' -Label 'paren command'
+        Assert-Rejected -Content "@{ A = 1 + 1 }" -Pattern 'literal' -Label 'binary expression'
+        Assert-Rejected -Content "@{ A = `$global:true }" -Pattern 'literal' -Label 'scoped variable'
+    }
+
+    Invoke-Case 'DF-07' 'Missing data block is rejected with an explicit message (StrictMode safe)' {
+        Assert-Rejected -Content "end { }" -Pattern 'hashtable|literal' -Label 'named end block without data'
+        Assert-Rejected -Content "" -Pattern 'hashtable' -Label 'empty file'
+        Assert-Rejected -Content "# only a comment" -Pattern 'hashtable' -Label 'comment only'
+        Assert-Rejected -Content "process { }" -Pattern 'param|begin|process' -Label 'process block only'
+    }
+
+    # ---- 2. Rollback allowlist, schema and store ACL ----------------------------------------
     Invoke-Case 'RB-01' 'Snapshot with non-catalog registry path is rejected with zero writes' {
         $script:RegistryCalls.Clear()
         New-SnapshotFile -TweakId 'SyntheticRollback' -Actions @(
@@ -145,7 +225,7 @@ try {
     Invoke-Case 'RB-02' 'DeleteKeyIfCreated on a non-catalog key is rejected (no recursive delete)' {
         $script:RegistryCalls.Clear()
         New-SnapshotFile -TweakId 'SyntheticRollback' -Actions @(
-            @{ Index = 0; Path = 'HKLM:\SYSTEM\CurrentControlSet\Services'; Property = 'Value1'; RevertMode = 'DeleteKeyIfCreated'; KeyExisted = $false; Applied = $true }
+            @{ Index = 2; Path = 'HKLM:\SYSTEM\CurrentControlSet\Services'; Property = 'Value3'; RevertMode = 'DeleteKeyIfCreated'; KeyExisted = $false; Applied = $true }
         )
         $r = Undo-WFSingleTweak -Tweak $syntheticTweak
         Assert-Equal 'Failed' $r.Result 'Result'
@@ -179,30 +259,34 @@ try {
         $script:RegistryCalls.Clear()
         New-SnapshotFile -TweakId 'SyntheticRollback' -Actions @(
             @{ Index = 0; Path = 'hkcu:\software\winforgetest\allowed'; Property = 'Value1'; RevertMode = 'RestorePrevious'; ValueExisted = $true; PreviousValue = 5; PreviousValueType = 'DWord'; Applied = $true }
-            @{ Index = 1; Path = 'HKCU:\Software\WinForgeTest\Allowed'; Property = 'Value2'; RevertMode = 'UseDefaultValue'; DefaultValue = 999; PreviousValueType = 'DWord'; Applied = $true }
+            @{ Index = 1; Path = 'HKCU:\Software\WinForgeTest\Allowed'; Property = 'Value2'; RevertMode = 'UseDefaultValue'; DefaultValue = 999; PreviousValueType = 'QWord'; Applied = $true }
+            @{ Index = 2; Path = 'HKCU:\Software\WinForgeTest\Created'; Property = 'Value3'; RevertMode = 'DeleteKeyIfCreated'; KeyExisted = $false; Applied = $true }
         )
         $r = Undo-WFSingleTweak -Tweak $syntheticTweak
         Assert-Equal 'Success' $r.Result 'Result'
-        Assert-Equal 2 $script:RegistryCalls.Count 'Registry calls'
-        Assert-Equal 'SET|hkcu:\software\winforgetest\allowed|Value1|DWord|5' $script:RegistryCalls[0] 'RestorePrevious write'
-        Assert-Equal 'SET|HKCU:\Software\WinForgeTest\Allowed|Value2|DWord|7' $script:RegistryCalls[1] 'UseDefaultValue uses catalog DefaultValue (7), not JSON (999)'
+        Assert-Equal 3 $script:RegistryCalls.Count 'Registry calls'
+        Assert-Equal 'SET|HKCU:\Software\WinForgeTest\Allowed|Value1|DWord|5' $script:RegistryCalls[0] 'RestorePrevious writes the catalog path'
+        Assert-Equal 'SET|HKCU:\Software\WinForgeTest\Allowed|Value2|DWord|7' $script:RegistryCalls[1] 'UseDefaultValue uses catalog DefaultValue (7) and ValueType, not JSON (999/QWord)'
+        Assert-Equal 'REMOVEKEYTREE|HKCU:\Software\WinForgeTest\Created' $script:RegistryCalls[2] 'DeleteKeyIfCreated on catalog key'
     }
 
     Invoke-Case 'RB-06' 'Real catalog tweak (DisableTelemetry) accepts its own genuine snapshot shape' {
         $cat = Import-WFDataFile -Path (Join-Path $repoRoot 'data\TweakCatalog.psd1')
         $tw = @($cat.Tweaks | Where-Object { $_.Id -eq 'DisableTelemetry' })[0]
         $a = @($tw.Actions)[0]
-        $snap = [pscustomobject]@{ TweakId = 'DisableTelemetry'; Actions = @([pscustomobject]@{ Index = 0; Path = $a.Path; Property = $a.Property; RevertMode = $a.RevertMode }) }
-        Assert-Equal $null (Test-WFSnapshotAgainstCatalog -Tweak $tw -Snapshot $snap) 'No mismatch'
+        $snap = [pscustomobject]@{ TweakId = 'DisableTelemetry'; Actions = @([pscustomobject]@{ Index = 0; Path = $a.Path; Property = $a.Property; RevertMode = $a.RevertMode; Applied = $true; ValueExisted = $false; KeyExisted = $true }) }
+        Assert-Equal $null (Test-WFSnapshotAgainstCatalog -Tweak $tw -Snapshot $snap) 'No catalog mismatch'
+        Assert-Equal $null (Test-WFSnapshotSchema -Tweak $tw -Snapshot $snap) 'No schema mismatch'
     }
 
     Invoke-Case 'RB-07' 'Powercfg catalog action with an injected registry Path is rejected' {
         $cat = Import-WFDataFile -Path (Join-Path $repoRoot 'data\TweakCatalog.psd1')
         $tw = @($cat.Tweaks | Where-Object { $_.Id -eq 'SetPowerHighPerformance' })[0]
-        $snap = [pscustomobject]@{ TweakId = 'SetPowerHighPerformance'; Actions = @([pscustomobject]@{ Index = 0; Type = 'Powercfg'; Path = 'HKLM:\SYSTEM\CurrentControlSet'; RevertMode = 'DeleteKeyIfCreated' }) }
+        $snap = [pscustomobject]@{ TweakId = 'SetPowerHighPerformance'; Actions = @([pscustomobject]@{ Index = 0; Type = 'Powercfg'; Path = 'HKLM:\SYSTEM\CurrentControlSet'; RevertMode = 'DeleteKeyIfCreated'; Applied = $true }) }
         Assert-True ($null -ne (Test-WFSnapshotAgainstCatalog -Tweak $tw -Snapshot $snap)) 'Mismatch reported'
         $clean = [pscustomobject]@{ TweakId = 'SetPowerHighPerformance'; Actions = @([pscustomobject]@{ Index = 0; Type = 'Powercfg'; Applied = $false }) }
         Assert-Equal $null (Test-WFSnapshotAgainstCatalog -Tweak $tw -Snapshot $clean) 'Genuine Powercfg snapshot accepted'
+        Assert-Equal $null (Test-WFSnapshotSchema -Tweak $tw -Snapshot $clean) 'Genuine Powercfg snapshot schema accepted'
     }
 
     Invoke-Case 'RB-08' 'Every catalog tweak accepts a genuine snapshot after JSON round-trip' {
@@ -210,25 +294,103 @@ try {
         foreach ($tw in @($cat.Tweaks)) {
             $acts = @(); $i = 0
             foreach ($a in @($tw.Actions)) {
-                if ($null -ne $a.Type -and $a.Type -eq 'Powercfg') { $acts += @{ Index = $i; Type = 'Powercfg'; Applied = $false } }
-                else { $acts += @{ Index = $i; Path = $a.Path; Property = $a.Property; RevertMode = $a.RevertMode; Applied = $false } }
+                if ($null -ne $a.Type -and $a.Type -eq 'Powercfg') { $acts += @{ Index = $i; Type = 'Powercfg'; Applied = $true } }
+                else {
+                    $acts += @{ Index = $i; Path = $a.Path; Property = $a.Property; RevertMode = $a.RevertMode; Applied = $true
+                        KeyExisted = $true; ValueExisted = $true; PreviousValue = $(if ($a.ValueType -eq 'String') { 'prev' } else { 1 }); PreviousValueType = $a.ValueType }
+                }
                 $i++
             }
             $snap = ([ordered]@{ TweakId = $tw.Id; Actions = $acts } | ConvertTo-Json -Depth 10) | ConvertFrom-Json
-            $m = Test-WFSnapshotAgainstCatalog -Tweak $tw -Snapshot $snap
-            Assert-Equal $null $m "Tweak $($tw.Id)"
+            Assert-Equal $null (Test-WFSnapshotAgainstCatalog -Tweak $tw -Snapshot $snap) "Catalog $($tw.Id)"
+            Assert-Equal $null (Test-WFSnapshotSchema -Tweak $tw -Snapshot $snap) "Schema $($tw.Id)"
         }
     }
 
-    # ---- 3. Temp cleanup never follows junctions ----------------------------------------------
+    Invoke-Case 'RB-09' "Missing 'Applied' is rejected before any write (no StrictMode crash)" {
+        $script:RegistryCalls.Clear()
+        New-SnapshotFile -TweakId 'SyntheticRollback' -Actions @(
+            @{ Index = 0; Path = 'HKCU:\Software\WinForgeTest\Allowed'; Property = 'Value1'; RevertMode = 'RestorePrevious'; ValueExisted = $true; PreviousValue = 5; PreviousValueType = 'DWord'; Applied = $true }
+            @{ Index = 1; Path = 'HKCU:\Software\WinForgeTest\Allowed'; Property = 'Value2'; RevertMode = 'UseDefaultValue' }
+        )
+        $r = Undo-WFSingleTweak -Tweak $syntheticTweak
+        Assert-Equal 'Failed' $r.Result 'Result'
+        Assert-Equal 0 $script:RegistryCalls.Count 'Registry calls (valid first action not applied either)'
+    }
+
+    Invoke-Case 'RB-10' 'Schema violations (types, missing flags, bad previous values) reject the whole rollback' {
+        $script:RegistryCalls.Clear()
+        $base = @{ Index = 0; Path = 'HKCU:\Software\WinForgeTest\Allowed'; Property = 'Value1'; RevertMode = 'RestorePrevious'; Applied = $true }
+        $cases = @(
+            @{ Label = 'ValueExisted missing'; Extra = @{ PreviousValue = 5; PreviousValueType = 'DWord' } }
+            @{ Label = 'ValueExisted not bool'; Extra = @{ ValueExisted = 'yes'; PreviousValue = 5; PreviousValueType = 'DWord' } }
+            @{ Label = 'unknown value type'; Extra = @{ ValueExisted = $true; PreviousValue = 5; PreviousValueType = 'Evil' } }
+            @{ Label = 'DWord with string value'; Extra = @{ ValueExisted = $true; PreviousValue = 'cmd /c calc'; PreviousValueType = 'DWord' } }
+            @{ Label = 'DWord out of range'; Extra = @{ ValueExisted = $true; PreviousValue = 99999999999; PreviousValueType = 'DWord' } }
+            @{ Label = 'String with number'; Extra = @{ ValueExisted = $true; PreviousValue = 5; PreviousValueType = 'String' } }
+            @{ Label = 'MultiString with number'; Extra = @{ ValueExisted = $true; PreviousValue = @('a', 1); PreviousValueType = 'MultiString' } }
+            @{ Label = 'Binary out of byte range'; Extra = @{ ValueExisted = $true; PreviousValue = @(1, 300); PreviousValueType = 'Binary' } }
+            @{ Label = 'Applied not bool'; Extra = @{ Applied = 'true'; ValueExisted = $true; PreviousValue = 5; PreviousValueType = 'DWord' } }
+        )
+        foreach ($c in $cases) {
+            $a = $base.Clone(); foreach ($k in $c.Extra.Keys) { $a[$k] = $c.Extra[$k] }
+            New-SnapshotFile -TweakId 'SyntheticRollback' -Actions @($a)
+            Assert-Equal 'Failed' (Undo-WFSingleTweak -Tweak $syntheticTweak).Result $c.Label
+        }
+        New-SnapshotFile -TweakId 'SyntheticRollback' -Actions @(@{ Index = 2; Path = 'HKCU:\Software\WinForgeTest\Created'; Property = 'Value3'; RevertMode = 'DeleteKeyIfCreated'; Applied = $true })
+        Assert-Equal 'Failed' (Undo-WFSingleTweak -Tweak $syntheticTweak).Result 'KeyExisted missing'
+        Assert-Equal 0 $script:RegistryCalls.Count 'Registry calls'
+    }
+
+    Invoke-Case 'RB-11' 'Snapshot store writable by an untrusted account (BUILTIN\Users) is refused' {
+        $script:RegistryCalls.Clear()
+        New-SnapshotFile -TweakId 'SyntheticRollback' -Actions @(
+            @{ Index = 0; Path = 'HKCU:\Software\WinForgeTest\Allowed'; Property = 'Value1'; RevertMode = 'RestorePrevious'; ValueExisted = $true; PreviousValue = 5; PreviousValueType = 'DWord'; Applied = $true }
+        )
+        Assert-Equal $null (Test-WFSnapshotStoreSecure -Paths @($Script:WF_BackupTweaks)) 'Fixture store starts secure'
+        $usersSid = New-Object System.Security.Principal.SecurityIdentifier('S-1-5-32-545')
+        $rule = New-Object System.Security.AccessControl.FileSystemAccessRule($usersSid, [System.Security.AccessControl.FileSystemRights]::Write, [System.Security.AccessControl.AccessControlType]::Allow)
+        $acl = Get-Acl -LiteralPath $Script:WF_BackupTweaks
+        $acl.AddAccessRule($rule)
+        Set-Acl -LiteralPath $Script:WF_BackupTweaks -AclObject $acl
+        try {
+            $r = Undo-WFSingleTweak -Tweak $syntheticTweak
+            Assert-Equal 'Failed' $r.Result 'Result with Users:Write on store'
+            Assert-True ($r.Reason -match 'deposu') 'Reason names the snapshot store'
+            Assert-Equal 0 $script:RegistryCalls.Count 'Registry calls'
+        }
+        finally {
+            $acl = Get-Acl -LiteralPath $Script:WF_BackupTweaks
+            $null = $acl.RemoveAccessRule($rule)
+            Set-Acl -LiteralPath $Script:WF_BackupTweaks -AclObject $acl
+        }
+        Assert-Equal 'Success' (Undo-WFSingleTweak -Tweak $syntheticTweak).Result 'Secure store accepted again'
+    }
+
+    Invoke-Case 'RB-12' 'Registry parent path is computed without Split-Path (PS 5.1 parameter-set bug)' {
+        Assert-Equal 'HKCU:\Software\A' (Get-WFRegistryParentPath -Path 'HKCU:\Software\A\B') 'Nested key'
+        Assert-Equal 'HKCU:\Software' (Get-WFRegistryParentPath -Path 'HKCU:\Software\A\') 'Trailing backslash'
+        Assert-Equal $null (Get-WFRegistryParentPath -Path 'HKCU:\Software') 'Hive child has no parent key'
+        Assert-Equal $null (Get-WFRegistryParentPath -Path 'HKCU:\') 'Hive root'
+        # Non-existent key under a GUID-shaped parent: exercises the former Split-Path line without any write.
+        $missing = 'HKCU:\Software\WinForgeTest_{0}\{{00000000-0000-0000-0000-000000000000}}\Sub' -f [guid]::NewGuid().ToString('N')
+        $threw = $null
+        try { Remove-WFRegistryKeyTreeReal -Path $missing } catch { $threw = $_.Exception.Message }
+        Assert-Equal $null $threw 'Remove-WFRegistryKeyTree does not throw on PS 5.1/7'
+    }
+
+    # ---- 3. Temp cleanup: root/ancestor checks and handle-bound delete -------------------------
     $tempRoot = Join-Path $workRoot 'temp_root'
     $outside = Join-Path $workRoot 'outside_target'
     $junction = Join-Path $tempRoot 'link_to_outside'
+    $junctionLinks = New-Object System.Collections.Generic.List[string]
 
     function Initialize-TempFixture {
+        Remove-Junction $junction
+        Remove-Item -LiteralPath $tempRoot, $outside -Recurse -Force -ErrorAction SilentlyContinue
         foreach ($d in @($tempRoot, (Join-Path $tempRoot 'sub'), $outside)) { New-Item -ItemType Directory -Path $d -Force | Out-Null }
         $old = (Get-Date).AddDays(-30)
-        foreach ($f in @((Join-Path $tempRoot 'old.txt'), (Join-Path $tempRoot 'sub\old2.txt'), (Join-Path $outside 'victim.txt'))) {
+        foreach ($f in @((Join-Path $tempRoot 'old.txt'), (Join-Path $tempRoot 'sub\old2.txt'), (Join-Path $outside 'victim.txt'), (Join-Path $outside 'old2.txt'))) {
             [System.IO.File]::WriteAllText($f, 'x')
             (Get-Item -LiteralPath $f).LastWriteTime = $old
         }
@@ -237,9 +399,9 @@ try {
 
     Invoke-Case 'TMP-01' 'Junction inside Temp is not followed; old files outside root survive' {
         Initialize-TempFixture
-        $null = & cmd.exe /c mklink /J "$junction" "$outside" 2>&1
-        Assert-True ((Get-Item -LiteralPath $junction -Force).Attributes -band [System.IO.FileAttributes]::ReparsePoint) 'Junction fixture created'
+        New-Junction -Link $junction -Target $outside; $junctionLinks.Add($junction)
         $scan = Get-WFTempCandidateFiles -RootPath $tempRoot -Cutoff (Get-Date).AddDays(-7)
+        Assert-True (-not $scan.RootRejected) 'Plain root accepted'
         Assert-True ($scan.SkippedReparse -ge 1) 'Junction counted as skipped'
         Assert-True (@($scan.Files | Where-Object { $_.FullName -like "$outside*" -or $_.FullName -like "$junction*" }).Count -eq 0) 'No candidate under junction'
 
@@ -251,29 +413,76 @@ try {
         Assert-True (Test-Path -LiteralPath $junction) 'Junction itself left in place'
     }
 
-    Invoke-Case 'TMP-03' 'Pre-delete ancestor check rejects a path that traverses a junction' {
-        Initialize-TempFixture
-        if (-not (Test-Path -LiteralPath $junction)) { $null = & cmd.exe /c mklink /J "$junction" "$outside" 2>&1 }
-        $viaJunction = Join-Path $junction 'victim.txt'
-        Assert-True (Test-Path -LiteralPath $viaJunction) 'Fixture path through junction resolves'
-        Assert-True (-not (Test-WFPathHasNoReparseAncestor -RootPath $tempRoot -FilePath $viaJunction)) 'Path via junction rejected'
-        Assert-True (Test-WFPathHasNoReparseAncestor -RootPath $tempRoot -FilePath (Join-Path $tempRoot 'new.txt')) 'Plain path accepted'
-        Assert-True (-not (Test-WFPathHasNoReparseAncestor -RootPath $tempRoot -FilePath (Join-Path $outside 'victim.txt'))) 'Path outside root rejected'
-    }
-
     Invoke-Case 'TMP-02' 'Temp root that is itself a junction is rejected' {
+        Initialize-TempFixture
         $rootLink = Join-Path $workRoot 'root_link'
-        $null = & cmd.exe /c mklink /J "$rootLink" "$outside" 2>&1
+        New-Junction -Link $rootLink -Target $outside; $junctionLinks.Add($rootLink)
         $scan = Get-WFTempCandidateFiles -RootPath $rootLink -Cutoff (Get-Date).AddDays(-7)
         Assert-True $scan.RootRejected 'Root rejected'
         $null = Clear-WFTempFiles -Targets @([ordered]@{ Label = 'Junction Root'; Path = $rootLink }) 6>$null
         Assert-True (Test-Path -LiteralPath (Join-Path $outside 'victim.txt')) 'Victim behind root junction still exists'
     }
+
+    Invoke-Case 'TMP-03' 'Handle-bound delete rejects a path through a junction and deletes a plain file' {
+        Initialize-TempFixture
+        New-Junction -Link $junction -Target $outside
+        $verified = (Get-WFTempCandidateFiles -RootPath $tempRoot -Cutoff (Get-Date).AddDays(-7)).VerifiedRoot
+        Assert-True ($null -ne $verified) 'Root verified'
+        $viaJunction = Join-Path $junction 'victim.txt'
+        Assert-True (Test-Path -LiteralPath $viaJunction) 'Fixture path through junction resolves'
+        Assert-Equal 'Rejected' (Remove-WFTempFileSafe -VerifiedRoot $verified -FilePath $viaJunction).Status 'Path via junction'
+        Assert-True (Test-Path -LiteralPath (Join-Path $outside 'victim.txt')) 'Victim survives'
+        Assert-Equal 'Rejected' (Remove-WFTempFileSafe -VerifiedRoot $verified -FilePath (Join-Path $outside 'victim.txt')).Status 'Path outside root'
+        Assert-Equal 'Deleted' (Remove-WFTempFileSafe -VerifiedRoot $verified -FilePath (Join-Path $tempRoot 'old.txt')).Status 'Plain file'
+        Assert-True (-not (Test-Path -LiteralPath (Join-Path $tempRoot 'old.txt'))) 'Plain file gone'
+    }
+
+    Invoke-Case 'TMP-04' 'Temp root below an ancestor junction is rejected (ancestor walk)' {
+        Initialize-TempFixture
+        $realParent = Join-Path $workRoot 'real_parent'
+        $child = Join-Path $realParent 'temp_child'
+        New-Item -ItemType Directory -Path $child -Force | Out-Null
+        $survivor = Join-Path $child 'old.txt'
+        [System.IO.File]::WriteAllText($survivor, 'x'); (Get-Item -LiteralPath $survivor).LastWriteTime = (Get-Date).AddDays(-30)
+        $ancLink = Join-Path $workRoot 'anc_link'
+        New-Junction -Link $ancLink -Target $realParent; $junctionLinks.Add($ancLink)
+        $viaAncestor = Join-Path $ancLink 'temp_child'
+        Assert-True ((Get-WFTempCandidateFiles -RootPath $viaAncestor -Cutoff (Get-Date).AddDays(-7)).RootRejected) 'Root via ancestor junction rejected'
+        $null = Clear-WFTempFiles -Targets @([ordered]@{ Label = 'Ancestor Junction'; Path = $viaAncestor }) 6>$null
+        Assert-True (Test-Path -LiteralPath $survivor) 'Nothing deleted through ancestor junction'
+    }
+
+    Invoke-Case 'TMP-05' 'Directory swapped for a junction AFTER the scan cannot redirect the delete (TOCTOU)' {
+        Initialize-TempFixture
+        $scan = Get-WFTempCandidateFiles -RootPath $tempRoot -Cutoff (Get-Date).AddDays(-7)
+        $target = @($scan.Files | Where-Object { $_.Name -eq 'old2.txt' })[0]
+        Assert-True ($null -ne $target) 'sub\old2.txt is a candidate'
+        # Race simulation: replace the scanned 'sub' directory with a junction to a directory outside the root.
+        Remove-Item -LiteralPath (Join-Path $tempRoot 'sub') -Recurse -Force
+        $subLink = Join-Path $tempRoot 'sub'
+        New-Junction -Link $subLink -Target $outside; $junctionLinks.Add($subLink)
+        Assert-True (Test-Path -LiteralPath $target.FullName) 'Stale candidate path now resolves outside the root'
+        Assert-Equal 'Rejected' (Remove-WFTempFileSafe -VerifiedRoot $scan.VerifiedRoot -FilePath $target.FullName).Status 'Swapped path'
+        Assert-True (Test-Path -LiteralPath (Join-Path $outside 'old2.txt')) 'File outside root survives the race'
+        Remove-Junction $subLink
+    }
+
+    Invoke-Case 'TMP-06' 'Read-only old file is deleted through the handle' {
+        Initialize-TempFixture
+        $ro = Join-Path $tempRoot 'readonly.txt'
+        [System.IO.File]::WriteAllText($ro, 'x')
+        (Get-Item -LiteralPath $ro).LastWriteTime = (Get-Date).AddDays(-30)
+        Set-ItemProperty -LiteralPath $ro -Name IsReadOnly -Value $true
+        $verified = (Get-WFTempCandidateFiles -RootPath $tempRoot -Cutoff (Get-Date).AddDays(-7)).VerifiedRoot
+        Assert-Equal 'Deleted' (Remove-WFTempFileSafe -VerifiedRoot $verified -FilePath $ro).Status 'Read-only file'
+        Assert-True (-not (Test-Path -LiteralPath $ro)) 'Read-only file gone'
+    }
 }
 finally {
     # Remove junctions first (rmdir removes the link, not the target), then the work tree.
-    foreach ($j in @((Join-Path $workRoot 'temp_root\link_to_outside'), (Join-Path $workRoot 'root_link'))) {
-        if (Test-Path -LiteralPath $j) { $null = & cmd.exe /c rmdir "$j" 2>&1 }
+    foreach ($j in @((Join-Path $workRoot 'temp_root\link_to_outside'), (Join-Path $workRoot 'temp_root\sub'), (Join-Path $workRoot 'root_link'), (Join-Path $workRoot 'anc_link'))) {
+        $it = Get-Item -LiteralPath $j -Force -ErrorAction SilentlyContinue
+        if ($null -ne $it -and (($it.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0)) { Remove-Junction $j }
     }
     Remove-Item -LiteralPath $workRoot -Recurse -Force -ErrorAction SilentlyContinue
 }

@@ -1,6 +1,6 @@
 # WinForge v2 geliştirme VM’si
 
-Paket, YAVUZ üzerindeki WinForge çalışma ağacını yeni bir Windows 11 x64 VM’ye taşır. Yerel Git geçmişi, indeks, açık dosya değişiklikleri, proje içindeki Codex ve Antigravity yapılandırması ve seçili test kanıtları birlikte aktarılır.
+ye’ye taşır. Yerel Git geçmişi, indeks, açık dosya değişiklikleri, proje içindeki Codex ve Antigravity yapılandırması ve seçili test kanıtları birlikte aktarılır.
 
 Varsayılan geliştirme VM’si **WinForge-Dev01**, **4 vCPU**, **8 GB RAM**, **100 GB dinamik disk**. Hyper-V üzerinde Gen 2, Secure Boot ve vTPM kullanılır. Kabul testleri için ayrılmış `w11` VM’sini ayrı tut. [Windows 11 VM gereksinimleri](https://learn.microsoft.com/windows/whats-new/windows-11-requirements#virtual-machine-support)
 
@@ -27,22 +27,25 @@ WinForge’a yazan agent ve build/test işlemlerini duraklat. **PowerShell 7** o
 $wfKit = 'C:\WinForge-Setup'
 Get-ChildItem -LiteralPath $wfKit -Filter '*.ps1' -File |
     ForEach-Object { Unblock-File -LiteralPath $_.FullName }
-$wfTransfer = & (Join-Path $wfKit 'Move-WinForgeWorkspace.ps1') -Export -Repository 'C:\Dev\active\winforge'
+# Geliştirme VM'si Git geçmişi ister: -IncludeGitHistory açık opt-in'dir (reflog hiçbir zaman aktarılmaz).
+$wfTransfer = & (Join-Path $wfKit 'Move-WinForgeWorkspace.ps1') -Export -Repository 'C:\Dev\active\winforge' -IncludeGitHistory
 $wfTransfer | Format-List
 ```
 
 Güncel host checkout’u `C:\Dev\active\winforge`; `-Repository` verilmezse script eski varsayılan yolu (`C:\Full\Half\WinForge-dev`) kullanır. Çıktıdaki `Archive` ve `ChecksumFile` dosyalarını birlikte taşı ve çıktıdaki `SHA256` değerini ayrı, güvenilir bir kanaldan (ör. not defterine elle) VM tarafına aktar. Script işlem anındaki gerçek HEAD’i alır ve stage edilmiş dosyaları, unstaged değişiklikleri, silinmiş dosyaları ve Git’in ignore etmediği untracked dosyaları kaydeder. Repo içinde bulunan Harness² uyarlaması, agent tanımları ve workflow’lar bu kapsamdadır.
 
-Mevcutsa şu kanıt klasörleri de arşive girer.
+Dışa aktarım, kopyalamadan önce dosya envanterini çıkarır. Bilinen kimlik bilgisi / gizli dosya kalıplarına (`.env`, `.env.*`, `auth.json`, `credentials*`, `.git-credentials`, `.netrc`, `.npmrc`, `id_rsa` vb., `*.key`, `*.pfx`, `*.p12`, `*.pem`, `*.kdbx`, `*.snk`, `*.ppk`, `*.jks`, adında `secret` veya `token` geçen dosyalar) uyan bir yol varsa işlem **durur** ve arşiv oluşmaz. Böyle dosyaları repo dışına taşı veya `.gitignore` ile hariç tut. `TestResults/`, `artifacts/`, `publish/`, `dist/` ve `bin/`/`obj/` çıktıları varsayılan pakete girmez.
+
+Yalnız `-IncludeEvidence` verilirse ve klasör mevcutsa şu kanıt klasörleri arşive girer (`-EvidenceDirectories` ile değiştirilebilir).
 
 - `TestResults/batch3-review-20261204-r2`
 - `TestResults/safe-20261204-164054`
 - `TestResults/safe-20261204-163803`
 - `TestResults/m040a1-operator-package`
 
-Arşiv özel kaynak kodunu, tüm Git geçmişini (objects, refs, reflog), indeksi ve yukarıdaki kanıt klasörlerini içerir; yalnız güvenilir ortamlara taşı. Kapsam dışı: kullanıcı profili, Git remote URL’leri, kimlik bilgisi ayarları, Git hook’ları ve Git’in ignore ettiği build/publish çıktıları. Git kimliği (`user.name` / `user.email`) varsayılan olarak **aktarılmaz**; gerekirse dışa aktarımda `-IncludeGitIdentity` ver.
+Arşiv özel kaynak kodunu içerir; `-IncludeGitHistory` ile ayrıca Git object/ref verisini ve indeksi (reflog `.git/logs` **hiçbir zaman** aktarılmaz), `-IncludeEvidence` ile yukarıdaki kanıt klasörlerini içerir. Yalnız güvenilir ortamlara taşı. Kapsam dışı: kullanıcı profili, Git remote URL’leri, kimlik bilgisi ayarları, Git hook’ları ve Git’in ignore ettiği dosyalar. Git kimliği (`user.name` / `user.email`) varsayılan olarak **aktarılmaz**; gerekirse `-IncludeGitHistory -IncludeGitIdentity` ver.
 
-İçe aktarımda arşivdeki `.git/config` dosyasına güvenilmez: ilk Git çağrısından önce yalnız izin listesindeki ayarlarla yeniden yazılır (`core.fsmonitor`, `hooksPath`, `include`, alias, filtre sürücüleri vb. atılır); `.git` altında yalnız depo verisi (objects, refs, logs, reftable, HEAD, index, packed-refs) kabul edilir, hook veya alternates içeren arşiv reddedilir. Yanındaki `.sha256` dosyası yalnız bozulmayı yakalar, kaynağı doğrulamaz; bu yüzden içe aktarımda `-ExpectedArchiveSha256` ile bağımsız kanaldan gelen değeri ver.
+İçe aktarımda `-ExpectedArchiveSha256` **zorunludur**: dışa aktarım çıktısındaki `SHA256` değerini bağımsız bir kanaldan ver (yanındaki `.sha256` dosyası yalnız bozulmayı yakalar). Hash doğrulaması ve ZIP okuması aynı açık dosya üzerinden yapılır. ZIP girdileri Windows kurallarıyla doğrulanır (büyük/küçük harf duyarsız, `\` ve `/` ayırıcı, kök/sürücü yolu, `..`, `:` (ADS), sonu nokta/boşluk ile biten veya 8.3 kısa adlı segment, aygıt adları reddedilir) ve manifest ile **birebir** eşleşmelidir. Arşivdeki `.git/config` dosyasına güvenilmez: ilk Git çağrısından önce izin listesiyle yeniden yazılır (`core.fsmonitor`, `hooksPath`, `include`, alias, filtre sürücüleri vb. atılır); `.git` altında yalnız depo verisi (objects, refs, reftable, HEAD, index, packed-refs) kabul edilir, hook, alternates veya reflog içeren arşiv reddedilir.
 
 ### Arşivi ve kurulum scriptlerini VM’ye kopyala
 

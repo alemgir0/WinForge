@@ -25,6 +25,9 @@ if ($ExpectedComputerName -and $env:COMPUTERNAME -ine $ExpectedComputerName) {
 $repo = [IO.Path]::GetFullPath($Repository)
 $solution = Join-Path $repo 'WinForge.slnx'
 if ($ArchivePath) {
+    if (-not $ExpectedArchiveSha256) {
+        throw '-ArchivePath ile -ExpectedArchiveSha256 zorunlu: dışa aktarım çıktısındaki SHA256 değerini bağımsız bir kanaldan ver.'
+    }
     $ArchivePath = (Get-Item -LiteralPath $ArchivePath).FullName
     if (-not (Test-Path -LiteralPath "$ArchivePath.sha256" -PathType Leaf)) {
         throw "Arşivin SHA-256 dosyası eksik: $ArchivePath.sha256"
@@ -95,8 +98,8 @@ if (-not ($git -and $node -and $npm -and $python -and (Test-Path -LiteralPath $p
 
 if ($ArchivePath) {
     $mover = Join-Path $PSScriptRoot 'Move-WinForgeWorkspace.ps1'
-    $moverArgs = @('-NoProfile', '-File', $mover, '-Import', '-ArchivePath', $ArchivePath, '-Repository', $repo)
-    if ($ExpectedArchiveSha256) { $moverArgs += @('-ExpectedArchiveSha256', $ExpectedArchiveSha256) }
+    $moverArgs = @('-NoProfile', '-NonInteractive', '-File', $mover, '-Import', '-ArchivePath', $ArchivePath, '-Repository', $repo,
+        '-ExpectedArchiveSha256', $ExpectedArchiveSha256)
     & $pwsh @moverArgs
     if ($LASTEXITCODE -ne 0) { throw "Workspace aktarımı başarısız: $LASTEXITCODE" }
 }

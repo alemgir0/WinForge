@@ -10,7 +10,8 @@
                          architecture checks, PowerShell AST syntax check, UI acceptance harness MOCK self-test
                          (tests/Test-UIAcceptanceHarness.ps1), v1 hardening tests (tests/Test-V1Hardening.ps1),
                          changed-file hygiene check.
-      - SecurityRelease: FullSafe + gitleaks allowlist negative control (tests/Test-GitleaksScope.ps1),
+      - SecurityRelease: FullSafe + secret-scan scope negative control (tests/Test-GitleaksScope.ps1),
+                         dev-VM workspace transfer tests (tests/Test-WorkspaceTransfer.ps1, PowerShell 7),
                          NuGet vulnerability audit, secret scan (gitleaks REQUIRED: missing = BLOCKED),
                          security classification, and release integrity summary (via scripts/security-audit.ps1).
 
@@ -180,6 +181,17 @@ function Invoke-GitleaksScopeTest {
     }
 }
 
+function Invoke-WorkspaceTransferTests {
+    # Dev-VM workspace transfer kit (scripts/vm-setup/Move-WinForgeWorkspace.ps1 requires PowerShell 7).
+    Write-Host '==> Running workspace transfer tests (PowerShell 7)...' -ForegroundColor Cyan
+    $pwshCmd = Get-Command pwsh -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($null -eq $pwshCmd) { throw 'Workspace transfer tests BLOCKED: pwsh (PowerShell 7) not found on PATH.' }
+    & $pwshCmd.Source -NoProfile -NonInteractive -File (Join-Path $repoRoot 'tests\Test-WorkspaceTransfer.ps1')
+    if ($LASTEXITCODE -ne 0) {
+        throw "Workspace transfer tests failed or were blocked (exit code $LASTEXITCODE)."
+    }
+}
+
 function Invoke-V1HardeningTests {
     # Frozen-legacy v1 regression tests (no registry writes, Temp fixtures only).
     Write-Host '==> Running v1 hardening tests...' -ForegroundColor Cyan
@@ -298,6 +310,7 @@ switch ($Level) {
         Test-GitDiffHygiene
 
         Invoke-GitleaksScopeTest
+        Invoke-WorkspaceTransferTests
         & $securityAuditScript -SkipRestore:$SkipRestore.IsPresent -RequireGitleaks
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     }

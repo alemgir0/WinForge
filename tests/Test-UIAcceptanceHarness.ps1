@@ -1,4 +1,4 @@
-﻿#Requires -Version 5.1
+#Requires -Version 5.1
 <#
 .SYNOPSIS
     Zero-dependency deterministic self-test suite for WinForge v2 G6 UI Acceptance Harness (Slices A + B).
@@ -170,6 +170,7 @@ $script:TestResults = New-Object 'System.Collections.Generic.List[object]'
 $script:NcResults = New-Object 'System.Collections.Generic.List[object]'
 $script:PrimitiveResults = New-Object 'System.Collections.Generic.List[object]'
 $script:AppsAdapterResults = New-Object 'System.Collections.Generic.List[object]'
+$script:PrivacyResults = New-Object 'System.Collections.Generic.List[object]'
 
 function Assert-True {
     param([bool]$Condition, [string]$Message)
@@ -241,6 +242,7 @@ function Invoke-TestCase {
     if ($Category -eq 'Matrix') { $script:TestResults.Add($rec) }
     elseif ($Category -eq 'NegativeControl') { $script:NcResults.Add($rec) }
     elseif ($Category -eq 'AppsAdapter') { $script:AppsAdapterResults.Add($rec) }
+    elseif ($Category -eq 'Privacy') { $script:PrivacyResults.Add($rec) }
     else { $script:PrimitiveResults.Add($rec) }
 
     $tag = if ($passed) { '[PASS]' } else { '[FAIL]' }
@@ -399,14 +401,12 @@ function New-MockWindowSnapshot {
     }
 }
 
-# Mock transport closures (.GetNewClosure()) resolve commands from the global scope. Publish this helper there so the
-# harness behaves the same under `-File`, `& <script>` and PS Direct `Invoke-Command -FilePath`; removed before exit.
-Set-Item -Path 'function:global:New-MockWindowSnapshot' -Value ${function:New-MockWindowSnapshot}
-
 function New-BaseMockTransport {
     param(
         [hashtable]$Overrides = @{}
     )
+    # Captured as a local so the .GetNewClosure() mock transports below resolve it under -File, & <script> and PS Direct.
+    $newMockWindowSnapshot = ${function:New-MockWindowSnapshot}
 
     $counters = @{
         AppStartCount       = 0
@@ -511,7 +511,7 @@ function New-BaseMockTransport {
         GetWindowGeometry          = {
             param([object]$Anchor)
             $metrics.TotalMockTransportCalls++
-            return (New-MockWindowSnapshot -Width $state.CurrentWidth -Height $state.CurrentHeight -WindowState $state.WindowState)
+            return (& $newMockWindowSnapshot -Width $state.CurrentWidth -Height $state.CurrentHeight -WindowState $state.WindowState)
         }.GetNewClosure()
         SetWindowBounds            = {
             param([object]$Anchor, [int]$X, [int]$Y, [int]$W, [int]$H, [bool]$Max)
@@ -580,6 +580,8 @@ function New-AppsAdapterMockTransport {
     param(
         [hashtable]$Faults = @{}
     )
+    # Captured as a local so the .GetNewClosure() mock transports below resolve it under -File, & <script> and PS Direct.
+    $newMockWindowSnapshot = ${function:New-MockWindowSnapshot}
 
     $base = New-BaseMockTransport
     $metrics = $script:HarnessMetrics
@@ -641,9 +643,9 @@ function New-AppsAdapterMockTransport {
         param([object]$Anchor)
         $metrics.TotalMockTransportCalls++
         if ($Faults.ContainsKey('DpiUncertainOnResize') -and [bool]$Faults['DpiUncertainOnResize'] -and $appsCounters.ResizeCallCount -ge 1) {
-            return (New-MockWindowSnapshot -Width $appsState.CurrentWidth -Height $appsState.CurrentHeight -WindowState $appsState.WindowState -Dpi 0 -TargetAwareness 'Unaware')
+            return (& $newMockWindowSnapshot -Width $appsState.CurrentWidth -Height $appsState.CurrentHeight -WindowState $appsState.WindowState -Dpi 0 -TargetAwareness 'Unaware')
         }
-        return (New-MockWindowSnapshot -Width $appsState.CurrentWidth -Height $appsState.CurrentHeight -WindowState $appsState.WindowState)
+        return (& $newMockWindowSnapshot -Width $appsState.CurrentWidth -Height $appsState.CurrentHeight -WindowState $appsState.WindowState)
     }.GetNewClosure()
 
     $base.SetWindowBounds = {
@@ -680,14 +682,14 @@ function New-AppsAdapterMockTransport {
             return [PSCustomObject]@{
                 MainWindowEnabled  = $false
                 ConsentExeDetected = $false
-                Dialogs            = @((New-MockWindowSnapshot -ClassName '#32770' -WindowText 'Unexpected Rogue Dialog' -Hwnd ([IntPtr]0x6060) -OwnerHwnd $Anchor.MainHwnd -ProcessId $Anchor.Pid))
+                Dialogs            = @((& $newMockWindowSnapshot -ClassName '#32770' -WindowText 'Unexpected Rogue Dialog' -Hwnd ([IntPtr]0x6060) -OwnerHwnd $Anchor.MainHwnd -ProcessId $Anchor.Pid))
             }
         }
         if ($appsState.ModalOpen) {
             return [PSCustomObject]@{
                 MainWindowEnabled  = $false
                 ConsentExeDetected = $false
-                Dialogs            = @((New-MockWindowSnapshot -ClassName '#32770' -WindowText 'Import Offline Application Inventory' -Hwnd ([IntPtr]0x4004) -OwnerHwnd $Anchor.MainHwnd -ProcessId $Anchor.Pid))
+                Dialogs            = @((& $newMockWindowSnapshot -ClassName '#32770' -WindowText 'Import Offline Application Inventory' -Hwnd ([IntPtr]0x4004) -OwnerHwnd $Anchor.MainHwnd -ProcessId $Anchor.Pid))
             }
         }
         return [PSCustomObject]@{ MainWindowEnabled = $true; Dialogs = @(); ConsentExeDetected = $false }
@@ -1197,6 +1199,8 @@ Invoke-TestCase -Id 'M-09' -Name '#9 Elevated or non-Medium integrity process ->
 }
 
 Invoke-TestCase -Id 'M-10' -Name '#10 Unexpected modal / UAC consent.exe -> GLOBAL_SAFETY_ABORT (10), zero dismiss keys' -Category 'Matrix' -Body {
+    # Captured as a local so the .GetNewClosure() mock transports below resolve it under -File, & <script> and PS Direct.
+    $newMockWindowSnapshot = ${function:New-MockWindowSnapshot}
     $ws = New-SyntheticBuildWorkspace -Tag 'm10'
     $tr = New-BaseMockTransport -Overrides @{
         InspectModalState = {
@@ -1264,13 +1268,13 @@ Invoke-TestCase -Id 'M-10' -Name '#10 Unexpected modal / UAC consent.exe -> GLOB
             if ($st10.Step -eq 2) {
                 return [PSCustomObject]@{
                     MainWindowEnabled  = $false; ConsentExeDetected = $false
-                    Dialogs            = @((New-MockWindowSnapshot -ClassName '#32770' -WindowText 'Import Offline Application Inventory' -Hwnd ([IntPtr]0x4100) -OwnerHwnd $Anchor.MainHwnd -ProcessId $Anchor.Pid))
+                    Dialogs            = @((& $newMockWindowSnapshot -ClassName '#32770' -WindowText 'Import Offline Application Inventory' -Hwnd ([IntPtr]0x4100) -OwnerHwnd $Anchor.MainHwnd -ProcessId $Anchor.Pid))
                 }
             }
             # During AwaitingDialogClose, a DIFFERENT unexpected dialog appears!
             return [PSCustomObject]@{
                 MainWindowEnabled  = $false; ConsentExeDetected = $false
-                Dialogs            = @((New-MockWindowSnapshot -ClassName '#32770' -WindowText 'Unexpected Error Dialog' -Hwnd ([IntPtr]0x4999) -OwnerHwnd $Anchor.MainHwnd -ProcessId $Anchor.Pid))
+                Dialogs            = @((& $newMockWindowSnapshot -ClassName '#32770' -WindowText 'Unexpected Error Dialog' -Hwnd ([IntPtr]0x4999) -OwnerHwnd $Anchor.MainHwnd -ProcessId $Anchor.Pid))
             }
         }.GetNewClosure()
         InvokeWinApp = {
@@ -1306,6 +1310,8 @@ Invoke-TestCase -Id 'M-10' -Name '#10 Unexpected modal / UAC consent.exe -> GLOB
 }
 
 Invoke-TestCase -Id 'M-12' -Name '#12 Wrong modal owner (GW_OWNER != mainHwnd / foreign PID) -> GLOBAL_SAFETY_ABORT (10)' -Category 'Matrix' -Body {
+    # Captured as a local so the .GetNewClosure() mock transports below resolve it under -File, & <script> and PS Direct.
+    $newMockWindowSnapshot = ${function:New-MockWindowSnapshot}
     $ws = New-SyntheticBuildWorkspace -Tag 'm12'
     $fixPath = Join-Path $ws.BaseDir 'synthetic-inventory.json'
     [System.IO.File]::WriteAllText($fixPath, '{"schemaVersion":1,"applications":[]}')
@@ -1323,7 +1329,7 @@ Invoke-TestCase -Id 'M-12' -Name '#12 Wrong modal owner (GW_OWNER != mainHwnd / 
             return [PSCustomObject]@{
                 MainWindowEnabled  = $false
                 ConsentExeDetected = $false
-                Dialogs            = @((New-MockWindowSnapshot -ClassName '#32770' -WindowText 'Import Offline Application Inventory' -Hwnd ([IntPtr]0x3003) -OwnerHwnd ([IntPtr]0x9999) -ProcessId 5000))
+                Dialogs            = @((& $newMockWindowSnapshot -ClassName '#32770' -WindowText 'Import Offline Application Inventory' -Hwnd ([IntPtr]0x3003) -OwnerHwnd ([IntPtr]0x9999) -ProcessId 5000))
             }
         }.GetNewClosure()
     }
@@ -1877,6 +1883,8 @@ Invoke-TestCase -Id 'M-29' -Name '#29 H01 Build receipt generation -> clean pass
 # ----------------------------------------------------------------------------
 
 Invoke-TestCase -Id 'PRIM-B1' -Name 'Engine Primitive for Slice B #1/#5/#6/#11 (DeploymentGate disabled/enabled + SafeModalImport + CAPTURED->REVIEW_REQUIRED)' -Category 'Primitive' -Body {
+    # Captured as a local so the .GetNewClosure() mock transports below resolve it under -File, & <script> and PS Direct.
+    $newMockWindowSnapshot = ${function:New-MockWindowSnapshot}
     $ws = New-SyntheticBuildWorkspace -Tag 'primB'
     $fixPath = Join-Path $ws.BaseDir 'synthetic-inventory.json'
     [System.IO.File]::WriteAllText($fixPath, '{"schemaVersion":1,"applications":[{"displayName":"SyntheticApp"}]}')
@@ -1955,7 +1963,7 @@ Invoke-TestCase -Id 'PRIM-B1' -Name 'Engine Primitive for Slice B #1/#5/#6/#11 (
             return [PSCustomObject]@{
                 MainWindowEnabled  = $false
                 ConsentExeDetected = $false
-                Dialogs            = @((New-MockWindowSnapshot -ClassName '#32770' -WindowText 'Import Offline Application Inventory' -Hwnd ([IntPtr]0x4004) -OwnerHwnd $Anchor.MainHwnd -ProcessId $Anchor.Pid))
+                Dialogs            = @((& $newMockWindowSnapshot -ClassName '#32770' -WindowText 'Import Offline Application Inventory' -Hwnd ([IntPtr]0x4004) -OwnerHwnd $Anchor.MainHwnd -ProcessId $Anchor.Pid))
             }
         }.GetNewClosure()
         InvokeWinApp = {
@@ -1988,6 +1996,38 @@ Invoke-TestCase -Id 'PRIM-B1' -Name 'Engine Primitive for Slice B #1/#5/#6/#11 (
         }
     }
     Assert-Equal 0 $res11.ExitCode 'Modal state machine primitive exits 0'
+}
+
+Invoke-TestCase -Id 'PRIV-01' -Name 'H02 redaction/leak-check parity for User/UserName field casing (en-US + tr-TR)' -Category 'Privacy' -Body {
+    $originalCulture = [System.Threading.Thread]::CurrentThread.CurrentCulture
+    try {
+        foreach ($cultureName in @('en-US', 'tr-TR')) {
+            [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::GetCultureInfo($cultureName)
+            $samples = @(
+                @{ Raw = '  "User": "alice.k",'; Secret = 'alice.k' }
+                @{ Raw = '  "UserName":  "bob.k"'; Secret = 'bob.k' }
+                @{ Raw = '"USERNAME": "carol.k", "x": 1'; Secret = 'carol.k' }
+                @{ Raw = '"user": "dave.k"'; Secret = 'dave.k' }
+                @{ Raw = 'User=erin.k'; Secret = 'erin.k' }
+                @{ Raw = 'UserName: frank.k'; Secret = 'frank.k' }
+                @{ Raw = ('USER=' + [char]0x0130 + 'smail.k'); Secret = ([char]0x0130 + 'smail.k') }
+            )
+            foreach ($s in $samples) {
+                $san = & $mod { param($t) ConvertTo-SanitizedEvidenceText -InputText $t -MachineNameOverride 'SYNTHHOST01' -DnsHostNameOverride 'SYNTHHOST01' } $s.Raw
+                Assert-True (-not $san.Contains($s.Secret)) "[$cultureName] value removed from: $($s.Raw)"
+                Assert-True ($san.Contains('[REDACTED_USER]')) "[$cultureName] user placeholder present for: $($s.Raw)"
+                $chk = & $mod { param($t) Test-EvidenceTextForLeaks -Text $t } $san
+                Assert-True $chk.IsClean ("[$cultureName] masked text is not a leak: $san -> " + (@($chk.Findings) -join ','))
+            }
+            foreach ($leak in @('"User": "alice.k",', '"UserName": "[REDACTED_USER] bob.k"', '"User": "[redacted_user]"', 'UserName=frank.k', 'User=[REDACTED_USER]x')) {
+                $chk = & $mod { param($t) Test-EvidenceTextForLeaks -Text $t } $leak
+                Assert-True (-not $chk.IsClean) "[$cultureName] real or tampered value is still a leak: $leak"
+            }
+        }
+    }
+    finally {
+        [System.Threading.Thread]::CurrentThread.CurrentCulture = $originalCulture
+    }
 }
 
 Invoke-TestCase -Id 'PRIM-E1' -Name 'Engine Primitive for Deferred #22/#25/#26 (Multi-module error isolation + abort halts)' -Category 'Primitive' -Body {
@@ -2169,6 +2209,8 @@ Invoke-TestCase -Id 'NC-03' -Name 'NC-03 (SA02 + FA-DENY-01): Logs navigation BL
 }
 
 Invoke-TestCase -Id 'NC-04' -Name 'NC-04 (SA03): Unverified invoke semantics, omitted --action, select/resize, ComboBox, plain-text selectors blocked pre-transport' -Category 'NegativeControl' -Body {
+    # Captured as a local so the .GetNewClosure() mock transports below resolve it under -File, & <script> and PS Direct.
+    $newMockWindowSnapshot = ${function:New-MockWindowSnapshot}
     $ws = New-SyntheticBuildWorkspace -Tag 'nc04'
     $tr = New-BaseMockTransport
     $res = Invoke-InternalCampaign -Params @{
@@ -2236,7 +2278,7 @@ Invoke-TestCase -Id 'NC-04' -Name 'NC-04 (SA03): Unverified invoke semantics, om
             }
             return [PSCustomObject]@{
                 MainWindowEnabled  = $false; ConsentExeDetected = $false
-                Dialogs            = @((New-MockWindowSnapshot -ClassName '#32770' -WindowText 'Surprise Modal' -Hwnd ([IntPtr]0x5050) -OwnerHwnd $Anchor.MainHwnd))
+                Dialogs            = @((& $newMockWindowSnapshot -ClassName '#32770' -WindowText 'Surprise Modal' -Hwnd ([IntPtr]0x5050) -OwnerHwnd $Anchor.MainHwnd))
             }
         }.GetNewClosure()
     }
@@ -3352,7 +3394,24 @@ finally {
 # ============================================================================
 # SUMMARY REPORT: 29-CASE MATRIX + 12 NEGATIVE CONTROLS + SLICE B + TRIPWIRES
 # ============================================================================
-$allExecuted = @($script:TestResults.ToArray()) + @($script:NcResults.ToArray()) + @($script:PrimitiveResults.ToArray()) + @($script:AppsAdapterResults.ToArray())
+$allExecuted = @($script:TestResults.ToArray()) + @($script:NcResults.ToArray()) + @($script:PrimitiveResults.ToArray()) + @($script:AppsAdapterResults.ToArray()) + @($script:PrivacyResults.ToArray())
+
+# Fail closed unless EVERY expected case id ran exactly once and passed (a skipped or renamed case must not exit 0).
+$expectedCaseIds = @(
+    'M-01', 'M-02', 'M-03', 'M-04', 'M-05', 'M-06', 'M-07', 'M-08', 'M-09', 'M-10', 'M-11', 'M-12', 'M-13',
+    'M-14', 'M-15', 'M-16', 'M-17', 'M-18', 'M-19', 'M-20', 'M-21', 'M-23', 'M-24', 'M-27', 'M-28', 'M-29',
+    'NC-01', 'NC-02', 'NC-03', 'NC-04', 'NC-05', 'NC-06', 'NC-07', 'NC-08', 'NC-09', 'NC-10', 'NC-11', 'NC-12',
+    'PRIM-B1', 'PRIM-E1',
+    'APP-R01', 'APP-R02', 'APP-R03', 'APP-R04', 'APP-R05', 'APP-R06', 'APP-R07', 'APP-R08', 'APP-R09', 'APP-R10',
+    'APP-R11', 'APP-R12', 'REV-01', 'REV-02', 'REV-03', 'REV-04',
+    'PRIV-01'
+)
+$missingCaseIds = New-Object 'System.Collections.Generic.List[string]'
+foreach ($expectedId in $expectedCaseIds) {
+    $hits = @($allExecuted | Where-Object { [string]::Equals([string]$_.Id, $expectedId, [System.StringComparison]::Ordinal) })
+    if ($hits.Count -ne 1 -or $hits[0].Status -ne 'PASS') { $missingCaseIds.Add($expectedId) }
+}
+$unexpectedCaseIds = @($allExecuted | Where-Object { $expectedCaseIds -cnotcontains [string]$_.Id } | ForEach-Object { [string]$_.Id })
 $passedAll = @($allExecuted | Where-Object { $_.Status -eq 'PASS' }).Count
 $failedAll = @($allExecuted | Where-Object { $_.Status -eq 'FAIL' }).Count
 $matrixPassed = @($script:TestResults.ToArray() | Where-Object { $_.Status -eq 'PASS' }).Count
@@ -3377,6 +3436,8 @@ Write-Host ("MATRIX (29 TOTAL)      : Implemented/Executed=26 | Passed={0} | Fai
 Write-Host ("SA01-SA09 NEG CONTROLS : Implemented/Executed=12 | Passed={0} | Failed={1}" -f $ncPassed, $ncFailed)
 Write-Host ("ENGINE PRIMITIVES (B/E): Implemented/Executed={0} | Passed={1} | Failed={2}" -f $script:PrimitiveResults.Count, @($script:PrimitiveResults.ToArray() | Where-Object { $_.Status -eq 'PASS' }).Count, @($script:PrimitiveResults.ToArray() | Where-Object { $_.Status -eq 'FAIL' }).Count)
 Write-Host ("SLICE B APPS & REV REG : Implemented/Executed={0} | Passed={1} | Failed={2}" -f $script:AppsAdapterResults.Count, $appsAdapterPassed, $appsAdapterFailed)
+Write-Host ("PRIVACY (H02)          : Implemented/Executed={0} | Passed={1} | Failed={2}" -f $script:PrivacyResults.Count, @($script:PrivacyResults.ToArray() | Where-Object { $_.Status -eq 'PASS' }).Count, @($script:PrivacyResults.ToArray() | Where-Object { $_.Status -eq 'FAIL' }).Count)
+Write-Host ("EXPECTED CASE IDS      : Expected={0} | MissingOrNotPassed={1} | Unexpected={2}" -f $expectedCaseIds.Count, $missingCaseIds.Count, $unexpectedCaseIds.Count)
 Write-Host ("TOTAL EXECUTED         : {0} | Passed={1} | Failed={2}" -f $allExecuted.Count, $passedAll, $failedAll)
 Write-Host ("TRIPWIRE ATTESTATION   : LiveTransport={0} | LiveWinApp={1} | LiveWinForge={2} | MockCalls={3}" -f $finalTripwires.LiveTransport, $finalTripwires.LiveWinApp, $finalTripwires.LiveWinForge, $script:HarnessMetrics.TotalMockTransportCalls)
 Write-Host '=========================================================================='
@@ -3415,16 +3476,17 @@ foreach ($ar in $script:AppsAdapterResults) {
 }
 
 if ($failedAll -gt 0 -or $allExecuted.Count -eq 0 -or $matrixPassed -ne 26 -or $ncPassed -ne 12 -or
+    $missingCaseIds.Count -gt 0 -or $unexpectedCaseIds.Count -gt 0 -or $allExecuted.Count -ne $expectedCaseIds.Count -or
     $appsAdapterPassed -ne $script:AppsAdapterResults.Count -or $script:AppsAdapterResults.Count -lt 16 -or
     $finalTripwires.LiveTransport -ne 0 -or $finalTripwires.LiveWinApp -ne 0 -or $finalTripwires.LiveWinForge -ne 0 -or
     $script:HarnessMetrics.TotalMockTransportCalls -le 0) {
     Write-Host ''
+    if ($missingCaseIds.Count -gt 0) { Write-Host ("MISSING/NOT PASSED CASE IDS: {0}" -f ($missingCaseIds -join ', ')) }
+    if ($unexpectedCaseIds.Count -gt 0) { Write-Host ("UNEXPECTED CASE IDS: {0}" -f ($unexpectedCaseIds -join ', ')) }
     Write-Host 'SELF-TEST VERDICT: FAILED (FAIL-CLOSED EXIT 1)'
-    Remove-Item -Path 'function:global:New-MockWindowSnapshot' -ErrorAction SilentlyContinue
     exit 1
 }
 
 Write-Host ''
 Write-Host ("SELF-TEST VERDICT: PASSED ({0})" -f $runtimeBanner)
-Remove-Item -Path 'function:global:New-MockWindowSnapshot' -ErrorAction SilentlyContinue
 exit 0

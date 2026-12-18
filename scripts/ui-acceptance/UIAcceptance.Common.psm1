@@ -2054,6 +2054,13 @@ $script:UserAndExtendedPiiRegexes = @(
     @{ Regex = (New-Object System.Text.RegularExpressions.Regex('\b(?:(?:25[0-5]|2[0-4][0-9]|1?[0-9]{1,2})\.){3}(?:25[0-5]|2[0-4][0-9]|1?[0-9]{1,2})\b', $script:RedactorCaseSensitiveOptions, $script:RedactorTimeout)); Replacement = '[REDACTED_IPV4]' }
 )
 
+# Exact redaction placeholders accepted by Test-EvidenceTextForLeaks. Field names are matched case-insensitively and
+# culture-invariantly (the redactor keeps the original field-name casing, e.g. "UserName"); the placeholder itself
+# must match exactly (case-sensitive), so partial or re-cased masks are still reported as leaks.
+$script:LeakPlaceholderOptions = [System.Text.RegularExpressions.RegexOptions]::CultureInvariant
+$script:LeakSecretPlaceholderRegex = New-Object System.Text.RegularExpressions.Regex('^("[A-Za-z0-9_-]+"\s*:\s*"\[REDACTED\]"|[A-Za-z0-9_-]+\s*[:=]\s*\[REDACTED\]|Bearer\s+\[REDACTED\])$', $script:LeakPlaceholderOptions, $script:RedactorTimeout)
+$script:LeakPiiPlaceholderRegex = New-Object System.Text.RegularExpressions.Regex('^([A-Za-z]:(\\\\|[\\/])Users(\\\\|[\\/])\[REDACTED\]|"(?i:username|user)"\s*:\s*"\[REDACTED_USER\]"|(?i:username|user)\s*[:=]\s*\[REDACTED_USER\])$', $script:LeakPlaceholderOptions, $script:RedactorTimeout)
+
 function ConvertTo-SanitizedEvidenceText {
     param(
         [AllowEmptyString()][AllowNull()][string]$InputText,
@@ -2188,7 +2195,7 @@ function Test-EvidenceTextForLeaks {
             foreach ($m in $entry.Regex.Matches($Text)) {
                 $val = $m.Value
                 # Skip only exact redaction placeholders; never skip attacker-crafted partial strings
-                if ($val -cmatch '^("[A-Za-z0-9_-]+"\s*:\s*"\[REDACTED\]"|[A-Za-z0-9_-]+\s*[:=]\s*\[REDACTED\]|Bearer\s+\[REDACTED\])$') {
+                if ($script:LeakSecretPlaceholderRegex.IsMatch($val)) {
                     continue
                 }
                 $findings.Add("SECRET_PATTERN:$($entry.Replacement)")
@@ -2198,7 +2205,7 @@ function Test-EvidenceTextForLeaks {
         foreach ($entry in $script:UserAndExtendedPiiRegexes) {
             foreach ($m in $entry.Regex.Matches($Text)) {
                 $val = $m.Value
-                if ($val -cmatch '^([A-Za-z]:(\\\\|[\\/])Users(\\\\|[\\/])\[REDACTED\]|"(username|user)"\s*:\s*"\[REDACTED_USER\]"|(username|user)\s*[:=]\s*\[REDACTED_USER\])$') {
+                if ($script:LeakPiiPlaceholderRegex.IsMatch($val)) {
                     continue
                 }
                 $findings.Add("PII_PATTERN:$($entry.Replacement)")

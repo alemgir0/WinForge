@@ -17,51 +17,105 @@ Set-StrictMode -Version 2.0
 # ================================================================
 
 function Initialize-WFSafeTempDelete {
-    # Handle-bound silme yardimcisi (PS 5.1 Add-Type/C# 5 ve PS 7 uyumlu). Tek seferlik derlenir.
-    if ($null -ne ('WinForge.V1.SafeTempDelete' -as [type])) { return }
+    # Handle-bound Temp temizlik yardimcisi (PS 5.1 Add-Type/C# 5 ve PS 7 uyumlu). Tek seferlik derlenir.
+    if ($null -ne ('WinForge.V1.SafeTempTree' -as [type])) { return }
     Add-Type -TypeDefinition @'
 using System;
-using System.ComponentModel;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
 
 namespace WinForge.V1
 {
-    public static class SafeTempDelete
+    public sealed class TempCleanResult
+    {
+        public bool RootRejected;
+        public string RootReason = "";
+        public int Deleted;
+        public long FreedBytes;
+        public int Rejected;
+        public int Errors;
+        public int SkippedReparse;
+        public int SkippedDirectories;
+        public List<string> Messages = new List<string>();
+        internal void Note(string m) { if (Messages.Count < 200) Messages.Add(m); }
+    }
+
+    // Kapsam metin onekine degil handle zincirine baglidir:
+    //  - Kok, FILE_SHARE_DELETE OLMADAN acilir ve tum islem boyunca acik tutulur (yeniden adlandirilamaz/silinemez);
+    //    kok handle'inin gercek yolu sozcuksel uzun yola esit olmali (kok veya ust dizinlerde reparse yok).
+    //  - Dizin icerigi handle uzerinden listelenir; her alt dizin/dosya UST DIZIN HANDLE'INA GORE (NtCreateFile
+    //    RootDirectory) FILE_OPEN_REPARSE_POINT ile acilir. Alt dizin handle'lari da FILE_SHARE_DELETE olmadan acik
+    //    tutulur. Reparse point'ler izlenmez; hacim seri numarasi kokunkiyle ayni olmali.
+    //  - Silme, dogrulanan ayni dosya handle'i ile yapilir (SetFileInformationByHandle).
+    public static class SafeTempTree
     {
         const uint DELETE = 0x00010000;
+        const uint SYNCHRONIZE = 0x00100000;
+        const uint FILE_LIST_DIRECTORY = 0x0001;
         const uint FILE_READ_ATTRIBUTES = 0x0080;
-        const uint SHARE_ALL = 0x7;
+        const uint FILE_SHARE_READ = 0x1, FILE_SHARE_WRITE = 0x2, FILE_SHARE_DELETE = 0x4;
         const uint OPEN_EXISTING = 3;
         const uint FILE_FLAG_BACKUP_SEMANTICS = 0x02000000;
         const uint FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000;
         const uint FILE_ATTRIBUTE_DIRECTORY = 0x10;
         const uint FILE_ATTRIBUTE_REPARSE_POINT = 0x400;
-        const int FileAttributeTagInfo = 9;
+        const uint FILE_OPEN = 1;
+        const uint FILE_DIRECTORY_FILE = 0x1;
+        const uint FILE_SYNCHRONOUS_IO_NONALERT = 0x20;
+        const uint FILE_NON_DIRECTORY_FILE = 0x40;
+        const uint FILE_OPEN_REPARSE_POINT = 0x00200000;
         const int FileDispositionInfo = 4;
+        const int FileFullDirectoryInfo = 14;
+        const int FileFullDirectoryRestartInfo = 15;
         const int FileDispositionInfoEx = 21;
         const uint FILE_DISPOSITION_FLAG_DELETE = 0x1;
         const uint FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE = 0x10;
+        const int ERROR_NO_MORE_FILES = 18;
         const int ERROR_INVALID_PARAMETER = 87;
+        const int MaxDepth = 64;
 
         [StructLayout(LayoutKind.Sequential)]
-        struct FILE_ATTRIBUTE_TAG_INFO { public uint FileAttributes; public uint ReparseTag; }
+        struct BY_HANDLE_FILE_INFORMATION
+        {
+            public uint FileAttributes;
+            public uint CreationLow, CreationHigh, AccessLow, AccessHigh, WriteLow, WriteHigh;
+            public uint VolumeSerialNumber, FileSizeHigh, FileSizeLow, NumberOfLinks, FileIndexHigh, FileIndexLow;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct UNICODE_STRING { public ushort Length; public ushort MaximumLength; public IntPtr Buffer; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct OBJECT_ATTRIBUTES
+        {
+            public int Length; public IntPtr RootDirectory; public IntPtr ObjectName; public uint Attributes;
+            public IntPtr SecurityDescriptor; public IntPtr SecurityQualityOfService;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct IO_STATUS_BLOCK { public IntPtr Status; public IntPtr Information; }
+
+        struct Entry { public string Name; public uint Attributes; public long LastWrite; }
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr sa, uint disposition, uint flags, IntPtr template);
-
         [DllImport("kernel32.dll", SetLastError = true)]
-        static extern bool GetFileInformationByHandleEx(SafeFileHandle h, int cls, out FILE_ATTRIBUTE_TAG_INFO info, uint size);
-
+        static extern bool GetFileInformationByHandle(SafeFileHandle h, out BY_HANDLE_FILE_INFORMATION info);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool GetFileInformationByHandleEx(SafeFileHandle h, int cls, IntPtr buffer, uint size);
         [DllImport("kernel32.dll", SetLastError = true)]
         static extern bool SetFileInformationByHandle(SafeFileHandle h, int cls, ref uint info, uint size);
-
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         static extern uint GetFinalPathNameByHandleW(SafeFileHandle h, StringBuilder buf, uint size, uint flags);
-
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         static extern uint GetLongPathNameW(string shortPath, StringBuilder buf, uint size);
+        [DllImport("ntdll.dll")]
+        static extern int NtCreateFile(out SafeFileHandle handle, uint access, ref OBJECT_ATTRIBUTES oa, out IO_STATUS_BLOCK iosb,
+            IntPtr allocationSize, uint fileAttributes, uint share, uint disposition, uint options, IntPtr eaBuffer, uint eaLength);
+        [DllImport("ntdll.dll")]
+        static extern uint RtlNtStatusToDosError(int status);
 
         static string StripPrefix(string p)
         {
@@ -70,28 +124,12 @@ namespace WinForge.V1
             return p;
         }
 
-        static SafeFileHandle Open(string path, uint access, bool directory)
-        {
-            uint flags = FILE_FLAG_OPEN_REPARSE_POINT | (directory ? FILE_FLAG_BACKUP_SEMANTICS : 0u);
-            SafeFileHandle h = CreateFileW(path, access, SHARE_ALL, IntPtr.Zero, OPEN_EXISTING, flags, IntPtr.Zero);
-            if (h.IsInvalid) { int e = Marshal.GetLastWin32Error(); h.Dispose(); throw new Win32Exception(e, "CreateFileW: " + path); }
-            return h;
-        }
-
-        static uint Attributes(SafeFileHandle h)
-        {
-            FILE_ATTRIBUTE_TAG_INFO info;
-            if (!GetFileInformationByHandleEx(h, FileAttributeTagInfo, out info, (uint)Marshal.SizeOf(typeof(FILE_ATTRIBUTE_TAG_INFO))))
-                throw new Win32Exception(Marshal.GetLastWin32Error(), "GetFileInformationByHandleEx");
-            return info.FileAttributes;
-        }
-
         static string FinalPath(SafeFileHandle h)
         {
             StringBuilder sb = new StringBuilder(1024);
             uint n = GetFinalPathNameByHandleW(h, sb, (uint)sb.Capacity, 0);
             if (n > sb.Capacity) { sb = new StringBuilder((int)n + 1); n = GetFinalPathNameByHandleW(h, sb, (uint)sb.Capacity, 0); }
-            if (n == 0) throw new Win32Exception(Marshal.GetLastWin32Error(), "GetFinalPathNameByHandleW");
+            if (n == 0) return null;
             return StripPrefix(sb.ToString()).TrimEnd('\\');
         }
 
@@ -100,53 +138,194 @@ namespace WinForge.V1
             StringBuilder sb = new StringBuilder(1024);
             uint n = GetLongPathNameW(path, sb, (uint)sb.Capacity);
             if (n > sb.Capacity) { sb = new StringBuilder((int)n + 1); n = GetLongPathNameW(path, sb, (uint)sb.Capacity); }
-            if (n == 0) throw new Win32Exception(Marshal.GetLastWin32Error(), "GetLongPathNameW: " + path);
+            if (n == 0) return null;
             return sb.ToString().TrimEnd('\\');
         }
 
-        // Returns the verified canonical root, or null when the root itself or ANY ancestor up to the volume
-        // root is a reparse point (junction/symlink/mount point): the real path of the opened root handle must
-        // equal the lexical long path.
-        public static string ResolveVerifiedRoot(string root)
+        static int OpenRelative(SafeFileHandle parent, string name, uint access, uint share, uint options, out SafeFileHandle handle)
         {
-            string lexical = LongPath(System.IO.Path.GetFullPath(root));
-            using (SafeFileHandle h = Open(lexical, FILE_READ_ATTRIBUTES, true))
+            handle = null;
+            if (string.IsNullOrEmpty(name) || name.IndexOf('\\') >= 0 || name.IndexOf('/') >= 0 || name.IndexOf(':') >= 0 ||
+                name == "." || name == ".." || name.Length > 32000) return ERROR_INVALID_PARAMETER;
+            bool added = false;
+            IntPtr nameBuffer = IntPtr.Zero, unicodeString = IntPtr.Zero;
+            try
             {
-                uint a = Attributes(h);
-                if ((a & FILE_ATTRIBUTE_REPARSE_POINT) != 0 || (a & FILE_ATTRIBUTE_DIRECTORY) == 0) return null;
-                string real = FinalPath(h);
-                return string.Equals(real, lexical, StringComparison.OrdinalIgnoreCase) ? real : null;
+                parent.DangerousAddRef(ref added);
+                nameBuffer = Marshal.StringToHGlobalUni(name);
+                UNICODE_STRING us = new UNICODE_STRING();
+                us.Length = (ushort)(name.Length * 2); us.MaximumLength = (ushort)(name.Length * 2 + 2); us.Buffer = nameBuffer;
+                unicodeString = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(UNICODE_STRING)));
+                Marshal.StructureToPtr(us, unicodeString, false);
+                OBJECT_ATTRIBUTES oa = new OBJECT_ATTRIBUTES();
+                oa.Length = Marshal.SizeOf(typeof(OBJECT_ATTRIBUTES));
+                oa.RootDirectory = parent.DangerousGetHandle();
+                oa.ObjectName = unicodeString;
+                oa.Attributes = 0; // tam ad eslesmesi (NTFS harf duyarli dizinlerle uyumlu); ad listelemeden gelir
+                IO_STATUS_BLOCK iosb;
+                int status = NtCreateFile(out handle, access | SYNCHRONIZE, ref oa, out iosb, IntPtr.Zero, 0, share, FILE_OPEN,
+                    options | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT, IntPtr.Zero, 0);
+                if (status < 0)
+                {
+                    if (handle != null) handle.Dispose();
+                    handle = null;
+                    return (int)RtlNtStatusToDosError(status);
+                }
+                return 0;
+            }
+            finally
+            {
+                if (unicodeString != IntPtr.Zero) Marshal.FreeHGlobal(unicodeString);
+                if (nameBuffer != IntPtr.Zero) Marshal.FreeHGlobal(nameBuffer);
+                if (added) parent.DangerousRelease();
             }
         }
 
-        // Opens the file itself (never its reparse target), verifies through the SAME handle that it is a plain
-        // file whose real path is strictly under verifiedRoot, then deletes it through that handle. Returns:
-        // 0 deleted; -1 rejected (reparse/outside root/directory); otherwise the Win32 error code.
-        public static int DeleteFileUnderRoot(string verifiedRoot, string path, out long size)
+        static List<Entry> List(SafeFileHandle dir, out int error)
         {
-            size = 0;
+            List<Entry> list = new List<Entry>();
+            error = 0;
+            const int size = 64 * 1024;
+            IntPtr buffer = Marshal.AllocHGlobal(size);
+            try
+            {
+                int cls = FileFullDirectoryRestartInfo;
+                while (true)
+                {
+                    if (!GetFileInformationByHandleEx(dir, cls, buffer, size))
+                    {
+                        int e = Marshal.GetLastWin32Error();
+                        if (e != ERROR_NO_MORE_FILES) error = e;
+                        break;
+                    }
+                    cls = FileFullDirectoryInfo;
+                    int offset = 0;
+                    while (true)
+                    {
+                        int next = Marshal.ReadInt32(buffer, offset);
+                        long lastWrite = Marshal.ReadInt64(buffer, offset + 24);
+                        uint attributes = (uint)Marshal.ReadInt32(buffer, offset + 56);
+                        int nameBytes = Marshal.ReadInt32(buffer, offset + 60);
+                        string name = Marshal.PtrToStringUni(new IntPtr(buffer.ToInt64() + offset + 68), nameBytes / 2);
+                        if (name != "." && name != "..")
+                        {
+                            Entry en = new Entry(); en.Name = name; en.Attributes = attributes; en.LastWrite = lastWrite;
+                            list.Add(en);
+                        }
+                        if (next == 0) break;
+                        offset += next;
+                    }
+                }
+            }
+            finally { Marshal.FreeHGlobal(buffer); }
+            return list;
+        }
+
+        public static TempCleanResult Clean(string root, long cutoffFileTimeUtc)
+        {
+            return Clean(root, cutoffFileTimeUtc, null);
+        }
+
+        // beforeDelete: yalniz testler icin; silinecek dosyanin goruntu yolu ile, silmeden hemen once cagrilir.
+        public static TempCleanResult Clean(string root, long cutoffFileTimeUtc, Action<string> beforeDelete)
+        {
+            TempCleanResult r = new TempCleanResult();
+            string lexical = null;
+            try { lexical = LongPath(System.IO.Path.GetFullPath(root)); } catch (Exception) { lexical = null; }
+            if (lexical == null) { r.RootRejected = true; r.RootReason = "Kok cozumlenemedi"; return r; }
+
+            using (SafeFileHandle rootHandle = CreateFileW(lexical, FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+                FILE_SHARE_READ | FILE_SHARE_WRITE, IntPtr.Zero, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, IntPtr.Zero))
+            {
+                if (rootHandle.IsInvalid)
+                {
+                    r.RootRejected = true; r.RootReason = "Kok acilamadi (Win32 " + Marshal.GetLastWin32Error() + ")"; return r;
+                }
+                BY_HANDLE_FILE_INFORMATION info;
+                if (!GetFileInformationByHandle(rootHandle, out info)) { r.RootRejected = true; r.RootReason = "Kok bilgisi okunamadi"; return r; }
+                if ((info.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 || (info.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0)
+                {
+                    r.RootRejected = true; r.RootReason = "Kok reparse point veya dizin degil"; return r;
+                }
+                string real = FinalPath(rootHandle);
+                if (real == null || !string.Equals(real, lexical, StringComparison.OrdinalIgnoreCase))
+                {
+                    r.RootRejected = true; r.RootReason = "Kok veya bir ust dizini reparse point (gercek yol farkli)"; return r;
+                }
+                Walk(rootHandle, lexical, info.VolumeSerialNumber, cutoffFileTimeUtc, beforeDelete, 0, r);
+            }
+            return r;
+        }
+
+        static void Walk(SafeFileHandle dir, string display, uint volume, long cutoff, Action<string> beforeDelete, int depth, TempCleanResult r)
+        {
+            int listError;
+            List<Entry> entries = List(dir, out listError);
+            if (listError != 0) { r.SkippedDirectories++; r.Note("Listelenemedi (Win32 " + listError + "): " + display); }
+
+            foreach (Entry en in entries)
+            {
+                string childDisplay = display + "\\" + en.Name;
+                if ((en.Attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) { r.SkippedReparse++; continue; }
+                if ((en.Attributes & FILE_ATTRIBUTE_DIRECTORY) != 0)
+                {
+                    if (depth + 1 > MaxDepth) { r.SkippedDirectories++; r.Note("Derinlik siniri: " + childDisplay); continue; }
+                    SafeFileHandle sub;
+                    int e = OpenRelative(dir, en.Name, FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_DIRECTORY_FILE, out sub);
+                    if (e != 0) { r.SkippedDirectories++; r.Note("Dizin acilamadi (Win32 " + e + "): " + childDisplay); continue; }
+                    using (sub)
+                    {
+                        BY_HANDLE_FILE_INFORMATION si;
+                        if (!GetFileInformationByHandle(sub, out si)) { r.SkippedDirectories++; continue; }
+                        if ((si.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) { r.SkippedReparse++; continue; }
+                        if ((si.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0 || si.VolumeSerialNumber != volume)
+                        {
+                            r.Rejected++; r.Note("Dizin kimligi dogrulanamadi: " + childDisplay); continue;
+                        }
+                        Walk(sub, childDisplay, volume, cutoff, beforeDelete, depth + 1, r);
+                    }
+                    continue;
+                }
+                if (en.LastWrite >= cutoff) continue;
+                DeleteChild(dir, en.Name, childDisplay, volume, cutoff, beforeDelete, r);
+            }
+        }
+
+        static void DeleteChild(SafeFileHandle dir, string name, string display, uint volume, long cutoff, Action<string> beforeDelete, TempCleanResult r)
+        {
+            if (beforeDelete != null)
+            {
+                try { beforeDelete(display); } catch (Exception ex) { r.Note("beforeDelete: " + ex.Message); }
+            }
             SafeFileHandle h;
-            try { h = Open(path, DELETE | FILE_READ_ATTRIBUTES, false); }
-            catch (Win32Exception ex) { return ex.NativeErrorCode; }
+            int e = OpenRelative(dir, name, DELETE | FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_NON_DIRECTORY_FILE, out h);
+            if (e != 0) { r.Errors++; r.Note("Acilamadi (Win32 " + e + "): " + display); return; }
             using (h)
             {
-                try
+                BY_HANDLE_FILE_INFORMATION fi;
+                if (!GetFileInformationByHandle(h, out fi)) { r.Errors++; return; }
+                if ((fi.FileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) != 0 || fi.VolumeSerialNumber != volume)
                 {
-                    uint a = Attributes(h);
-                    if ((a & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) != 0) return -1;
-                    string real = FinalPath(h);
-                    if (!real.StartsWith(verifiedRoot.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)) return -1;
-                    try { size = new System.IO.FileInfo(real).Length; } catch { size = 0; }
-
-                    uint flags = FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE;
-                    if (SetFileInformationByHandle(h, FileDispositionInfoEx, ref flags, 4)) return 0;
-                    int err = Marshal.GetLastWin32Error();
-                    if (err != ERROR_INVALID_PARAMETER) return err;
-                    uint del = 1; // older builds: FILE_DISPOSITION_INFO { BOOLEAN DeleteFile }
-                    if (SetFileInformationByHandle(h, FileDispositionInfo, ref del, 4)) return 0;
-                    return Marshal.GetLastWin32Error();
+                    r.Rejected++; r.Note("Reddedildi (reparse/dizin/hacim): " + display); return;
                 }
-                catch (Win32Exception ex) { return ex.NativeErrorCode; }
+                long lastWrite = ((long)fi.WriteHigh << 32) | fi.WriteLow;
+                if (lastWrite >= cutoff) return;
+                long size = ((long)fi.FileSizeHigh << 32) | fi.FileSizeLow;
+
+                uint flags = FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE;
+                bool ok = SetFileInformationByHandle(h, FileDispositionInfoEx, ref flags, 4);
+                if (!ok)
+                {
+                    int err = Marshal.GetLastWin32Error();
+                    if (err != ERROR_INVALID_PARAMETER) { r.Errors++; r.Note("Silinemedi (Win32 " + err + "): " + display); return; }
+                    uint del = 1; // eski surumler: FILE_DISPOSITION_INFO { BOOLEAN DeleteFile }
+                    if (!SetFileInformationByHandle(h, FileDispositionInfo, ref del, 4))
+                    {
+                        r.Errors++; r.Note("Silinemedi (Win32 " + Marshal.GetLastWin32Error() + "): " + display); return;
+                    }
+                }
+                r.Deleted++;
+                r.FreedBytes += size;
             }
         }
     }
@@ -154,59 +333,15 @@ namespace WinForge.V1
 '@
 }
 
-function Get-WFTempCandidateFiles {
-    # Kok altindaki eski dosyalari reparse point (junction/symlink) IZLEMEDEN listeler.
-    # Kok dizinin kendisi ve volume kokune kadar TUM ust bilesenleri dogrulanir: kok handle'inin gercek yolu
-    # (GetFinalPathNameByHandle) sozcuksel uzun yola esit degilse kok reddedilir (RootRejected).
-    # Reparse point dizin/dosyalar atlanir ve sayilir; kok disina cikan yol kabul edilmez.
+function Invoke-WFTempTreeClean {
+    # Kok altindaki eski dosyalari handle zinciriyle siler (bkz. WinForge.V1.SafeTempTree). Donus: TempCleanResult.
     param(
         [Parameter(Mandatory = $true)][string]$RootPath,
-        [Parameter(Mandatory = $true)][datetime]$Cutoff
-    )
-
-    Initialize-WFSafeTempDelete
-    $reparse = [System.IO.FileAttributes]::ReparsePoint
-    $files = New-Object System.Collections.Generic.List[System.IO.FileInfo]
-    $skipped = 0
-
-    $verifiedRoot = $null
-    try { $verifiedRoot = [WinForge.V1.SafeTempDelete]::ResolveVerifiedRoot($RootPath) } catch { $verifiedRoot = $null }
-    if ($null -eq $verifiedRoot) {
-        return [pscustomobject]@{ Files = @(); SkippedReparse = 1; RootRejected = $true; VerifiedRoot = $null }
-    }
-    $rootPrefix = $verifiedRoot + '\'
-
-    $stack = New-Object System.Collections.Generic.Stack[string]
-    $stack.Push($verifiedRoot)
-    while ($stack.Count -gt 0) {
-        $dir = $stack.Pop()
-        $children = @(Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue)
-        foreach ($child in $children) {
-            if (($child.Attributes -band $reparse) -ne 0) { $skipped++; continue }
-            if (-not $child.FullName.StartsWith($rootPrefix, [System.StringComparison]::OrdinalIgnoreCase)) { $skipped++; continue }
-            if ($child.PSIsContainer) { $stack.Push($child.FullName); continue }
-            if ($child.LastWriteTime -lt $Cutoff) { $files.Add($child) }
-        }
-    }
-
-    return [pscustomobject]@{ Files = $files.ToArray(); SkippedReparse = $skipped; RootRejected = $false; VerifiedRoot = $verifiedRoot }
-}
-
-function Remove-WFTempFileSafe {
-    # Ayri yol cozumleyen Remove-Item yerine: dosya FILE_FLAG_OPEN_REPARSE_POINT ile acilir, AYNI handle uzerinden
-    # reparse olmadigi ve gercek yolunun dogrulanmis kok altinda oldugu kontrol edilir, silme de o handle ile yapilir.
-    # Listeleme ile silme arasinda bir ust dizin junction'a cevrilse bile kok disindaki dosya silinemez.
-    # Donus: @{ Status = 'Deleted' | 'Rejected' | 'Error'; Size; Win32Error }
-    param(
-        [Parameter(Mandatory = $true)][string]$VerifiedRoot,
-        [Parameter(Mandatory = $true)][string]$FilePath
+        [Parameter(Mandatory = $true)][datetime]$Cutoff,
+        [System.Action[string]]$BeforeDelete = $null
     )
     Initialize-WFSafeTempDelete
-    $size = [long]0
-    $code = [WinForge.V1.SafeTempDelete]::DeleteFileUnderRoot($VerifiedRoot, $FilePath, [ref]$size)
-    if ($code -eq 0) { return [pscustomobject]@{ Status = 'Deleted'; Size = $size; Win32Error = 0 } }
-    if ($code -eq -1) { return [pscustomobject]@{ Status = 'Rejected'; Size = 0; Win32Error = 0 } }
-    return [pscustomobject]@{ Status = 'Error'; Size = 0; Win32Error = $code }
+    return [WinForge.V1.SafeTempTree]::Clean($RootPath, $Cutoff.ToUniversalTime().ToFileTimeUtc(), $BeforeDelete)
 }
 
 function Clear-WFTempFiles {
@@ -237,46 +372,24 @@ function Clear-WFTempFiles {
         Write-Host "  $($target.Label): $($target.Path)" -ForegroundColor Cyan
 
         try {
-            $scan = Get-WFTempCandidateFiles -RootPath $target.Path -Cutoff $cutoff
-            if ($scan.RootRejected) {
-                Write-Host '    Dizin veya bir ust dizini reparse point (junction/symlink); guvenlik icin atlaniyor.' -ForegroundColor Yellow
-                Write-WFLog -Message "Temp kok dizini veya ust dizini reparse point, atlandi: $($target.Path)" -Level 'WARN' -Source 'Maintenance'
+            $r = Invoke-WFTempTreeClean -RootPath $target.Path -Cutoff $cutoff
+            if ($r.RootRejected) {
+                Write-Host "    Guvenlik icin atlaniyor: $($r.RootReason)" -ForegroundColor Yellow
+                Write-WFLog -Message "Temp kok dizini reddedildi ($($r.RootReason)): $($target.Path)" -Level 'WARN' -Source 'Maintenance'
                 continue
             }
-            if ($scan.SkippedReparse -gt 0) {
-                Write-WFLog -Message "Temp temizlik: $($scan.SkippedReparse) reparse point izlenmeden atlandi ($($target.Path))." -Level 'INFO' -Source 'Maintenance'
+            if ($r.SkippedReparse -gt 0) {
+                Write-WFLog -Message "Temp temizlik: $($r.SkippedReparse) reparse point izlenmeden atlandi ($($target.Path))." -Level 'INFO' -Source 'Maintenance'
             }
-            $files = $scan.Files
+            foreach ($m in $r.Messages) { Write-WFLog -Message "Temp temizlik: $m" -Level 'WARN' -Source 'Maintenance' }
 
-            $fileCount = @($files).Count
-            if ($fileCount -eq 0) {
-                Write-Host '    Silinecek dosya bulunamadi.' -ForegroundColor DarkGray
-                continue
-            }
+            $totalFreed    += $r.FreedBytes
+            $totalDeleted  += $r.Deleted
+            $totalErrors   += $r.Errors
+            $totalRejected += $r.Rejected
 
-            Write-Host "    $fileCount dosya bulundu, siliniyor..." -ForegroundColor DarkGray
-
-            foreach ($file in $files) {
-                $r = Remove-WFTempFileSafe -VerifiedRoot $scan.VerifiedRoot -FilePath $file.FullName
-                switch ($r.Status) {
-                    'Deleted' {
-                        $totalFreed += $r.Size
-                        $totalDeleted++
-                    }
-                    'Rejected' {
-                        $totalRejected++
-                        Write-WFLog -Message "Temp silme reddedildi (reparse veya kok disi gercek yol): $($file.FullName)" -Level 'WARN' -Source 'Maintenance'
-                    }
-                    default {
-                        $totalErrors++
-                        Write-WFLog -Message "Temp silme hatasi: $($file.FullName) - Win32 $($r.Win32Error)" -Level 'WARN' -Source 'Maintenance'
-                    }
-                }
-            }
-
-            $freedMB = [math]::Round($totalFreed / 1MB, 1)
-            Write-Host "    Tamamlandi. Silinen: $totalDeleted dosya / Kazanilan: $freedMB MB" -ForegroundColor Green
-
+            $freedMB = [math]::Round($r.FreedBytes / 1MB, 1)
+            Write-Host "    Tamamlandi. Silinen: $($r.Deleted) dosya / Kazanilan: $freedMB MB" -ForegroundColor Green
         } catch {
             Write-WFLog -Message "Clear-WFTempFiles hatasi ($($target.Path)): $($_.Exception.Message)" -Level 'ERROR' -Source 'Maintenance'
             Write-Host "    Hata: $($_.Exception.Message)" -ForegroundColor Red
@@ -284,12 +397,12 @@ function Clear-WFTempFiles {
     }
 
     if ($totalRejected -gt 0) {
-        Write-Host "  Uyari: $totalRejected dosya guvenlik denetimi nedeniyle silinmedi (reparse point)." -ForegroundColor Yellow
+        Write-Host "  Uyari: $totalRejected oge guvenlik denetimi nedeniyle silinmedi." -ForegroundColor Yellow
     }
     if ($totalErrors -gt 0) {
         Write-Host "  Not: $totalErrors dosya kullanimda oldugu icin silinemedi (normal)." -ForegroundColor DarkGray
-        Write-WFLog -Message "Temp temizlik: $totalDeleted silindi, $totalErrors atlanik, $([math]::Round($totalFreed/1MB,1)) MB kazanildi." -Level 'INFO' -Source 'Maintenance'
     }
+    Write-WFLog -Message "Temp temizlik: $totalDeleted silindi, $totalErrors atlanik, $totalRejected reddedildi, $([math]::Round($totalFreed/1MB,1)) MB kazanildi." -Level 'INFO' -Source 'Maintenance'
 }
 
 # ================================================================

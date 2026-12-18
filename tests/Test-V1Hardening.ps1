@@ -10,7 +10,8 @@
          schema-validated before any write, and refused when the snapshot store is writable by untrusted
          accounts. Registry writers are mocked and must not be called on rejection.
       3. Temp cleanup (Invoke-Maintenance.ps1): root and ancestor reparse points are rejected, junctions are
-         never followed, and deletion is bound to a verified handle (simulated junction swap after the scan).
+         never followed, every child is opened relative to its verified parent handle, and the root and directory
+         handles are held without FILE_SHARE_DELETE (rename/junction-swap race during deletion is simulated).
 
     Functions are extracted from the v1 sources via the PowerShell AST, so WinForge.ps1's interactive main loop
     never runs. Compatible with Windows PowerShell 5.1 and PowerShell 7. Exit code 0 = all PASS, 1 = any FAIL.
@@ -95,7 +96,7 @@ function Remove-Junction {
 # ---- Load v1 functions under test -------------------------------------------------------------
 Import-V1Function -File 'WinForge.ps1' -Name 'Import-WFDataFile'
 Import-V1Function -File 'modules\Set-WindowsTweaks.ps1' -Name 'Get-WFSnapshotField', 'Test-WFSnapshotAgainstCatalog', 'Test-WFJsonInteger', 'Test-WFSnapshotSchema', 'Test-WFSnapshotStoreSecure', 'Undo-WFSingleTweak', 'Get-WFLatestSnapshotFile', 'Get-WFRegistryParentPath'
-Import-V1Function -File 'modules\Invoke-Maintenance.ps1' -Name 'Initialize-WFSafeTempDelete', 'Get-WFTempCandidateFiles', 'Remove-WFTempFileSafe', 'Clear-WFTempFiles'
+Import-V1Function -File 'modules\Invoke-Maintenance.ps1' -Name 'Initialize-WFSafeTempDelete', 'Invoke-WFTempTreeClean', 'Clear-WFTempFiles'
 
 # Real Remove-WFRegistryKeyTree under another name (the mock below keeps the original name for Undo tests).
 $realKeyTreeText = (Get-V1FunctionText -File 'modules\Set-WindowsTweaks.ps1' -Name 'Remove-WFRegistryKeyTree') -replace '^function Remove-WFRegistryKeyTree', 'function Remove-WFRegistryKeyTreeReal'
@@ -379,11 +380,11 @@ try {
         Assert-Equal $null $threw 'Remove-WFRegistryKeyTree does not throw on PS 5.1/7'
     }
 
-    # ---- 3. Temp cleanup: root/ancestor checks and handle-bound delete -------------------------
+    # ---- 3. Temp cleanup: handle chain (root + directories held without FILE_SHARE_DELETE) ------
     $tempRoot = Join-Path $workRoot 'temp_root'
     $outside = Join-Path $workRoot 'outside_target'
     $junction = Join-Path $tempRoot 'link_to_outside'
-    $junctionLinks = New-Object System.Collections.Generic.List[string]
+    $cutoff = (Get-Date).AddDays(-7)
 
     function Initialize-TempFixture {
         Remove-Junction $junction
@@ -399,42 +400,41 @@ try {
 
     Invoke-Case 'TMP-01' 'Junction inside Temp is not followed; old files outside root survive' {
         Initialize-TempFixture
-        New-Junction -Link $junction -Target $outside; $junctionLinks.Add($junction)
-        $scan = Get-WFTempCandidateFiles -RootPath $tempRoot -Cutoff (Get-Date).AddDays(-7)
-        Assert-True (-not $scan.RootRejected) 'Plain root accepted'
-        Assert-True ($scan.SkippedReparse -ge 1) 'Junction counted as skipped'
-        Assert-True (@($scan.Files | Where-Object { $_.FullName -like "$outside*" -or $_.FullName -like "$junction*" }).Count -eq 0) 'No candidate under junction'
-
-        $null = Clear-WFTempFiles -Targets @([ordered]@{ Label = 'Test Temp'; Path = $tempRoot }) 6>$null
+        New-Junction -Link $junction -Target $outside
+        $r = Invoke-WFTempTreeClean -RootPath $tempRoot -Cutoff $cutoff
+        Assert-True (-not $r.RootRejected) 'Plain root accepted'
+        Assert-True ($r.SkippedReparse -ge 1) 'Junction counted as skipped'
+        Assert-Equal 2 $r.Deleted 'old.txt and sub\old2.txt deleted'
         Assert-True (Test-Path -LiteralPath (Join-Path $outside 'victim.txt')) 'Victim outside root still exists'
+        Assert-True (Test-Path -LiteralPath (Join-Path $outside 'old2.txt')) 'Outside old2.txt still exists'
         Assert-True (-not (Test-Path -LiteralPath (Join-Path $tempRoot 'old.txt'))) 'Old file in root deleted'
         Assert-True (-not (Test-Path -LiteralPath (Join-Path $tempRoot 'sub\old2.txt'))) 'Old file in subdir deleted'
         Assert-True (Test-Path -LiteralPath (Join-Path $tempRoot 'new.txt')) 'Recent file kept'
         Assert-True (Test-Path -LiteralPath $junction) 'Junction itself left in place'
+        # Clear-WFTempFiles wrapper on the same tree (nothing left to delete; must not throw)
+        $null = Clear-WFTempFiles -Targets @([ordered]@{ Label = 'Test Temp'; Path = $tempRoot }) 6>$null
+        Assert-True (Test-Path -LiteralPath (Join-Path $outside 'victim.txt')) 'Victim survives the wrapper'
     }
 
     Invoke-Case 'TMP-02' 'Temp root that is itself a junction is rejected' {
         Initialize-TempFixture
         $rootLink = Join-Path $workRoot 'root_link'
-        New-Junction -Link $rootLink -Target $outside; $junctionLinks.Add($rootLink)
-        $scan = Get-WFTempCandidateFiles -RootPath $rootLink -Cutoff (Get-Date).AddDays(-7)
-        Assert-True $scan.RootRejected 'Root rejected'
+        New-Junction -Link $rootLink -Target $outside
+        $r = Invoke-WFTempTreeClean -RootPath $rootLink -Cutoff $cutoff
+        Assert-True $r.RootRejected 'Root rejected'
+        Assert-Equal 0 $r.Deleted 'Nothing deleted'
         $null = Clear-WFTempFiles -Targets @([ordered]@{ Label = 'Junction Root'; Path = $rootLink }) 6>$null
         Assert-True (Test-Path -LiteralPath (Join-Path $outside 'victim.txt')) 'Victim behind root junction still exists'
     }
 
-    Invoke-Case 'TMP-03' 'Handle-bound delete rejects a path through a junction and deletes a plain file' {
+    Invoke-Case 'TMP-03' 'Scope does not depend on path text: case-variant root with trailing separator gives the same result' {
         Initialize-TempFixture
-        New-Junction -Link $junction -Target $outside
-        $verified = (Get-WFTempCandidateFiles -RootPath $tempRoot -Cutoff (Get-Date).AddDays(-7)).VerifiedRoot
-        Assert-True ($null -ne $verified) 'Root verified'
-        $viaJunction = Join-Path $junction 'victim.txt'
-        Assert-True (Test-Path -LiteralPath $viaJunction) 'Fixture path through junction resolves'
-        Assert-Equal 'Rejected' (Remove-WFTempFileSafe -VerifiedRoot $verified -FilePath $viaJunction).Status 'Path via junction'
-        Assert-True (Test-Path -LiteralPath (Join-Path $outside 'victim.txt')) 'Victim survives'
-        Assert-Equal 'Rejected' (Remove-WFTempFileSafe -VerifiedRoot $verified -FilePath (Join-Path $outside 'victim.txt')).Status 'Path outside root'
-        Assert-Equal 'Deleted' (Remove-WFTempFileSafe -VerifiedRoot $verified -FilePath (Join-Path $tempRoot 'old.txt')).Status 'Plain file'
-        Assert-True (-not (Test-Path -LiteralPath (Join-Path $tempRoot 'old.txt'))) 'Plain file gone'
+        $variant = $tempRoot.ToUpperInvariant() + '\'
+        $r = Invoke-WFTempTreeClean -RootPath $variant -Cutoff $cutoff
+        Assert-True (-not $r.RootRejected) "Case-variant root accepted ($($r.RootReason))"
+        Assert-Equal 2 $r.Deleted 'Same two old files deleted'
+        Assert-Equal 0 $r.Rejected 'No rejections'
+        Assert-True (Test-Path -LiteralPath (Join-Path $tempRoot 'new.txt')) 'Recent file kept'
     }
 
     Invoke-Case 'TMP-04' 'Temp root below an ancestor junction is rejected (ancestor walk)' {
@@ -445,26 +445,36 @@ try {
         $survivor = Join-Path $child 'old.txt'
         [System.IO.File]::WriteAllText($survivor, 'x'); (Get-Item -LiteralPath $survivor).LastWriteTime = (Get-Date).AddDays(-30)
         $ancLink = Join-Path $workRoot 'anc_link'
-        New-Junction -Link $ancLink -Target $realParent; $junctionLinks.Add($ancLink)
+        New-Junction -Link $ancLink -Target $realParent
         $viaAncestor = Join-Path $ancLink 'temp_child'
-        Assert-True ((Get-WFTempCandidateFiles -RootPath $viaAncestor -Cutoff (Get-Date).AddDays(-7)).RootRejected) 'Root via ancestor junction rejected'
+        Assert-True ((Invoke-WFTempTreeClean -RootPath $viaAncestor -Cutoff $cutoff).RootRejected) 'Root via ancestor junction rejected'
         $null = Clear-WFTempFiles -Targets @([ordered]@{ Label = 'Ancestor Junction'; Path = $viaAncestor }) 6>$null
         Assert-True (Test-Path -LiteralPath $survivor) 'Nothing deleted through ancestor junction'
     }
 
-    Invoke-Case 'TMP-05' 'Directory swapped for a junction AFTER the scan cannot redirect the delete (TOCTOU)' {
+    Invoke-Case 'TMP-05' 'Race during deletion: root/subdir cannot be renamed or swapped for a junction; outside files survive' {
         Initialize-TempFixture
-        $scan = Get-WFTempCandidateFiles -RootPath $tempRoot -Cutoff (Get-Date).AddDays(-7)
-        $target = @($scan.Files | Where-Object { $_.Name -eq 'old2.txt' })[0]
-        Assert-True ($null -ne $target) 'sub\old2.txt is a candidate'
-        # Race simulation: replace the scanned 'sub' directory with a junction to a directory outside the root.
-        Remove-Item -LiteralPath (Join-Path $tempRoot 'sub') -Recurse -Force
-        $subLink = Join-Path $tempRoot 'sub'
-        New-Junction -Link $subLink -Target $outside; $junctionLinks.Add($subLink)
-        Assert-True (Test-Path -LiteralPath $target.FullName) 'Stale candidate path now resolves outside the root'
-        Assert-Equal 'Rejected' (Remove-WFTempFileSafe -VerifiedRoot $scan.VerifiedRoot -FilePath $target.FullName).Status 'Swapped path'
-        Assert-True (Test-Path -LiteralPath (Join-Path $outside 'old2.txt')) 'File outside root survives the race'
-        Remove-Junction $subLink
+        $sub = Join-Path $tempRoot 'sub'
+        $race = @{ SubRenamed = $null; RootRenamed = $null; Hooked = 0 }
+        $hook = [System.Action[string]] {
+            param($displayPath)
+            if ($displayPath -notlike '*\sub\old2.txt') { return }
+            $race.Hooked++
+            # 1) rename the directory being processed (needed to swap it for a junction)
+            try { [System.IO.Directory]::Move($sub, (Join-Path $tempRoot 'sub_moved')); $race.SubRenamed = $true } catch { $race.SubRenamed = $false }
+            # 2) rename the root itself
+            try { [System.IO.Directory]::Move($tempRoot, (Join-Path $workRoot 'temp_root_moved')); $race.RootRenamed = $true } catch { $race.RootRenamed = $false }
+        }
+        $r = Invoke-WFTempTreeClean -RootPath $tempRoot -Cutoff $cutoff -BeforeDelete $hook
+        Assert-Equal 1 $race.Hooked 'Race hook ran before deleting sub\old2.txt'
+        Assert-Equal $false $race.SubRenamed 'Subdirectory held open cannot be renamed'
+        Assert-Equal $false $race.RootRenamed 'Root held open cannot be renamed'
+        Assert-Equal 2 $r.Deleted 'Files deleted inside the verified tree'
+        Assert-True (Test-Path -LiteralPath (Join-Path $outside 'old2.txt')) 'Same-named file outside root survives the race'
+        Assert-True (Test-Path -LiteralPath (Join-Path $outside 'victim.txt')) 'Victim outside root survives the race'
+        # After the run (handles closed) the directory can be renamed again: the lock was only held during cleanup.
+        [System.IO.Directory]::Move($sub, (Join-Path $tempRoot 'sub_after'))
+        Assert-True (Test-Path -LiteralPath (Join-Path $tempRoot 'sub_after')) 'Rename succeeds after cleanup'
     }
 
     Invoke-Case 'TMP-06' 'Read-only old file is deleted through the handle' {
@@ -473,8 +483,8 @@ try {
         [System.IO.File]::WriteAllText($ro, 'x')
         (Get-Item -LiteralPath $ro).LastWriteTime = (Get-Date).AddDays(-30)
         Set-ItemProperty -LiteralPath $ro -Name IsReadOnly -Value $true
-        $verified = (Get-WFTempCandidateFiles -RootPath $tempRoot -Cutoff (Get-Date).AddDays(-7)).VerifiedRoot
-        Assert-Equal 'Deleted' (Remove-WFTempFileSafe -VerifiedRoot $verified -FilePath $ro).Status 'Read-only file'
+        $r = Invoke-WFTempTreeClean -RootPath $tempRoot -Cutoff $cutoff
+        Assert-Equal 0 $r.Errors 'No errors'
         Assert-True (-not (Test-Path -LiteralPath $ro)) 'Read-only file gone'
     }
 }

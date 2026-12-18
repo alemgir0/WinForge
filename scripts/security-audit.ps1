@@ -7,8 +7,10 @@
     Performs:
       1. NuGet vulnerability & transitive dependency audit (reports UNAVAILABLE
          instead of PASSED if the remote advisory feed cannot be reached).
-      2. Secret & sensitive-data scan (uses gitleaks if installed, plus a
-         deterministic built-in pattern scan across source, scripts, and docs).
+      2. Secret & sensitive-data scan (gitleaks from the repo root with the repo-relative
+         .gitleaks.toml, plus a deterministic built-in pattern scan across source, scripts,
+         and docs). With -RequireGitleaks (validate.ps1 -Level SecurityRelease) a missing
+         gitleaks is BLOCKED, never PASSED by the built-in scan alone.
       3. Security-test gating & fail-closed invariant verification.
       4. Release reproducibility & integrity configuration checks.
 #>
@@ -16,6 +18,7 @@
 param(
     [switch]$SkipRestore,
     [switch]$FailOnAuditUnavailable,
+    [switch]$RequireGitleaks,
     [string]$VmPackagePath
 )
 
@@ -122,20 +125,39 @@ Write-Host '=== 2. Secret & Sensitive-Data Scan ===' -ForegroundColor Cyan
 $gitleaksCmd = Get-Command gitleaks -ErrorAction SilentlyContinue
 if ($gitleaksCmd) {
     Write-Host "  Running gitleaks ($($gitleaksCmd.Source))..." -ForegroundColor DarkCyan
-    $gitleaksArgs = @('detect', '--source', $repoRoot, '--no-git', '--redact')
+    # Scan from the repo root with '--source .' so finding paths are repo-relative; the allowlist in
+    # .gitleaks.toml is anchored to repo-relative paths (an absolute --source under a parent folder
+    # named bin/obj/TestResults would otherwise exclude the whole repository).
+    $gitleaksArgs = @('detect', '--source', '.', '--no-git', '--redact')
     $gitleaksConfig = Join-Path $repoRoot '.gitleaks.toml'
     if (Test-Path -LiteralPath $gitleaksConfig -PathType Leaf) {
-        # Default rules + exclusion of generated, git-ignored output dirs only (see .gitleaks.toml)
         $gitleaksArgs += @('--config', $gitleaksConfig)
     }
-    & gitleaks @gitleaksArgs
-    if ($LASTEXITCODE -ne 0) {
+    Push-Location -LiteralPath $repoRoot
+    $previousEap = $ErrorActionPreference
+    try {
+        # Windows PowerShell 5.1 turns native stderr (gitleaks banner/log) into terminating errors under 'Stop'.
+        $ErrorActionPreference = 'Continue'
+        & $gitleaksCmd.Source @gitleaksArgs
+        $gitleaksExit = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $previousEap
+        Pop-Location
+    }
+    if ($gitleaksExit -ne 0) {
         $secretStatus = 'FINDINGS'
-        $hardFailures.Add("gitleaks detected potential secrets (exit code $LASTEXITCODE).")
+        $hardFailures.Add("gitleaks detected potential secrets or failed (exit code $gitleaksExit).")
     }
 }
+elseif ($RequireGitleaks) {
+    $secretStatus = 'BLOCKED'
+    Write-Host '  [BLOCKED] gitleaks is required at this level but was not found; the built-in scan alone cannot PASS.' -ForegroundColor Red
+    $hardFailures.Add('gitleaks is required (-RequireGitleaks) but is not installed or not on PATH.')
+}
 else {
-    Write-Host '  gitleaks not installed; running built-in deterministic regex secret scan.' -ForegroundColor DarkGray
+    $secretStatus = 'BUILTIN_ONLY'
+    Write-Host '  gitleaks not installed; running built-in deterministic regex secret scan only (status BUILTIN_ONLY, not PASSED).' -ForegroundColor Yellow
 }
 
 $secretPatterns = @(

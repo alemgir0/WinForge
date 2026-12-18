@@ -8,9 +8,11 @@
       - Module:          PowerShell AST syntax check, module build, module tests, App tests, architecture boundary checks.
       - FullSafe:        Solution restore, build (0 warnings), full safe test suite + skip inventory,
                          architecture checks, PowerShell AST syntax check, UI acceptance harness MOCK self-test
-                         (tests/Test-UIAcceptanceHarness.ps1), changed-file hygiene check.
-      - SecurityRelease: FullSafe + NuGet vulnerability audit, secret scan, security classification,
-                         and release integrity summary (via scripts/security-audit.ps1).
+                         (tests/Test-UIAcceptanceHarness.ps1), v1 hardening tests (tests/Test-V1Hardening.ps1),
+                         changed-file hygiene check.
+      - SecurityRelease: FullSafe + gitleaks allowlist negative control (tests/Test-GitleaksScope.ps1),
+                         NuGet vulnerability audit, secret scan (gitleaks REQUIRED: missing = BLOCKED),
+                         security classification, and release integrity summary (via scripts/security-audit.ps1).
 
     Explicitly checks native exit codes after every command. Never enables VM-only tests.
 #>
@@ -167,6 +169,28 @@ function Invoke-UIAcceptanceHarness {
     Write-Host '  [OK] UI acceptance harness self-test passed.' -ForegroundColor Green
 }
 
+function Invoke-GitleaksScopeTest {
+    # Negative control for the repo-relative .gitleaks.toml allowlist (exit 2 = gitleaks missing = BLOCKED).
+    Write-Host '==> Running gitleaks allowlist scope test...' -ForegroundColor Cyan
+    $scopeTest = Join-Path $repoRoot 'tests\Test-GitleaksScope.ps1'
+    $hostExe = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+    & $hostExe -NoProfile -NonInteractive -File $scopeTest
+    if ($LASTEXITCODE -ne 0) {
+        throw "Gitleaks scope test failed or was blocked (exit code $LASTEXITCODE)."
+    }
+}
+
+function Invoke-V1HardeningTests {
+    # Frozen-legacy v1 regression tests (no registry writes, Temp fixtures only).
+    Write-Host '==> Running v1 hardening tests...' -ForegroundColor Cyan
+    $v1Test = Join-Path $repoRoot 'tests\Test-V1Hardening.ps1'
+    $hostExe = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+    & $hostExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $v1Test
+    if ($LASTEXITCODE -ne 0) {
+        throw "v1 hardening tests failed with exit code $LASTEXITCODE."
+    }
+}
+
 function Test-GitDiffHygiene {
     Write-Host '==> Checking Git whitespace/diff hygiene...' -ForegroundColor Cyan
     & git -C $repoRoot diff --check
@@ -251,6 +275,7 @@ switch ($Level) {
 
         Test-PowerShellSyntax
         Invoke-UIAcceptanceHarness
+        Invoke-V1HardeningTests
         Test-GitDiffHygiene
         Write-Host '==> Changed-file inventory (git status --short):' -ForegroundColor Cyan
         & git -C $repoRoot status --short
@@ -269,9 +294,11 @@ switch ($Level) {
 
         Test-PowerShellSyntax
         Invoke-UIAcceptanceHarness
+        Invoke-V1HardeningTests
         Test-GitDiffHygiene
 
-        & $securityAuditScript -SkipRestore:$SkipRestore.IsPresent
+        Invoke-GitleaksScopeTest
+        & $securityAuditScript -SkipRestore:$SkipRestore.IsPresent -RequireGitleaks
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     }
 }

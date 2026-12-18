@@ -2,6 +2,12 @@
 # Keeps every default rule. Only generated, git-ignored build/test output directories are excluded:
 # they contain copies of synthetic test fixtures (TRX display names, review patches), never source.
 # Do not add source paths or per-secret exceptions here without operator approval.
+#
+# The path regex is anchored (^) to the REPO-RELATIVE path. security-audit.ps1 therefore runs gitleaks
+# from the repository root with `--source .`; with an absolute --source a parent folder named
+# bin/obj/TestResults would otherwise exclude the whole repository.
+#   excluded : TestResults/**, src/<project>/bin|obj/**, tests/<project>/bin|obj/**
+#   scanned  : everything else, e.g. src/TestResults/**, scripts/bin/**
 
 title = "WinForge gitleaks config"
 
@@ -9,5 +15,5 @@ title = "WinForge gitleaks config"
 useDefault = true
 
 [[allowlists]]
-description = "Generated, git-ignored test/build output (TestResults/, bin/, obj/)"
-paths = ['''(^|[\\/])(TestResults|bin|obj)[\\/]''']
+description = "Generated, git-ignored test/build output (repo-relative TestResults/, src|tests/<project>/bin|obj/)"
+paths = ['''^(?:\.[\\/])?(?:TestResults|(?:src|tests)[\\/][^\\/]+[\\/](?:bin|obj))[\\/]''']

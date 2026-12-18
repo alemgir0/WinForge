@@ -17,7 +17,7 @@ Separates **Local Safe Automated Verification** (dev PC, unprivileged, non-mutat
 
 ### G6 UI Acceptance Harness Status (2026-12-17)
 
-- **Harness self-test (MOCK, offline)**: `tests/Test-UIAcceptanceHarness.ps1` — official on PS 7, supplemental on PS 5.1. Host: `56/56` on both. Always run it with `-File` and check the process exit code (`validate.ps1 -Level FullSafe|SecurityRelease` runs it).
+- **Harness self-test (MOCK, offline)**: `tests/Test-UIAcceptanceHarness.ps1` — official on PS 7, supplemental on PS 5.1. Host (2026-12-18, review round 1): `57/57` on both, gated on the expected case-id list (missing/unexpected id → exit 1). Always run it with `-File` and check the process exit code (`validate.ps1 -Level FullSafe|SecurityRelease` runs it).
 - **Live Apps campaign**: fail-closed `BLOCKED (ExitCode=2, SA03_INVOKE_ACTION_UNVERIFIED)` until Slice C qualification ([specs/SLICE_C_SA03_SA04.md](specs/SLICE_C_SA03_SA04.md), which also defines Slice A–E and SA01–SA09).
 - **VM prerequisite**: run the harness from a local NTFS copy on `Agent-01` (adapter trust checks reject UNC, reparse-point and multi-hardlink paths) with network mode `Offline`.
 

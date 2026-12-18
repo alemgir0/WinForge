@@ -65,6 +65,30 @@ weaken security invariants or acceptance gates.
 - **Expected:** The UI harness gives the same result whether started with `powershell -File`, `& <script>` or PS Direct `Invoke-Command -FilePath`.
 - **Actual:** Wrapper/PS Direct invocation produced `36 PASS / 20 FAIL` (matching the `Agent-01` VM run) on PS 5.1 and PS 7, and the wrapper process still exited `0`.
 - **Root Cause / Uncertainty:** Closures from `.GetNewClosure()` resolve commands from the global scope; the harness helper `New-MockWindowSnapshot` was visible there only when the script ran via `-File`. A script that calls `exit 1` from `& <script>` does not make the outer process fail.
-- **Preventive Rule:** Publish helpers used inside closures to `function:global:` (and remove them before exit) or capture them as variables; invoke harnesses with `-File` and assert `$LASTEXITCODE`.
+- **Preventive Rule:** Capture helpers used inside closures as a LOCAL variable in the scope that calls `.GetNewClosure()` (`$fn = ${function:Name}` → `& $fn`; closures copy only that scope's locals, script-scope variables are not visible under `& <script>`); do not publish to `function:global:`. Gate the exit code on the full list of expected case ids, not only on failure counts. Invoke harnesses with `-File` and assert `$LASTEXITCODE`.
 - **Files / Evidence:** `tests/Test-UIAcceptanceHarness.ps1`, `scripts/validate.ps1`
 - **Applicable Future Tasks:** ui-acceptance, vm-acceptance, ps-direct
+
+## 2026-12-18 -- `@($null).Count` is 1: count possibly-null AST collections explicitly.
+- **Expected:** `@($node.Traps).Count -eq 0` is true for a block without `trap`.
+- **Actual:** `NamedBlockAst.Traps` is `$null` when empty, `@($null)` has one element, so every valid catalog was rejected by the new literal-only AST allowlist.
+- **Root Cause / Uncertainty:** PowerShell array subexpression wraps `$null` into a one-element array.
+- **Preventive Rule:** Use `($null -eq $x) -or ($x.Count -eq 0)` for AST collections (`Traps`, `Redirections`, `UsingStatements`) and test the positive path (real catalogs) together with negative cases.
+- **Files / Evidence:** `WinForge.ps1` (`Import-WFDataFile`), `tests/Test-V1Hardening.ps1` (DF-01..DF-07)
+- **Applicable Future Tasks:** powershell, ast, v1
+
+## 2026-12-18 -- gitleaks path allowlists match the path as walked: anchor them to repo-relative paths.
+- **Expected:** `(^|[\\/])(TestResults|bin|obj)[\\/]` excludes only generated output.
+- **Actual:** With an absolute `--source`, a checkout below any folder named `bin`/`obj`/`TestResults` excluded the whole repository (gitleaks exit `0` on a planted token).
+- **Root Cause / Uncertainty:** In `--no-git` mode finding paths are the walked paths; with `--source .` they are repo-relative (`src/x.cs`).
+- **Preventive Rule:** Run gitleaks from the repo root with `--source .`, anchor allowlist regexes with `^`, keep a negative-control test (`tests/Test-GitleaksScope.ps1`), and treat a missing scanner as BLOCKED at release level.
+- **Files / Evidence:** `.gitleaks.toml`, `scripts/security-audit.ps1`, `tests/Test-GitleaksScope.ps1`
+- **Applicable Future Tasks:** security-audit, release
+
+## 2026-12-18 -- Path checks before `Remove-Item` are not a security boundary; bind the delete to the verified handle.
+- **Expected:** Re-checking every path component for reparse points right before `Remove-Item` prevents junction redirection.
+- **Actual:** `Remove-Item` resolves the path again, so a junction swapped in after the check still redirects an elevated delete (time-of-check/time-of-use).
+- **Root Cause / Uncertainty:** Any API that takes a path re-resolves it.
+- **Preventive Rule:** Open with `FILE_FLAG_OPEN_REPARSE_POINT`, verify attributes and `GetFinalPathNameByHandle` through that handle, then delete through the same handle; verify the root's real path equals its lexical long path (covers ancestors). Test the race by swapping a directory for a junction after the scan.
+- **Files / Evidence:** `modules/Invoke-Maintenance.ps1`, `tests/Test-V1Hardening.ps1` (TMP-01..TMP-06)
+- **Applicable Future Tasks:** file-deletion, elevation, v2-maintenance

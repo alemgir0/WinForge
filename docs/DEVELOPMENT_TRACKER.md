@@ -9,7 +9,7 @@ Persistent execution state for autonomous and operator-assisted WinForge v2 deve
 - **Done (host-verified)**: harness PS 5.1 root causes fixed (Turkish-I regex, closure global resolution); `winget.exe` fixed alias path + `WorkingDirectory`; `validate.ps1` AST + harness steps; `.psm1` added to the secret scan; v1 narrow security patch + `tests/Test-V1Hardening.ps1`.
 - **Resolved (2026-12-17)**: `Agent-01` VM steps run by the operator on `0b0f5d6` (harness `56/56`, v1 `15/15`, `-PreflightOnly` `PASS`, LIVE Apps evidenced `BLOCKED (SA03)`); gitleaks findings resolved.
 - **Review round 1 (2026-12-18)**: Codex `DÜZELTME GEREKİR` (1 P0 + 6 P1 + 4 P2) fixed at `522013b`.
-- **Review round 2 (2026-12-18)**: Codex `DÜZELTME GEREKLİ` (1 P0 + 5 P1 + 1 P2) fixed at `b4ecd0b`; host SecurityRelease PASS on PS 7 + PS 5.1 (`tr-TR`); `Agent-01` `Offline` evidence on `b4ecd0b` (harness `57/57`, v1 `28/28`, transfer `5/5`, `-PreflightOnly` PASS, LIVE Apps `BLOCKED (2)`). Pending: Codex re-review `ONAY`, operator merge/tag approval.
+- **Review round 2 (2026-12-18)**: Codex `DÜZELTME GEREKLİ` (1 P0 + 5 P1 + 1 P2) fixed at `b4ecd0b`; host SecurityRelease PASS on PS 7 + PS 5.1 (`tr-TR`); `Agent-01` `Offline` evidence on `b4ecd0b` (harness `57/57`, v1 `28/28`, transfer `5/5`, `-PreflightOnly` PASS, LIVE Apps `BLOCKED (2, SA03_INVOKE_ACTION_UNVERIFIED)`, `WinForge.exe` not launched). Pending: Codex re-review `ONAY`, operator merge/tag approval.
 - **Next**: Slice C (`fix/` branch) → `v1.1-stable` gate → Faz 1.
 
 ## Current Baseline Snapshot (Historical, 2026-12-07)

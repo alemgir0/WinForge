@@ -61,7 +61,8 @@ function Get-GitTrackedPaths {
     $null = $p.StandardError.ReadToEnd()
     $p.WaitForExit()
     if ($p.ExitCode -ne 0) { return $null }
-    return ,@($stdout.Result.Split([char]0, [System.StringSplitOptions]::RemoveEmptyEntries))
+    # char[] overload: .NET Framework (PS 5.1) has no Split(char, StringSplitOptions); it would bind Split(params char[]).
+    return ,@($stdout.Result.Split([char[]]@([char]0), [System.StringSplitOptions]::RemoveEmptyEntries))
 }
 $solutionPath = Join-Path $repoRoot 'WinForge.slnx'
 

@@ -131,7 +131,7 @@ function Get-RepoPowerShellFiles {
         if ($proc.ExitCode -ne 0) { throw "git ls-files failed with exit code $($proc.ExitCode)." }
     }
     finally { $proc.Dispose() }
-    $relPaths = $stdout.Split([char]0, [System.StringSplitOptions]::RemoveEmptyEntries)
+    $relPaths = $stdout.Split([char[]]@([char]0), [System.StringSplitOptions]::RemoveEmptyEntries)   # char[] overload exists on PS 5.1 too
     foreach ($rel in @($relPaths | Sort-Object -Unique)) {
         $full = Join-Path $repoRoot ($rel -replace '/', '\')
         if (Test-Path -LiteralPath $full -PathType Leaf) { $full }

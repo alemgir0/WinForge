@@ -83,7 +83,20 @@ public sealed partial class WindowsWinGetPackageDownloadClient : IOfflinePackage
                 ErrorMessage: "The per-user WinGet App Execution Alias path could not be resolved; bare-name PATH lookup is not used.");
         }
 
-        Directory.CreateDirectory(request.StagingDirectory);
+        try
+        {
+            Directory.CreateDirectory(request.StagingDirectory);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return new PackageDownloadAdapterResult(
+                PackageDownloadStatus.Failed,
+                [],
+                ErrorCode: "StagingDirectoryUnavailable",
+                ErrorMessage: "The staging directory could not be created or accessed.",
+                ExitCode: ex.HResult);
+        }
+
         var invocation = BuildInvocation(request, winGetPath);
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -113,6 +126,24 @@ public sealed partial class WindowsWinGetPackageDownloadClient : IOfflinePackage
                 [],
                 ErrorCode: "WinGetNotFound",
                 ErrorMessage: "WinGet App Execution Alias was not found at the fixed per-user path; install or repair App Installer for this user.",
+                ExitCode: ex.HResult);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return new PackageDownloadAdapterResult(
+                PackageDownloadStatus.Failed,
+                [],
+                ErrorCode: "WinGetAccessDenied",
+                ErrorMessage: "Access to the WinGet App Execution Alias at the fixed per-user path was denied.",
+                ExitCode: ex.HResult);
+        }
+        catch (WinGetPathInaccessibleException ex)
+        {
+            return new PackageDownloadAdapterResult(
+                PackageDownloadStatus.Failed,
+                [],
+                ErrorCode: "WinGetPathInaccessible",
+                ErrorMessage: "The WinGet App Execution Alias path could not be inspected.",
                 ExitCode: ex.HResult);
         }
         catch (Exception ex)
@@ -655,16 +686,53 @@ public sealed partial class WindowsWinGetPackageDownloadClient : IOfflinePackage
         IReadOnlyList<ParsedYamlInstaller> Installers,
         IReadOnlyList<PackageDependencyRecord> Dependencies);
 
+    /// <summary>
+    /// Distinguishes a missing alias (<see cref="FileNotFoundException"/>) from an access failure
+    /// (<see cref="UnauthorizedAccessException"/>) and other I/O failures (<see cref="WinGetPathInaccessibleException"/>);
+    /// <see cref="File.Exists(string)"/> would report all of them as "not found".
+    /// </summary>
+    internal static void EnsureWinGetExecutablePresent(string path)
+    {
+        FileAttributes attributes;
+        try
+        {
+            attributes = File.GetAttributes(path);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            throw new FileNotFoundException("WinGet App Execution Alias was not found at the fixed per-user path.", ex);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is IOException or ArgumentException or NotSupportedException)
+        {
+            throw new WinGetPathInaccessibleException(ex);
+        }
+
+        if ((attributes & FileAttributes.Directory) != 0)
+        {
+            throw new FileNotFoundException("WinGet App Execution Alias path is a directory, not an executable.");
+        }
+    }
+
+    internal sealed class WinGetPathInaccessibleException : IOException
+    {
+        public WinGetPathInaccessibleException(Exception inner)
+            : base("The WinGet App Execution Alias path could not be inspected.", inner)
+        {
+            HResult = inner.HResult;
+        }
+    }
+
     private sealed class SystemWinGetProcessRunner : IWinGetProcessRunner
     {
         public async Task<WinGetProcessResult> RunAsync(
             WinGetProcessInvocation invocation,
             CancellationToken cancellationToken)
         {
-            if (!File.Exists(invocation.FileName))
-            {
-                throw new FileNotFoundException("WinGet App Execution Alias was not found at the fixed per-user path.");
-            }
+            EnsureWinGetExecutablePresent(invocation.FileName);
 
             var startInfo = new ProcessStartInfo
             {

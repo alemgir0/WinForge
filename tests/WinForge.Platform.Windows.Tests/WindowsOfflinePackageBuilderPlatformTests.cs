@@ -82,6 +82,68 @@ public sealed class WindowsOfflinePackageBuilderPlatformTests : IDisposable
     }
 
     [Fact]
+    public async Task DownloadClient_AliasAccessDenied_ReportsWinGetAccessDeniedNotNotFound()
+    {
+        var runner = new FakeWinGetProcessRunner((_, _) => throw new UnauthorizedAccessException("denied"));
+        var client = new WindowsWinGetPackageDownloadClient(runner, TimeSpan.FromSeconds(30));
+
+        var result = await client.DownloadAsync(new PackageDownloadRequest(
+            "7zip.7zip", "winget", "26.05", PackageArchitecture.X64,
+            Path.Combine(_tempDir, "staging_denied"), "wix", "en-US", InstallationScope.Machine));
+
+        Assert.Equal(PackageDownloadStatus.Failed, result.Status);
+        Assert.Equal("WinGetAccessDenied", result.ErrorCode);
+    }
+
+    [Fact]
+    public async Task DownloadClient_AliasPathIoFailure_ReportsWinGetPathInaccessible()
+    {
+        var runner = new FakeWinGetProcessRunner((_, _) =>
+            throw new WindowsWinGetPackageDownloadClient.WinGetPathInaccessibleException(new IOException("device not ready")));
+        var client = new WindowsWinGetPackageDownloadClient(runner, TimeSpan.FromSeconds(30));
+
+        var result = await client.DownloadAsync(new PackageDownloadRequest(
+            "7zip.7zip", "winget", "26.05", PackageArchitecture.X64,
+            Path.Combine(_tempDir, "staging_io"), "wix", "en-US", InstallationScope.Machine));
+
+        Assert.Equal("WinGetPathInaccessible", result.ErrorCode);
+    }
+
+    [Fact]
+    public async Task DownloadClient_StagingDirectoryCannotBeCreated_ReportsStagingDirectoryUnavailable_WithoutRunningWinGet()
+    {
+        bool runnerCalled = false;
+        var runner = new FakeWinGetProcessRunner((_, _) =>
+        {
+            runnerCalled = true;
+            return Task.FromResult(new WinGetProcessResult(0, string.Empty, string.Empty));
+        });
+        var client = new WindowsWinGetPackageDownloadClient(runner, TimeSpan.FromSeconds(30));
+        string blockingFile = Path.Combine(_tempDir, "staging_is_a_file");
+        File.WriteAllText(blockingFile, "x");
+
+        var result = await client.DownloadAsync(new PackageDownloadRequest(
+            "7zip.7zip", "winget", "26.05", PackageArchitecture.X64,
+            Path.Combine(blockingFile, "sub"), "wix", "en-US", InstallationScope.Machine));
+
+        Assert.Equal(PackageDownloadStatus.Failed, result.Status);
+        Assert.Equal("StagingDirectoryUnavailable", result.ErrorCode);
+        Assert.False(runnerCalled);
+    }
+
+    [Fact]
+    public void EnsureWinGetExecutablePresent_MissingFileOrDirectory_ThrowsFileNotFound_ExistingFilePasses()
+    {
+        Assert.Throws<FileNotFoundException>(() =>
+            WindowsWinGetPackageDownloadClient.EnsureWinGetExecutablePresent(Path.Combine(_tempDir, "missing", "winget.exe")));
+        Assert.Throws<FileNotFoundException>(() =>
+            WindowsWinGetPackageDownloadClient.EnsureWinGetExecutablePresent(_tempDir));
+        string present = Path.Combine(_tempDir, "winget.exe");
+        File.WriteAllText(present, "x");
+        WindowsWinGetPackageDownloadClient.EnsureWinGetExecutablePresent(present);
+    }
+
+    [Fact]
     public async Task DownloadClient_UsesStructuredArgumentList_NeverPassesProhibitedFlags_AndParsesYamlManifest()
     {
         // Tests 14, 15, 18, 33, 34, 35: structured ArgumentList, no cmd/PowerShell wrapper, no install/upgrade/uninstall,

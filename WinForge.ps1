@@ -265,12 +265,25 @@ function Format-WFTable {
 function Import-WFDataFile {
     <#
     .SYNOPSIS .psd1 katalog dosyasini kod CALISTIRMADAN yalniz veri olarak okur.
-    .DESCRIPTION UTF-8 okunur (BOM'suz Turkce metin 5.1'de bozulmaz); icerik tek bir hashtable
-                 literal olmalidir. HashtableAst.SafeGetValue() komut/degisken iceren girdiyi reddeder.
+    .DESCRIPTION UTF-8 okunur (BOM'suz Turkce metin 5.1'de bozulmaz). Fail-closed:
+                 1) Ayristirmadan ONCE ham metindeki her harf dizisi 'using' ile (OrdinalIgnoreCase, PowerShell
+                    anahtar kelime eslesmesiyle ayni) karsilastirilir; 'using module/assembly' ayristirma sirasinda
+                    modul/derleme yukleyebildigi icin boyle bir dosya hic ayristirilmaz.
+                 2) AST'nin TAMAMI yalniz literal veri dugumlerinden olusmali (hashtable, dizi, sabit metin/sayi,
+                    $true/$false/$null). param/begin/process/dynamicparam/using/#requires/trap/redirection,
+                    komut, degisken, alt ifade, genisletilebilir metin, tip, scriptblock vb. reddedilir.
+                 3) Kok ifade tek bir hashtable literal olmali; deger HashtableAst.SafeGetValue() ile alinir.
     #>
     param([Parameter(Mandatory = $true)][string]$Path)
 
     $content = [System.IO.File]::ReadAllText($Path, [System.Text.Encoding]::UTF8)
+
+    foreach ($word in [regex]::Matches($content, '\p{L}+')) {
+        if ([string]::Equals($word.Value, 'using', [System.StringComparison]::OrdinalIgnoreCase)) {
+            throw "Veri dosyasi 'using' ifadesi iceriyor; ayristirilmadan reddedildi: $Path"
+        }
+    }
+
     $tokens = $null
     $parseErrors = $null
     $ast = [System.Management.Automation.Language.Parser]::ParseInput($content, [ref]$tokens, [ref]$parseErrors)
@@ -278,9 +291,51 @@ function Import-WFDataFile {
         throw "Veri dosyasi ayristirilamadi: $Path ($($parseErrors[0].Message))"
     }
 
+    if ($null -ne $ast.ParamBlock -or $null -ne $ast.BeginBlock -or $null -ne $ast.ProcessBlock -or
+        $null -ne $ast.DynamicParamBlock -or (($null -ne $ast.UsingStatements) -and ($ast.UsingStatements.Count -gt 0)) -or $null -ne $ast.ScriptRequirements) {
+        throw "Veri dosyasi param/begin/process/dynamicparam/using/#requires iceremez: $Path"
+    }
+    if ($null -eq $ast.EndBlock) {
+        throw "Veri dosyasi veri blogu icermiyor (EndBlock yok): $Path"
+    }
+
+    $L = 'System.Management.Automation.Language'
+    $allowedStringTypes = @('BareWord', 'SingleQuoted', 'DoubleQuoted', 'SingleQuotedHereString', 'DoubleQuotedHereString')
+    $numericTypes = @([int], [long], [double], [decimal], [byte], [int16], [uint16], [uint32], [uint64], [sbyte], [single])
+    foreach ($node in $ast.FindAll({ $true }, $true)) {
+        $typeName = $node.GetType().FullName
+        $ok = $false
+        switch ($typeName) {
+            "$L.ScriptBlockAst" { $ok = [object]::ReferenceEquals($node, $ast) }
+            "$L.NamedBlockAst" { $ok = [object]::ReferenceEquals($node, $ast.EndBlock) -and $node.Unnamed -and (($null -eq $node.Traps) -or ($node.Traps.Count -eq 0)) }
+            "$L.StatementBlockAst" { $ok = ($null -eq $node.Traps) -or ($node.Traps.Count -eq 0) }
+            "$L.PipelineAst" {
+                $bg = $node.PSObject.Properties['Background']
+                $ok = (@($node.PipelineElements).Count -eq 1) -and (($null -eq $bg) -or (-not $bg.Value))
+            }
+            "$L.CommandExpressionAst" { $ok = ($null -eq $node.Redirections) -or ($node.Redirections.Count -eq 0) }
+            "$L.HashtableAst" { $ok = $true }
+            "$L.ArrayLiteralAst" { $ok = $true }
+            "$L.ArrayExpressionAst" { $ok = $true }
+            "$L.StringConstantExpressionAst" { $ok = $allowedStringTypes -contains [string]$node.StringConstantType }
+            "$L.ConstantExpressionAst" { $ok = ($null -ne $node.Value) -and ($numericTypes -contains $node.Value.GetType()) }
+            "$L.VariableExpressionAst" {
+                $vp = $node.VariablePath
+                $isLiteralVar = $false
+                foreach ($n in @('true', 'false', 'null')) {
+                    if ([string]::Equals($vp.UserPath, $n, [System.StringComparison]::OrdinalIgnoreCase)) { $isLiteralVar = $true }
+                }
+                $ok = (-not $node.Splatted) -and $vp.IsUnqualified -and $isLiteralVar
+            }
+        }
+        if (-not $ok) {
+            throw ("Veri dosyasi literal olmayan oge iceriyor ({0}, satir {1}): {2}" -f $node.GetType().Name, $node.Extent.StartLineNumber, $Path)
+        }
+    }
+
     $statements = @($ast.EndBlock.Statements)
     $hashAst = $null
-    if ($null -eq $ast.BeginBlock -and $null -eq $ast.ProcessBlock -and $statements.Count -eq 1 -and
+    if ($statements.Count -eq 1 -and
         $statements[0] -is [System.Management.Automation.Language.PipelineAst] -and
         @($statements[0].PipelineElements).Count -eq 1 -and
         $statements[0].PipelineElements[0] -is [System.Management.Automation.Language.CommandExpressionAst]) {

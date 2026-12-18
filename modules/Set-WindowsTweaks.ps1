@@ -111,30 +111,40 @@ function Remove-WFRegistryValue {
     }
 }
 
+function Get-WFRegistryParentPath {
+    # 'HKCU:\Software\A\B' -> 'HKCU:\Software\A'. Split-Path -LiteralPath -Parent PS 5.1'de gecersiz parametre
+    # kumesidir; string tabanli ve iki surumde ayni davranir. Hive koku icin $null doner.
+    param([Parameter(Mandatory = $true)][string]$Path)
+    $trimmed = $Path.TrimEnd('\')
+    $i = $trimmed.LastIndexOf('\')
+    if ($i -le 0 -or $trimmed.Substring(0, $i).EndsWith(':')) { return $null }
+    return $trimmed.Substring(0, $i)
+}
+
 function Remove-WFRegistryKeyTree {
-    # DeleteKeyIfCreated rollback: key agacini sil, sonra bos GUID ust anahtari temizle
-    param([string]$Path)
+    # DeleteKeyIfCreated rollback: key agacini sil (dogrulayarak), sonra bos GUID ust anahtari temizle.
+    # Ana silme basarisizsa throw eder (cagiran basarisiz sayar); ust GUID temizligi yalniz loglanir.
+    param([Parameter(Mandatory = $true)][string]$Path)
 
     if (Test-Path -LiteralPath $Path) {
-        Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction Stop
+        if (Test-Path -LiteralPath $Path) { throw "Key agaci silinemedi: $Path" }
         Write-WFLog -Message "Key agaci silindi: $Path" -Level 'INFO' -Source 'TweakEngine'
     }
 
-    # Eger ust anahtar GUID formundaysa ve bossaldin
-    $parentPath = Split-Path -LiteralPath $Path -Parent
-    if (-not (Test-Path -LiteralPath $parentPath)) { return }
+    $parentPath = Get-WFRegistryParentPath -Path $Path
+    if ($null -eq $parentPath -or -not (Test-Path -LiteralPath $parentPath)) { return }
 
-    $parentLeaf = Split-Path -Leaf $parentPath
+    $parentLeaf = $parentPath.Substring($parentPath.LastIndexOf('\') + 1)
     $guidPattern = '^\{[0-9A-Fa-f]{8}-([0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}\}$'
-    if ($parentLeaf -notmatch $guidPattern) { return }
+    if ($parentLeaf -cnotmatch $guidPattern) { return }
 
     try {
-        $parentItem = Get-Item -LiteralPath $parentPath -ErrorAction SilentlyContinue
-        if ($null -eq $parentItem) { return }
+        $parentItem = Get-Item -LiteralPath $parentPath -ErrorAction Stop
         $valNames = @($parentItem.GetValueNames())
         $subNames = @($parentItem.GetSubKeyNames())
         if ($valNames.Count -eq 0 -and $subNames.Count -eq 0) {
-            Remove-Item -LiteralPath $parentPath -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $parentPath -Force -ErrorAction Stop
             Write-WFLog -Message "Bos GUID key temizlendi: $parentPath" -Level 'INFO' -Source 'TweakEngine'
         }
     }
@@ -478,6 +488,115 @@ function Test-WFSnapshotAgainstCatalog {
     return $null
 }
 
+function Test-WFJsonInteger {
+    # JSON'dan gelen deger tam sayi mi ve [Min, Max] araliginda mi (StrictMode guvenli)
+    param($Value, [decimal]$Min, [decimal]$Max)
+    if ($null -eq $Value) { return $false }
+    $numeric = ($Value -is [int]) -or ($Value -is [long]) -or ($Value -is [decimal]) -or ($Value -is [double]) -or
+        ($Value -is [int16]) -or ($Value -is [byte]) -or ($Value -is [uint32]) -or ($Value -is [uint64])
+    if (-not $numeric) { return $false }
+    try { $d = [decimal]$Value } catch { return $false }
+    return ($d -eq [decimal]::Truncate($d)) -and ($d -ge $Min) -and ($d -le $Max)
+}
+
+function Test-WFSnapshotSchema {
+    # Katalog kontrolunden SONRA, herhangi bir registry yazimindan ONCE snapshot alanlarinin tamamini dogrular.
+    # Uyumsuzlukta sebep metni, uyumluysa $null doner. Eksik/yanlis tipli alan -> tum geri alma reddedilir.
+    param($Tweak, $Snapshot)
+
+    $catActions = @($Tweak.Actions)
+    foreach ($actionSnap in @(Get-WFSnapshotField $Snapshot 'Actions')) {
+        $idx = [int](Get-WFSnapshotField $actionSnap 'Index')
+        $catAction = $catActions[$idx]
+        $applied = Get-WFSnapshotField $actionSnap 'Applied'
+        if (-not ($applied -is [bool])) { return "Action $idx 'Applied' alani eksik veya bool degil" }
+
+        $catTypeRaw = Get-WFSnapshotField $catAction 'Type'
+        if (($null -ne $catTypeRaw) -and ([string]$catTypeRaw -eq 'Powercfg')) { continue }
+        if (-not $applied) { continue }
+
+        $revertMode = [string](Get-WFSnapshotField $catAction 'RevertMode')
+        switch -CaseSensitive ($revertMode) {
+            'RestorePrevious' {
+                $valueExisted = Get-WFSnapshotField $actionSnap 'ValueExisted'
+                if (-not ($valueExisted -is [bool])) { return "Action $idx 'ValueExisted' alani eksik veya bool degil" }
+                if ($valueExisted) {
+                    $prevType = Get-WFSnapshotField $actionSnap 'PreviousValueType'
+                    $prev = Get-WFSnapshotField $actionSnap 'PreviousValue'
+                    $typeOk = $false
+                    switch -CaseSensitive ([string]$prevType) {
+                        'DWord' { $typeOk = Test-WFJsonInteger -Value $prev -Min ([decimal][int]::MinValue) -Max ([decimal][uint32]::MaxValue) }
+                        'QWord' { $typeOk = Test-WFJsonInteger -Value $prev -Min ([decimal][long]::MinValue) -Max ([decimal][long]::MaxValue) }
+                        'String' { $typeOk = $prev -is [string] }
+                        'ExpandString' { $typeOk = $prev -is [string] }
+                        'MultiString' {
+                            $typeOk = ($prev -is [System.Array]) -and (@($prev | Where-Object { -not ($_ -is [string]) }).Count -eq 0)
+                        }
+                        'Binary' {
+                            $typeOk = ($prev -is [System.Array]) -and
+                                (@($prev | Where-Object { -not (Test-WFJsonInteger -Value $_ -Min 0 -Max 255) }).Count -eq 0)
+                        }
+                    }
+                    if (-not $typeOk) { return "Action $idx 'PreviousValueType'/'PreviousValue' gecersiz veya uyumsuz" }
+                }
+            }
+            'DeleteKeyIfCreated' {
+                $keyExisted = Get-WFSnapshotField $actionSnap 'KeyExisted'
+                if (-not ($keyExisted -is [bool])) { return "Action $idx 'KeyExisted' alani eksik veya bool degil" }
+            }
+            'DeleteValue' { }
+            'UseDefaultValue' { }
+            default { return "Action $idx katalog RevertMode desteklenmiyor: $revertMode" }
+        }
+    }
+    return $null
+}
+
+function Test-WFSnapshotStoreSecure {
+    # Snapshot deposunu (dizin, ust dizin, snapshot dosyasi) ACL acisindan denetler. Sahip ve yazma/silme/izin
+    # degistirme haklari yalniz SYSTEM, Administrators, TrustedInstaller ve islemi calistiran (yonetici) kullanicida
+    # olmali; aksi halde standart bir kullanici yukseltilmis rollback'in yazacagi degeri secebilir.
+    # Guvenliyse $null, degilse sebep metni doner.
+    param([Parameter(Mandatory = $true)][string[]]$Paths)
+
+    $trusted = @(
+        'S-1-5-18',                                                       # LocalSystem
+        'S-1-5-32-544',                                                   # BUILTIN\Administrators
+        'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'  # NT SERVICE\TrustedInstaller
+    )
+    $currentUser = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+    if ($null -ne $currentUser) { $trusted += $currentUser.Value }
+    $creatorSids = @('S-1-3-0', 'S-1-3-1')                                # CREATOR OWNER / CREATOR GROUP (yalniz inherit-only)
+    # WriteData/AddFile 0x2, AppendData/AddSubdirectory 0x4, WriteEA 0x10, DeleteChild 0x40, WriteAttributes 0x100,
+    # Delete 0x10000, WriteDAC 0x40000, WriteOwner 0x80000, GenericAll 0x10000000, GenericWrite 0x40000000
+    $writeMask = 0x2 -bor 0x4 -bor 0x10 -bor 0x40 -bor 0x100 -bor 0x10000 -bor 0x40000 -bor 0x80000 -bor 0x10000000 -bor 0x40000000
+    $sidType = [System.Security.Principal.SecurityIdentifier]
+
+    foreach ($p in $Paths) {
+        if ([string]::IsNullOrEmpty($p)) { continue }
+        try {
+            $acl = Get-Acl -LiteralPath $p -ErrorAction Stop
+            $owner = $acl.GetOwner($sidType).Value
+            if ($trusted -notcontains $owner) { return "Guvenilmeyen sahip ($owner): $p" }
+            foreach ($rule in $acl.GetAccessRules($true, $true, $sidType)) {
+                if ($rule.AccessControlType -ne [System.Security.AccessControl.AccessControlType]::Allow) { continue }
+                $sid = $rule.IdentityReference.Value
+                if ($trusted -contains $sid) { continue }
+                $inheritOnly = ($rule.PropagationFlags -band [System.Security.AccessControl.PropagationFlags]::InheritOnly) -ne 0
+                if ($inheritOnly -and $creatorSids -contains $sid) { continue }
+                if ($inheritOnly) { continue }   # Bu nesneye uygulanmaz; alt dosyalar ayrica denetlenir
+                if (([int64][int]$rule.FileSystemRights -band $writeMask) -ne 0) {
+                    return "Guvenilmeyen hesaba ($sid) yazma/silme hakki verilmis: $p"
+                }
+            }
+        }
+        catch {
+            return "ACL okunamadi: $p ($($_.Exception.Message))"
+        }
+    }
+    return $null
+}
+
 function Undo-WFSingleTweak {
     # Snapshot'tan gercek eski durumu geri yukler.
     # Snapshot yoksa katalog DefaultValue fallback'i kullanilir.
@@ -494,6 +613,12 @@ function Undo-WFSingleTweak {
     if ($null -ne $snapFile) {
         Write-WFLog -Message "[$($Tweak.Id)] Snapshot bulundu: $snapFile" -Level 'INFO' -Source 'TweakEngine'
 
+        $storeIssue = Test-WFSnapshotStoreSecure -Paths @($Script:WF_BackupTweaks, [System.IO.Path]::GetDirectoryName($Script:WF_BackupTweaks.TrimEnd('\')), $snapFile)
+        if ($null -ne $storeIssue) {
+            Write-WFLog -Message "[$($Tweak.Id)] Snapshot deposu guvenli degil, geri alma yapilmadi: $storeIssue" -Level 'ERROR' -Source 'TweakEngine'
+            return [ordered]@{ Result = 'Failed'; Reason = 'Snapshot deposu standart kullanicilarca yazilabilir; geri alma yapilmadi'; ItemsReverted = 0; ItemsFailed = 0 }
+        }
+
         try {
             $snapRaw = Get-Content -LiteralPath $snapFile -Raw -Encoding UTF8 -ErrorAction Stop
             $snap = $snapRaw | ConvertFrom-Json
@@ -504,73 +629,82 @@ function Undo-WFSingleTweak {
         }
 
         $catalogMismatch = Test-WFSnapshotAgainstCatalog -Tweak $Tweak -Snapshot $snap
+        if ($null -eq $catalogMismatch) { $catalogMismatch = Test-WFSnapshotSchema -Tweak $Tweak -Snapshot $snap }
         if ($null -ne $catalogMismatch) {
-            Write-WFLog -Message "[$($Tweak.Id)] Snapshot reddedildi (katalog allowlist): $catalogMismatch | $snapFile" -Level 'ERROR' -Source 'TweakEngine'
+            Write-WFLog -Message "[$($Tweak.Id)] Snapshot reddedildi (katalog/sema dogrulamasi): $catalogMismatch | $snapFile" -Level 'ERROR' -Source 'TweakEngine'
             return [ordered]@{ Result = 'Failed'; Reason = 'Snapshot katalogla uyumsuz; geri alma yapilmadi'; ItemsReverted = 0; ItemsFailed = 0 }
         }
 
         $reverted = 0
         $failed = 0
+        $catActions = @($Tweak.Actions)
 
-        foreach ($actionSnap in $snap.Actions) {
-            if (-not $actionSnap.Applied) {
-                Write-WFLog -Message "[$($Tweak.Id)] Action $($actionSnap.Index) hic uygulanmamis, atlaniyor." -Level 'INFO' -Source 'TweakEngine'
+        # Hedef (Path/Property/RevertMode/Type) her zaman katalogdan; snapshot yalniz dogrulanmis onceki durumu tasir.
+        foreach ($actionSnap in @(Get-WFSnapshotField $snap 'Actions')) {
+            $idx = [int](Get-WFSnapshotField $actionSnap 'Index')
+            $catAction = $catActions[$idx]
+            $catTypeRaw = Get-WFSnapshotField $catAction 'Type'
+            if (($null -ne $catTypeRaw) -and ([string]$catTypeRaw -eq 'Powercfg')) {
+                Write-WFLog -Message "[$($Tweak.Id)] Action $idx Powercfg; snapshot ile geri alinmaz, atlaniyor." -Level 'INFO' -Source 'TweakEngine'
+                continue
+            }
+            if (-not [bool](Get-WFSnapshotField $actionSnap 'Applied')) {
+                Write-WFLog -Message "[$($Tweak.Id)] Action $idx hic uygulanmamis, atlaniyor." -Level 'INFO' -Source 'TweakEngine'
                 continue
             }
 
+            $tPath = [string]$catAction.Path
+            $tProperty = [string]$catAction.Property
             try {
-                switch ($actionSnap.RevertMode) {
+                switch -CaseSensitive ([string]$catAction.RevertMode) {
                     'RestorePrevious' {
-                        if (-not $actionSnap.ValueExisted) {
+                        if (-not [bool](Get-WFSnapshotField $actionSnap 'ValueExisted')) {
                             # Tweak oncesi bu deger yoktu -> sil
-                            Remove-WFRegistryValue -Path $actionSnap.Path -Property $actionSnap.Property
+                            Remove-WFRegistryValue -Path $tPath -Property $tProperty
                             Write-WFLog -Message "[$($Tweak.Id)] RestorePrevious: deger silindi (onceden yoktu)." -Level 'INFO' -Source 'TweakEngine'
                         }
                         else {
-                            # Onceki gercek degeri yaz
-                            $prevType = if ($null -ne $actionSnap.PreviousValueType) { $actionSnap.PreviousValueType } else { 'String' }
-                            Set-WFRegistryValue -Path $actionSnap.Path -Property $actionSnap.Property -ValueType $prevType -Value $actionSnap.PreviousValue
-                            Write-WFLog -Message "[$($Tweak.Id)] RestorePrevious: $($actionSnap.Property) = $($actionSnap.PreviousValue)" -Level 'INFO' -Source 'TweakEngine'
+                            # Onceki gercek degeri yaz (tip ve deger Test-WFSnapshotSchema ile dogrulandi)
+                            $prevType = [string](Get-WFSnapshotField $actionSnap 'PreviousValueType')
+                            $prevValue = Get-WFSnapshotField $actionSnap 'PreviousValue'
+                            Set-WFRegistryValue -Path $tPath -Property $tProperty -ValueType $prevType -Value $prevValue
+                            Write-WFLog -Message "[$($Tweak.Id)] RestorePrevious: $tProperty = $prevValue" -Level 'INFO' -Source 'TweakEngine'
                         }
                     }
                     'UseDefaultValue' {
-                        # DefaultValue her zaman katalogdan alinir (snapshot JSON'una guvenilmez)
-                        $catDefault = @($Tweak.Actions)[[int]$actionSnap.Index].DefaultValue
+                        # DefaultValue ve ValueType her zaman katalogdan alinir (snapshot JSON'una guvenilmez)
+                        $catDefault = $catAction.DefaultValue
                         if ($null -ne $catDefault) {
-                            # ValueType: snapshot'ta PreviousValueType'tan al; yoksa catalog'dan
-                            $defType = if ($null -ne $actionSnap.PreviousValueType) { $actionSnap.PreviousValueType } else { 'DWord' }
-                            Set-WFRegistryValue -Path $actionSnap.Path -Property $actionSnap.Property -ValueType $defType -Value $catDefault
-                            Write-WFLog -Message "[$($Tweak.Id)] UseDefaultValue: $($actionSnap.Property) = $catDefault" -Level 'INFO' -Source 'TweakEngine'
+                            $defType = if ($null -ne $catAction.ValueType) { [string]$catAction.ValueType } else { 'DWord' }
+                            Set-WFRegistryValue -Path $tPath -Property $tProperty -ValueType $defType -Value $catDefault
+                            Write-WFLog -Message "[$($Tweak.Id)] UseDefaultValue: $tProperty = $catDefault" -Level 'INFO' -Source 'TweakEngine'
                         }
                         else {
-                            Remove-WFRegistryValue -Path $actionSnap.Path -Property $actionSnap.Property
-                            Write-WFLog -Message "[$($Tweak.Id)] UseDefaultValue: DefaultValue $null, deger silindi." -Level 'INFO' -Source 'TweakEngine'
+                            Remove-WFRegistryValue -Path $tPath -Property $tProperty
+                            Write-WFLog -Message "[$($Tweak.Id)] UseDefaultValue: DefaultValue yok, deger silindi." -Level 'INFO' -Source 'TweakEngine'
                         }
                     }
                     'DeleteValue' {
-                        Remove-WFRegistryValue -Path $actionSnap.Path -Property $actionSnap.Property
-                        Write-WFLog -Message "[$($Tweak.Id)] DeleteValue: $($actionSnap.Property) silindi." -Level 'INFO' -Source 'TweakEngine'
+                        Remove-WFRegistryValue -Path $tPath -Property $tProperty
+                        Write-WFLog -Message "[$($Tweak.Id)] DeleteValue: $tProperty silindi." -Level 'INFO' -Source 'TweakEngine'
                     }
                     'DeleteKeyIfCreated' {
-                        if (-not $actionSnap.KeyExisted) {
-                            Remove-WFRegistryKeyTree -Path $actionSnap.Path
-                            Write-WFLog -Message "[$($Tweak.Id)] DeleteKeyIfCreated: $($actionSnap.Path) silindi." -Level 'INFO' -Source 'TweakEngine'
+                        if (-not [bool](Get-WFSnapshotField $actionSnap 'KeyExisted')) {
+                            Remove-WFRegistryKeyTree -Path $tPath
+                            Write-WFLog -Message "[$($Tweak.Id)] DeleteKeyIfCreated: $tPath silindi." -Level 'INFO' -Source 'TweakEngine'
                         }
                         else {
-                            # Key onceden vardi; sadece degeri sil, key'i biraK
-                            Remove-WFRegistryValue -Path $actionSnap.Path -Property $actionSnap.Property
+                            # Key onceden vardi; sadece degeri sil, key'i birak
+                            Remove-WFRegistryValue -Path $tPath -Property $tProperty
                             Write-WFLog -Message "[$($Tweak.Id)] DeleteKeyIfCreated->fallback DeleteValue: key onceden vardi." -Level 'INFO' -Source 'TweakEngine'
                         }
-                    }
-                    default {
-                        Write-WFLog -Message "[$($Tweak.Id)] Bilinmeyen RevertMode: $($actionSnap.RevertMode)" -Level 'WARN' -Source 'TweakEngine'
                     }
                 }
                 $reverted++
             }
             catch {
                 $failed++
-                Write-WFLog -Message "[$($Tweak.Id)] Rollback action $($actionSnap.Index) hatasi: $($_.Exception.Message)" -Level 'ERROR' -Source 'TweakEngine'
+                Write-WFLog -Message "[$($Tweak.Id)] Rollback action $idx hatasi: $($_.Exception.Message)" -Level 'ERROR' -Source 'TweakEngine'
             }
         }
 

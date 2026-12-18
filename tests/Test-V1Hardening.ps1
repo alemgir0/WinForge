@@ -95,7 +95,7 @@ function Remove-Junction {
 
 # ---- Load v1 functions under test -------------------------------------------------------------
 Import-V1Function -File 'WinForge.ps1' -Name 'Import-WFDataFile'
-Import-V1Function -File 'modules\Set-WindowsTweaks.ps1' -Name 'Get-WFSnapshotField', 'Test-WFSnapshotAgainstCatalog', 'Test-WFJsonInteger', 'Test-WFSnapshotSchema', 'Test-WFSnapshotStoreSecure', 'Undo-WFSingleTweak', 'Get-WFLatestSnapshotFile', 'Get-WFRegistryParentPath'
+Import-V1Function -File 'modules\Set-WindowsTweaks.ps1' -Name 'Get-WFSnapshotField', 'Test-WFSnapshotAgainstCatalog', 'Test-WFJsonInteger', 'Test-WFSnapshotSchema', 'Get-WFSnapshotTrust', 'Test-WFAclTrusted', 'Get-WFSnapshotMask', 'Test-WFSnapshotStoreSecure', 'Test-WFDirectoryPresent', 'Test-WFSnapshotStoreChainSecure', 'Get-WFSnapshotLookup', 'Read-WFSnapshotSecure', 'Undo-WFSingleTweak', 'Get-WFRegistryParentPath'
 Import-V1Function -File 'modules\Invoke-Maintenance.ps1' -Name 'Initialize-WFSafeTempDelete', 'Invoke-WFTempTreeClean', 'Clear-WFTempFiles'
 
 # Real Remove-WFRegistryKeyTree under another name (the mock below keeps the original name for Undo tests).
@@ -132,6 +132,10 @@ Set-Acl -LiteralPath (Join-Path $workRoot 'backups') -AclObject $secureAcl
 $tweaksAcl = Get-Acl -LiteralPath $Script:WF_BackupTweaks
 $tweaksAcl.SetAccessRuleProtection($false, $false)
 Set-Acl -LiteralPath $Script:WF_BackupTweaks -AclObject $tweaksAcl
+# Production checks the ancestor chain up to the volume root. The user %TEMP% can legitimately grant untrusted
+# principals DeleteChild (sandbox capability SIDs), so the fixture stops the chain at $workRoot; RB-15 builds its own
+# insecure ancestor to cover the ancestor check deterministically.
+$Script:WF_SnapshotChainStop = $workRoot
 
 function New-SnapshotFile {
     param([string]$TweakId, [object[]]$Actions, [string]$SnapshotTweakId = $null)
@@ -379,6 +383,63 @@ try {
         $threw = $null
         try { Remove-WFRegistryKeyTreeReal -Path $missing } catch { $threw = $_.Exception.Message }
         Assert-Equal $null $threw 'Remove-WFRegistryKeyTree does not throw on PS 5.1/7'
+    }
+
+    Invoke-Case 'RB-15' 'Store errors fail closed: listing denied, insecure ancestor and insecure snapshot file never fall back' {
+        $okAction = @{ Index = 0; Path = 'HKCU:\Software\WinForgeTest\Allowed'; Property = 'Value1'; RevertMode = 'RestorePrevious'; ValueExisted = $true; PreviousValue = 5; PreviousValueType = 'DWord'; Applied = $true }
+        $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+        # a) verified absence (store present, no snapshot) -> catalog fallback runs
+        Get-ChildItem -LiteralPath $Script:WF_BackupTweaks -File | Remove-Item -Force
+        $script:RegistryCalls.Clear()
+        $r = Undo-WFSingleTweak -Tweak $syntheticTweak
+        Assert-True ($script:RegistryCalls.Count -gt 0) 'Fallback runs only for a verified missing snapshot'
+        Assert-True ($r.Reason -match 'Snapshot yok') 'Fallback reason'
+
+        # b) listing denied -> Failed, zero writes (old code: SilentlyContinue -> fallback)
+        $deny = New-Object System.Security.AccessControl.FileSystemAccessRule($me, [System.Security.AccessControl.FileSystemRights]::ListDirectory, [System.Security.AccessControl.AccessControlType]::Deny)
+        $acl = Get-Acl -LiteralPath $Script:WF_BackupTweaks; $acl.AddAccessRule($deny); Set-Acl -LiteralPath $Script:WF_BackupTweaks -AclObject $acl
+        try {
+            $script:RegistryCalls.Clear()
+            $r = Undo-WFSingleTweak -Tweak $syntheticTweak
+            Assert-Equal 'Failed' $r.Result 'Listing denied'
+            Assert-Equal 0 $script:RegistryCalls.Count 'No fallback writes when listing fails'
+        }
+        finally { $acl = Get-Acl -LiteralPath $Script:WF_BackupTweaks; $null = $acl.RemoveAccessRule($deny); Set-Acl -LiteralPath $Script:WF_BackupTweaks -AclObject $acl }
+
+        # c) insecure ancestor: BUILTIN\Users may delete/rename children of a directory above 'backups'
+        $savedStore = $Script:WF_BackupTweaks
+        $insecure = Join-Path $workRoot 'insecure_parent'
+        $altBackups = Join-Path $insecure 'backups'
+        $altStore = Join-Path $altBackups 'tweaks'
+        New-Item -ItemType Directory -Path $altStore -Force | Out-Null
+        Set-Acl -LiteralPath $altBackups -AclObject $secureAcl
+        $insAcl = Get-Acl -LiteralPath $insecure
+        $insAcl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule(
+            (New-Object System.Security.Principal.SecurityIdentifier('S-1-5-32-545')), [System.Security.AccessControl.FileSystemRights]::DeleteSubdirectoriesAndFiles, [System.Security.AccessControl.AccessControlType]::Allow)))
+        Set-Acl -LiteralPath $insecure -AclObject $insAcl
+        try {
+            $Script:WF_BackupTweaks = $altStore
+            $script:RegistryCalls.Clear()
+            $r = Undo-WFSingleTweak -Tweak $syntheticTweak
+            Assert-Equal 'Failed' $r.Result 'Insecure ancestor, no snapshot: no fallback'
+            New-SnapshotFile -TweakId 'SyntheticRollback' -Actions @($okAction)
+            Assert-Equal 'Failed' (Undo-WFSingleTweak -Tweak $syntheticTweak).Result 'Insecure ancestor with snapshot'
+            Assert-Equal 0 $script:RegistryCalls.Count 'No writes under an insecure ancestor'
+            Assert-True ($null -ne (Test-WFSnapshotStoreChainSecure -StorePath $altStore).Issue) 'Chain check names the ancestor'
+        }
+        finally { $Script:WF_BackupTweaks = $savedStore }
+
+        # d) snapshot FILE writable by BUILTIN\Users (ACL read from the open handle) -> Failed
+        New-SnapshotFile -TweakId 'SyntheticRollback' -Actions @($okAction)
+        $snapPath = @(Get-ChildItem -LiteralPath $Script:WF_BackupTweaks -File)[0].FullName
+        $fAcl = Get-Acl -LiteralPath $snapPath
+        $fAcl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule((New-Object System.Security.Principal.SecurityIdentifier('S-1-5-32-545')), [System.Security.AccessControl.FileSystemRights]::Write, [System.Security.AccessControl.AccessControlType]::Allow)))
+        Set-Acl -LiteralPath $snapPath -AclObject $fAcl
+        $script:RegistryCalls.Clear()
+        Assert-Equal 'Failed' (Undo-WFSingleTweak -Tweak $syntheticTweak).Result 'Insecure snapshot file'
+        Assert-Equal 0 $script:RegistryCalls.Count 'No writes from an insecure snapshot file'
+        New-SnapshotFile -TweakId 'SyntheticRollback' -Actions @($okAction)
+        Assert-Equal 'Success' (Undo-WFSingleTweak -Tweak $syntheticTweak).Result 'Secure snapshot accepted again'
     }
 
     $arrayTweak = @{

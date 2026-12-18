@@ -305,16 +305,6 @@ function Save-WFSnapshotToDisk {
     }
 }
 
-function Get-WFLatestSnapshotFile {
-    param([string]$TweakId)
-
-    $files = Get-ChildItem -LiteralPath $Script:WF_BackupTweaks -Filter "$TweakId`_*.json" -ErrorAction SilentlyContinue |
-    Sort-Object LastWriteTime -Descending
-
-    if ($null -eq $files -or @($files).Count -eq 0) { return $null }
-    return @($files)[0].FullName
-}
-
 # ================================================================
 # TWEAK UYGULAMA
 # ================================================================
@@ -571,13 +561,8 @@ function Test-WFSnapshotSchema {
     return $null
 }
 
-function Test-WFSnapshotStoreSecure {
-    # Snapshot deposunu (dizin, ust dizin, snapshot dosyasi) ACL acisindan denetler. Sahip ve yazma/silme/izin
-    # degistirme haklari yalniz SYSTEM, Administrators, TrustedInstaller ve islemi calistiran (yonetici) kullanicida
-    # olmali; aksi halde standart bir kullanici yukseltilmis rollback'in yazacagi degeri secebilir.
-    # Guvenliyse $null, degilse sebep metni doner.
-    param([Parameter(Mandatory = $true)][string[]]$Paths)
-
+function Get-WFSnapshotTrust {
+    # Guvenilen SID'ler: SYSTEM, Administrators, TrustedInstaller ve islemi calistiran (yonetici) kullanici.
     $trusted = @(
         'S-1-5-18',                                                       # LocalSystem
         'S-1-5-32-544',                                                   # BUILTIN\Administrators
@@ -585,29 +570,47 @@ function Test-WFSnapshotStoreSecure {
     )
     $currentUser = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
     if ($null -ne $currentUser) { $trusted += $currentUser.Value }
-    $creatorSids = @('S-1-3-0', 'S-1-3-1')                                # CREATOR OWNER / CREATOR GROUP (yalniz inherit-only)
-    # WriteData/AddFile 0x2, AppendData/AddSubdirectory 0x4, WriteEA 0x10, DeleteChild 0x40, WriteAttributes 0x100,
-    # Delete 0x10000, WriteDAC 0x40000, WriteOwner 0x80000, GenericAll 0x10000000, GenericWrite 0x40000000
-    $writeMask = 0x2 -bor 0x4 -bor 0x10 -bor 0x40 -bor 0x100 -bor 0x10000 -bor 0x40000 -bor 0x80000 -bor 0x10000000 -bor 0x40000000
-    $sidType = [System.Security.Principal.SecurityIdentifier]
+    return $trusted
+}
 
+function Test-WFAclTrusted {
+    # Tek bir ACL'yi denetler: sahip guvenilir olmali; $Mask haklarindan birini veren Allow ACE yalniz guvenilen
+    # hesaplarda olabilir (inherit-only ACE'ler bu nesneye uygulanmaz). Guvenliyse $null, degilse sebep doner.
+    param([Parameter(Mandatory = $true)]$Acl, [Parameter(Mandatory = $true)][string]$Label, [Parameter(Mandatory = $true)][int64]$Mask)
+    $trusted = Get-WFSnapshotTrust
+    $sidType = [System.Security.Principal.SecurityIdentifier]
+    $owner = $Acl.GetOwner($sidType)
+    if ($null -eq $owner -or $trusted -notcontains $owner.Value) { return "Guvenilmeyen sahip ($owner): $Label" }
+    foreach ($rule in $Acl.GetAccessRules($true, $true, $sidType)) {
+        if ($rule.AccessControlType -ne [System.Security.AccessControl.AccessControlType]::Allow) { continue }
+        $sid = $rule.IdentityReference.Value
+        if ($trusted -contains $sid) { continue }
+        if (($rule.PropagationFlags -band [System.Security.AccessControl.PropagationFlags]::InheritOnly) -ne 0) { continue }
+        if (([int64][int]$rule.FileSystemRights -band $Mask) -ne 0) {
+            return "Guvenilmeyen hesaba ($sid) yazma/silme hakki verilmis: $Label"
+        }
+    }
+    return $null
+}
+
+function Get-WFSnapshotMask {
+    # Write: WriteData/AddFile 0x2, AppendData/AddSubdirectory 0x4, WriteEA 0x10, DeleteChild 0x40, WriteAttributes 0x100,
+    #        Delete 0x10000, WriteDAC 0x40000, WriteOwner 0x80000, GenericAll 0x10000000, GenericWrite 0x40000000
+    # Ancestor: girdiyi yeniden adlandirma/silme/izin degistirme (DeleteChild, Delete, WriteDAC, WriteOwner, GenericAll,
+    #        GenericWrite). Yeni alt klasor olusturma (ornegin C:\ AppendData) mevcut zinciri degistiremez.
+    param([ValidateSet('Write', 'Ancestor')][string]$Kind)
+    if ($Kind -eq 'Write') { return [int64](0x2 -bor 0x4 -bor 0x10 -bor 0x40 -bor 0x100 -bor 0x10000 -bor 0x40000 -bor 0x80000 -bor 0x10000000 -bor 0x40000000) }
+    return [int64](0x40 -bor 0x10000 -bor 0x40000 -bor 0x80000 -bor 0x10000000 -bor 0x40000000)
+}
+
+function Test-WFSnapshotStoreSecure {
+    # Verilen yollarin ACL'lerini tam yazma maskesiyle denetler. Guvenliyse $null, degilse sebep doner.
+    param([Parameter(Mandatory = $true)][string[]]$Paths)
     foreach ($p in $Paths) {
         if ([string]::IsNullOrEmpty($p)) { continue }
         try {
-            $acl = Get-Acl -LiteralPath $p -ErrorAction Stop
-            $owner = $acl.GetOwner($sidType).Value
-            if ($trusted -notcontains $owner) { return "Guvenilmeyen sahip ($owner): $p" }
-            foreach ($rule in $acl.GetAccessRules($true, $true, $sidType)) {
-                if ($rule.AccessControlType -ne [System.Security.AccessControl.AccessControlType]::Allow) { continue }
-                $sid = $rule.IdentityReference.Value
-                if ($trusted -contains $sid) { continue }
-                $inheritOnly = ($rule.PropagationFlags -band [System.Security.AccessControl.PropagationFlags]::InheritOnly) -ne 0
-                if ($inheritOnly -and $creatorSids -contains $sid) { continue }
-                if ($inheritOnly) { continue }   # Bu nesneye uygulanmaz; alt dosyalar ayrica denetlenir
-                if (([int64][int]$rule.FileSystemRights -band $writeMask) -ne 0) {
-                    return "Guvenilmeyen hesaba ($sid) yazma/silme hakki verilmis: $p"
-                }
-            }
+            $issue = Test-WFAclTrusted -Acl (Get-Acl -LiteralPath $p -ErrorAction Stop) -Label $p -Mask (Get-WFSnapshotMask -Kind Write)
+            if ($null -ne $issue) { return $issue }
         }
         catch {
             return "ACL okunamadi: $p ($($_.Exception.Message))"
@@ -616,9 +619,113 @@ function Test-WFSnapshotStoreSecure {
     return $null
 }
 
+function Test-WFDirectoryPresent {
+    # $true/$false; yalniz 'bulunamadi' durumu $false olur, erisim vb. hatalar firlatilir (fail-closed).
+    param([Parameter(Mandatory = $true)][string]$Path)
+    try {
+        $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+    }
+    catch [System.Management.Automation.ItemNotFoundException] {
+        return $false
+    }
+    if (-not $item.PSIsContainer) { throw "Dizin bekleniyordu: $Path" }
+    if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { throw "Snapshot zinciri reparse point iceriyor: $Path" }
+    return $true
+}
+
+function Test-WFSnapshotStoreChainSecure {
+    # Snapshot deposu (backups\tweaks), ust dizini (backups) tam yazma maskesiyle; daha ust dizinler volume kokune
+    # (veya $Script:WF_SnapshotChainStop) kadar ust dizin maskesiyle denetlenir. Zincirde reparse point olamaz.
+    # Donus: @{ Issue = $null|sebep; StoreExists = bool }. Erisim hatalari Issue olarak doner (fail-closed).
+    param([Parameter(Mandatory = $true)][string]$StorePath)
+    try {
+        $store = [System.IO.Path]::GetFullPath($StorePath).TrimEnd('\')
+        $backups = [System.IO.Path]::GetDirectoryName($store)
+        # Durma noktasi (dahil degil): yalniz testler $Script:WF_SnapshotChainStop ayarlar; uretimde volume kokune kadar.
+        $stopRaw = Get-Variable -Name WF_SnapshotChainStop -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+        $stop = if ($stopRaw) { [System.IO.Path]::GetFullPath([string]$stopRaw).TrimEnd('\') } else { $null }
+        $storeExists = Test-WFDirectoryPresent -Path $store
+        if ($storeExists) {
+            $issue = Test-WFAclTrusted -Acl (Get-Acl -LiteralPath $store -ErrorAction Stop) -Label $store -Mask (Get-WFSnapshotMask -Kind Write)
+            if ($null -ne $issue) { return @{ Issue = $issue; StoreExists = $true } }
+        }
+        $current = $backups
+        $first = $true
+        while (-not [string]::IsNullOrEmpty($current)) {
+            if ($null -ne $stop -and [string]::Equals($current.TrimEnd('\'), $stop, [System.StringComparison]::OrdinalIgnoreCase)) { break }
+            if (Test-WFDirectoryPresent -Path $current) {
+                $mask = if ($first) { (Get-WFSnapshotMask -Kind Write) } else { (Get-WFSnapshotMask -Kind Ancestor) }
+                $issue = Test-WFAclTrusted -Acl (Get-Acl -LiteralPath $current -ErrorAction Stop) -Label $current -Mask $mask
+                if ($null -ne $issue) { return @{ Issue = $issue; StoreExists = $storeExists } }
+            }
+            elseif ($storeExists) {
+                return @{ Issue = "Snapshot zinciri tutarsiz: $current"; StoreExists = $storeExists }
+            }
+            $first = $false
+            $current = [System.IO.Path]::GetDirectoryName($current)
+        }
+        return @{ Issue = $null; StoreExists = $storeExists }
+    }
+    catch {
+        return @{ Issue = "Snapshot zinciri dogrulanamadi: $($_.Exception.Message)"; StoreExists = $false }
+    }
+}
+
+function Get-WFSnapshotLookup {
+    # Donus: @{ Status = 'Found' | 'None' | 'Error'; Path; Reason }
+    # 'None' YALNIZ guvenli zincir + basarili listeleme sonucunda doner; her erisim/listeleme hatasi 'Error' olur.
+    param([Parameter(Mandatory = $true)][string]$TweakId)
+    $chain = Test-WFSnapshotStoreChainSecure -StorePath $Script:WF_BackupTweaks
+    if ($null -ne $chain.Issue) { return @{ Status = 'Error'; Path = $null; Reason = $chain.Issue } }
+    if (-not $chain.StoreExists) { return @{ Status = 'None'; Path = $null; Reason = 'Snapshot deposu yok' } }
+    try {
+        # Get-ChildItem PS 7'de erisilemeyen dizini sessizce bos listeler (.NET IgnoreInaccessible); bu yuzden
+        # erisim hatasi firlatan dogrudan listeleme kullanilir.
+        $pattern = "$TweakId`_*.json"
+        if ($PSVersionTable.PSVersion.Major -ge 6) {
+            $options = New-Object System.IO.EnumerationOptions
+            $options.IgnoreInaccessible = $false
+            $options.AttributesToSkip = [System.IO.FileAttributes]0
+            $options.RecurseSubdirectories = $false
+            $names = [System.IO.Directory]::GetFiles($Script:WF_BackupTweaks, $pattern, $options)
+        }
+        else {
+            $names = [System.IO.Directory]::GetFiles($Script:WF_BackupTweaks, $pattern)
+        }
+        $files = @($names | ForEach-Object { New-Object System.IO.FileInfo($_) } | Sort-Object LastWriteTime -Descending)
+    }
+    catch {
+        return @{ Status = 'Error'; Path = $null; Reason = "Snapshot listelenemedi: $($_.Exception.Message)" }
+    }
+    if ($files.Count -eq 0) { return @{ Status = 'None'; Path = $null; Reason = 'Snapshot yok' } }
+    return @{ Status = 'Found'; Path = $files[0].FullName; Reason = '' }
+}
+
+function Read-WFSnapshotSecure {
+    # ACL denetimi ve veri okumasi AYNI acik handle uzerinden yapilir (FileShare.Read: okuma sirasinda yazma,
+    # silme veya yeniden adlandirma yok). Donus: @{ Text; Issue }
+    param([Parameter(Mandatory = $true)][string]$Path)
+    $fs = $null
+    try {
+        $fs = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read)
+        if ($fs.Length -gt 1MB) { return @{ Text = $null; Issue = "Snapshot cok buyuk: $Path" } }
+        $acl = if ($PSVersionTable.PSVersion.Major -ge 6) { [System.IO.FileSystemAclExtensions]::GetAccessControl($fs) } else { $fs.GetAccessControl() }
+        $issue = Test-WFAclTrusted -Acl $acl -Label $Path -Mask (Get-WFSnapshotMask -Kind Write)
+        if ($null -ne $issue) { return @{ Text = $null; Issue = $issue } }
+        $reader = New-Object System.IO.StreamReader($fs, (New-Object System.Text.UTF8Encoding($false)), $true)
+        return @{ Text = $reader.ReadToEnd(); Issue = $null }
+    }
+    catch {
+        return @{ Text = $null; Issue = "Snapshot okunamadi: $($_.Exception.Message)" }
+    }
+    finally {
+        if ($null -ne $fs) { $fs.Dispose() }
+    }
+}
+
 function Undo-WFSingleTweak {
     # Snapshot'tan gercek eski durumu geri yukler.
-    # Snapshot yoksa katalog DefaultValue fallback'i kullanilir.
+    # Yalniz dogrulanmis snapshot yoklugunda katalog DefaultValue fallback'i kullanilir; depo hatasi fail-closed.
     # Donusu: ordered @{ Result; Reason; ItemsReverted; ItemsFailed }
     param($Tweak)
 
@@ -626,21 +733,27 @@ function Undo-WFSingleTweak {
         return [ordered]@{ Result = 'NoRollback'; Reason = 'Bu tweak icin geri alma desteklenmiyor'; ItemsReverted = 0; ItemsFailed = 0 }
     }
 
-    $snapFile = Get-WFLatestSnapshotFile -TweakId $Tweak.Id
+    # Depo zinciri (dizin, ust dizinler) once dogrulanir; listeleme/erisim hatasi fail-closed (katalog varsayilanina
+    # DUSULMEZ). Varsayilan fallback yalniz dogrulanmis "snapshot yok" durumunda calisir.
+    $lookup = Get-WFSnapshotLookup -TweakId $Tweak.Id
+    if ($lookup.Status -eq 'Error') {
+        Write-WFLog -Message "[$($Tweak.Id)] Snapshot deposu dogrulanamadi veya guvenli degil, geri alma yapilmadi: $($lookup.Reason)" -Level 'ERROR' -Source 'TweakEngine'
+        return [ordered]@{ Result = 'Failed'; Reason = 'Snapshot deposu dogrulanamadi veya standart kullanicilarca degistirilebilir; geri alma yapilmadi'; ItemsReverted = 0; ItemsFailed = 0 }
+    }
 
     # --- Snapshot varsa: gercek onceki durumu geri al ---
-    if ($null -ne $snapFile) {
+    if ($lookup.Status -eq 'Found') {
+        $snapFile = $lookup.Path
         Write-WFLog -Message "[$($Tweak.Id)] Snapshot bulundu: $snapFile" -Level 'INFO' -Source 'TweakEngine'
 
-        $storeIssue = Test-WFSnapshotStoreSecure -Paths @($Script:WF_BackupTweaks, [System.IO.Path]::GetDirectoryName($Script:WF_BackupTweaks.TrimEnd('\')), $snapFile)
-        if ($null -ne $storeIssue) {
-            Write-WFLog -Message "[$($Tweak.Id)] Snapshot deposu guvenli degil, geri alma yapilmadi: $storeIssue" -Level 'ERROR' -Source 'TweakEngine'
-            return [ordered]@{ Result = 'Failed'; Reason = 'Snapshot deposu standart kullanicilarca yazilabilir; geri alma yapilmadi'; ItemsReverted = 0; ItemsFailed = 0 }
+        # ACL denetimi ve okuma ayni acik dosya handle'i uzerinden
+        $read = Read-WFSnapshotSecure -Path $snapFile
+        if ($null -ne $read.Issue) {
+            Write-WFLog -Message "[$($Tweak.Id)] Snapshot guvenli okunamadi, geri alma yapilmadi: $($read.Issue)" -Level 'ERROR' -Source 'TweakEngine'
+            return [ordered]@{ Result = 'Failed'; Reason = 'Snapshot deposu/dosyasi guvenli degil veya okunamadi; geri alma yapilmadi'; ItemsReverted = 0; ItemsFailed = 0 }
         }
-
         try {
-            $snapRaw = Get-Content -LiteralPath $snapFile -Raw -Encoding UTF8 -ErrorAction Stop
-            $snap = $snapRaw | ConvertFrom-Json
+            $snap = $read.Text | ConvertFrom-Json
         }
         catch {
             Write-WFLog -Message "[$($Tweak.Id)] Snapshot okunamadi: $($_.Exception.Message)" -Level 'ERROR' -Source 'TweakEngine'
@@ -745,8 +858,8 @@ function Undo-WFSingleTweak {
         }
     }
 
-    # --- Snapshot yok: DefaultValue fallback (son care) ---
-    Write-WFLog -Message "[$($Tweak.Id)] Snapshot bulunamadi. DefaultValue fallback kullaniliyor." -Level 'WARN' -Source 'TweakEngine'
+    # --- Dogrulanmis snapshot yoklugu: DefaultValue fallback (son care) ---
+    Write-WFLog -Message "[$($Tweak.Id)] Snapshot bulunamadi ($($lookup.Reason)). DefaultValue fallback kullaniliyor." -Level 'WARN' -Source 'TweakEngine'
 
     $reverted = 0
     $failed = 0
@@ -1071,7 +1184,8 @@ function Show-WFRollbackMenu {
     $rollbackable = [System.Collections.Generic.List[hashtable]]::new()
     foreach ($tw in $Tweaks) {
         if (-not $tw.SupportsRollback) { continue }
-        $snapFile = Get-WFLatestSnapshotFile -TweakId $tw.Id
+        $lookup = Get-WFSnapshotLookup -TweakId $tw.Id
+        $snapFile = if ($lookup.Status -eq 'Found') { $lookup.Path } else { $null }
         $rollbackable.Add(@{
                 Tweak    = $tw
                 SnapFile = $snapFile

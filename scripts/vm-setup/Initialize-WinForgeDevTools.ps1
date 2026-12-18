@@ -2,6 +2,8 @@
 [CmdletBinding()]
 param(
     [string] $ArchivePath,
+    [ValidatePattern('^[0-9a-fA-F]{64}$')]
+    [string] $ExpectedArchiveSha256,
     [string] $Repository = (Join-Path $env:USERPROFILE 'source\WinForge-dev'),
     [ValidatePattern('^\d+\.\d+\.\d+$')]
     [string] $CodexVersion = '0.174.0',
@@ -93,7 +95,9 @@ if (-not ($git -and $node -and $npm -and $python -and (Test-Path -LiteralPath $p
 
 if ($ArchivePath) {
     $mover = Join-Path $PSScriptRoot 'Move-WinForgeWorkspace.ps1'
-    & $pwsh -NoProfile -File $mover -Import -ArchivePath $ArchivePath -Repository $repo
+    $moverArgs = @('-NoProfile', '-File', $mover, '-Import', '-ArchivePath', $ArchivePath, '-Repository', $repo)
+    if ($ExpectedArchiveSha256) { $moverArgs += @('-ExpectedArchiveSha256', $ExpectedArchiveSha256) }
+    & $pwsh @moverArgs
     if ($LASTEXITCODE -ne 0) { throw "Workspace aktarımı başarısız: $LASTEXITCODE" }
 }
 

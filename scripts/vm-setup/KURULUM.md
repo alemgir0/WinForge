@@ -27,11 +27,11 @@ WinForge’a yazan agent ve build/test işlemlerini duraklat. **PowerShell 7** o
 $wfKit = 'C:\WinForge-Setup'
 Get-ChildItem -LiteralPath $wfKit -Filter '*.ps1' -File |
     ForEach-Object { Unblock-File -LiteralPath $_.FullName }
-$wfTransfer = & (Join-Path $wfKit 'Move-WinForgeWorkspace.ps1') -Export
+$wfTransfer = & (Join-Path $wfKit 'Move-WinForgeWorkspace.ps1') -Export -Repository 'C:\Dev\active\winforge'
 $wfTransfer | Format-List
 ```
 
-Çıktıdaki `Archive` ve `ChecksumFile` dosyalarını birlikte taşı. Son bildirilen HEAD `540ac03ff6fe3a6f4d2a10cfe2124b62adc8bc23` idi. Script işlem anındaki gerçek HEAD’i alır ve stage edilmiş dosyaları, unstaged değişiklikleri, silinmiş dosyaları ve Git’in ignore etmediği untracked dosyaları kaydeder. Repo içinde bulunan Harness² uyarlaması, agent tanımları ve workflow’lar bu kapsamdadır.
+Güncel host checkout’u `C:\Dev\active\winforge`; `-Repository` verilmezse script eski varsayılan yolu (`C:\Full\Half\WinForge-dev`) kullanır. Çıktıdaki `Archive` ve `ChecksumFile` dosyalarını birlikte taşı ve çıktıdaki `SHA256` değerini ayrı, güvenilir bir kanaldan (ör. not defterine elle) VM tarafına aktar. Script işlem anındaki gerçek HEAD’i alır ve stage edilmiş dosyaları, unstaged değişiklikleri, silinmiş dosyaları ve Git’in ignore etmediği untracked dosyaları kaydeder. Repo içinde bulunan Harness² uyarlaması, agent tanımları ve workflow’lar bu kapsamdadır.
 
 Mevcutsa şu kanıt klasörleri de arşive girer.
 
@@ -40,7 +40,9 @@ Mevcutsa şu kanıt klasörleri de arşive girer.
 - `TestResults/safe-20261204-163803`
 - `TestResults/m040a1-operator-package`
 
-Arşiv özel kaynak kodu ve geçmişi içerir. YAVUZ’un kullanıcı profili, Git remote URL’leri, kimlik bilgisi ayarları ve makineye özgü Git hook ayarları kapsam dışıdır. Git’in ignore ettiği build ve publish çıktıları atlanır.
+Arşiv özel kaynak kodunu, tüm Git geçmişini (objects, refs, reflog), indeksi ve yukarıdaki kanıt klasörlerini içerir; yalnız güvenilir ortamlara taşı. Kapsam dışı: kullanıcı profili, Git remote URL’leri, kimlik bilgisi ayarları, Git hook’ları ve Git’in ignore ettiği build/publish çıktıları. Git kimliği (`user.name` / `user.email`) varsayılan olarak **aktarılmaz**; gerekirse dışa aktarımda `-IncludeGitIdentity` ver.
+
+İçe aktarımda arşivdeki `.git/config` dosyasına güvenilmez: ilk Git çağrısından önce yalnız izin listesindeki ayarlarla yeniden yazılır (`core.fsmonitor`, `hooksPath`, `include`, alias, filtre sürücüleri vb. atılır); `.git` altında yalnız depo verisi (objects, refs, logs, reftable, HEAD, index, packed-refs) kabul edilir, hook veya alternates içeren arşiv reddedilir. Yanındaki `.sha256` dosyası yalnız bozulmayı yakalar, kaynağı doğrulamaz; bu yüzden içe aktarımda `-ExpectedArchiveSha256` ile bağımsız kanaldan gelen değeri ver.
 
 ### Arşivi ve kurulum scriptlerini VM’ye kopyala
 
@@ -73,7 +75,8 @@ Get-ChildItem -LiteralPath $wfKit -Filter '*.ps1' -File |
     ForEach-Object { Unblock-File -LiteralPath $_.FullName }
 $wfArchives = @(Get-ChildItem -LiteralPath 'C:\WinForge-Transfer' -Filter 'WinForge-Workspace-*.zip' -File)
 if ($wfArchives.Count -ne 1) { throw 'Kullanılacak arşivi -ArchivePath ile açıkça belirt.' }
-& (Join-Path $wfKit 'Initialize-WinForgeDevTools.ps1') -ArchivePath ($wfArchives[0].FullName) -RunFullSafe
+$wfExpectedSha256 = '<YAVUZ dışa aktarım çıktısındaki SHA256 değeri>'
+& (Join-Path $wfKit 'Initialize-WinForgeDevTools.ps1') -ArchivePath ($wfArchives[0].FullName) -ExpectedArchiveSha256 $wfExpectedSha256 -RunFullSafe
 ```
 
 Script Git, PowerShell 7, Node.js LTS, Python 3.13, .NET SDK, Codex CLI, Antigravity CLI ve WinApp CLI’yi kurar veya mevcut kurulumları kullanır. .NET SDK sürümü `global.json` dosyasından okunur. Bu dosya yoksa aktarım raporundaki `10.0.303` kullanılır. Codex CLI varsayılanı `0.174.0`. Antigravity Google’ın resmî kurucusundan gelir. WinApp CLI gerekirse ayrı kurulabilir.

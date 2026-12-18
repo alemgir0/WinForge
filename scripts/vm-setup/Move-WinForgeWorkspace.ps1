@@ -15,8 +15,13 @@ param(
         'TestResults/safe-20261204-163803',
         'TestResults/m040a1-operator-package'
     ),
+    [Parameter(ParameterSetName = 'Export')]
+    [switch] $IncludeGitIdentity,
     [Parameter(Mandatory, ParameterSetName = 'Import')]
-    [string] $ArchivePath
+    [string] $ArchivePath,
+    [Parameter(ParameterSetName = 'Import')]
+    [ValidatePattern('^[0-9a-fA-F]{64}$')]
+    [string] $ExpectedArchiveSha256
 )
 
 Set-StrictMode -Version Latest
@@ -46,7 +51,8 @@ function Invoke-LocalGit {
     $start.RedirectStandardError = $true
     $start.StandardOutputEncoding = $utf8
     $start.StandardErrorEncoding = $utf8
-    foreach ($value in (@('--no-optional-locks') + $Arguments)) {
+    # core.fsmonitor=false: never start a configured filesystem-monitor command (it would run on `git status`).
+    foreach ($value in (@('--no-optional-locks', '-c', 'core.fsmonitor=false') + $Arguments)) {
         $start.ArgumentList.Add($value)
     }
     $process = [Diagnostics.Process]::Start($start)
@@ -135,13 +141,88 @@ function Get-TreePaths([string] $Root, [string] $RelativeDirectory) {
     }
 }
 
+function Test-AllowedGitPath([string] $Relative) {
+    # Only repository data is accepted from an archive: no hooks, modules, worktrees, alternates or other control files.
+    if ($Relative -cnotmatch '^\.git/') { return $true }
+    if ($Relative -cin @('.git/HEAD', '.git/index', '.git/packed-refs', '.git/shallow', '.git/config', '.git/info/exclude', '.git/info/attributes')) { return $true }
+    if ($Relative -cmatch '^\.git/sharedindex\.[0-9a-f]{40,64}$') { return $true }
+    if ($Relative -cmatch '^\.git/objects/info/(?:alternates|http-alternates)$') { return $false }
+    return ($Relative -cmatch '^\.git/(?:objects|refs|logs|reftable)/')
+}
+
+function Write-SanitizedGitConfig([string] $ArchivedConfig, [string] $TargetConfig) {
+    # Never trust .git/config from an archive (core.fsmonitor, core.sshCommand, hooksPath, include, filter/diff
+    # drivers, aliases ... can execute commands). Rebuild it from a strict allowlist of keys and values, parsed
+    # here as text (no git process reads the archived file) before the first git call on the imported tree.
+    $allowedScalar = @{
+        'core.repositoryformatversion' = '^[01]$'
+        'core.filemode'                = '^(?:true|false)$'
+        'core.ignorecase'              = '^(?:true|false)$'
+        'core.symlinks'                = '^(?:true|false)$'
+        'core.logallrefupdates'        = '^(?:true|false)$'
+        'core.autocrlf'                = '^(?:true|false|input)$'
+        'core.eol'                     = '^(?:lf|crlf|native)$'
+        'core.safecrlf'                = '^(?:true|false|warn)$'
+        'extensions.objectformat'      = '^(?:sha1|sha256)$'
+        'extensions.refstorage'        = '^(?:files|reftable)$'
+        'user.name'                    = '^[^\x00-\x1f"\\]{1,128}$'
+        'user.email'                   = '^[^\x00-\x1f"\\\s]{1,254}$'
+    }
+    $values = [ordered]@{}
+    $multi = [Collections.Generic.List[string[]]]::new()
+    $section = $null
+    $subsection = $null
+    $dropped = 0
+    if (Test-Path -LiteralPath $ArchivedConfig -PathType Leaf) {
+        foreach ($raw in [IO.File]::ReadAllLines($ArchivedConfig, $utf8)) {
+            $line = $raw.Trim()
+            if ($line.Length -eq 0 -or $line.StartsWith('#') -or $line.StartsWith(';')) { continue }
+            if ($line -cmatch '^\[(?<s>[A-Za-z0-9.-]+)(?:\s+"(?<sub>[A-Za-z0-9._/-]+)")?\]$') {
+                $section = $Matches.s.ToLowerInvariant(); $subsection = if ($Matches.ContainsKey('sub')) { $Matches.sub } else { $null }
+                continue
+            }
+            if ($line -cmatch '^\[') { $section = $null; $subsection = $null; $dropped++; continue }
+            if ($null -eq $section -or $line -cnotmatch '^(?<k>[A-Za-z][A-Za-z0-9-]*)\s*=\s*(?<v>[^"\\;#]*?)\s*$') { $dropped++; continue }
+            $key = $Matches.k.ToLowerInvariant(); $value = $Matches.v
+            if ($null -eq $subsection) {
+                $full = "$section.$key"
+                if ($full -ceq 'core.bare' -and $value -ceq 'false') { continue }   # always written as false below
+                if ($allowedScalar.Contains($full) -and $value -cmatch $allowedScalar[$full]) { $values[$full] = $value } else { $dropped++ }
+            }
+            elseif ($section -ceq 'branch' -and $key -ceq 'remote' -and $value -cmatch '^[A-Za-z0-9._-]{1,64}$') { $multi.Add(@('branch', $subsection, 'remote', $value)) }
+            elseif ($section -ceq 'branch' -and $key -ceq 'merge' -and $value -cmatch '^refs/heads/[A-Za-z0-9._/-]{1,200}$') { $multi.Add(@('branch', $subsection, 'merge', $value)) }
+            elseif ($section -ceq 'remote' -and $key -ceq 'fetch' -and $value -cmatch '^\+?refs/[A-Za-z0-9._/*-]{1,200}:refs/[A-Za-z0-9._/*-]{1,200}$') { $multi.Add(@('remote', $subsection, 'fetch', $value)) }
+            else { $dropped++ }
+        }
+    }
+    $sb = [Text.StringBuilder]::new()
+    [void]$sb.Append("[core]`n")
+    $formatVersion = if ($values.Contains('core.repositoryformatversion')) { $values['core.repositoryformatversion'] } else { '0' }
+    [void]$sb.Append("`trepositoryformatversion = $formatVersion`n`tbare = false`n`tfsmonitor = false`n")
+    foreach ($k in @($values.Keys)) {
+        if ($k -ceq 'core.repositoryformatversion') { continue }
+        if ($k.StartsWith('core.')) { [void]$sb.Append("`t$($k.Substring(5)) = $($values[$k])`n") }
+    }
+    foreach ($group in 'extensions', 'user') {
+        $keys = @($values.Keys | Where-Object { $_.StartsWith("$group.") })
+        if ($keys.Count -eq 0) { continue }
+        [void]$sb.Append("[$group]`n")
+        foreach ($k in $keys) { [void]$sb.Append("`t$($k.Substring($group.Length + 1)) = $($values[$k])`n") }
+    }
+    foreach ($entry in $multi) { [void]$sb.Append("[$($entry[0]) `"$($entry[1])`"]`n`t$($entry[2]) = $($entry[3])`n") }
+    [IO.File]::WriteAllText($TargetConfig, $sb.ToString(), $utf8)
+    return $dropped
+}
+
 function Write-PortableGitConfig([string] $SourceRoot, [string] $TargetRoot) {
     $configPath = Join-Path $TargetRoot '.git/config'
     $settings = @(
         'core.repositoryformatversion', 'core.bare', 'core.filemode', 'core.ignorecase', 'core.symlinks',
         'core.logallrefupdates', 'core.autocrlf', 'core.eol', 'core.safecrlf',
-        'extensions.objectformat', 'extensions.refstorage', 'user.name', 'user.email'
+        'extensions.objectformat', 'extensions.refstorage'
     )
+    # Git identity (PII) is excluded unless explicitly requested.
+    if ($IncludeGitIdentity) { $settings += @('user.name', 'user.email') }
     foreach ($key in $settings) {
         $values = Invoke-LocalGit $SourceRoot @('config', '--null', '--get', $key) @(0, 1)
         if ($values) {
@@ -283,9 +364,17 @@ if ($Export) {
 
 $archive = (Get-Item -LiteralPath $ArchivePath).FullName
 $expectedHash = [IO.File]::ReadAllText("$archive.sha256", $utf8).Trim()
-if ($expectedHash -notmatch '^[0-9a-fA-F]{64}$' -or
-    (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ine $expectedHash) {
+$actualHash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
+if ($expectedHash -notmatch '^[0-9a-fA-F]{64}$' -or $actualHash -ine $expectedHash) {
     throw 'Arşiv ve SHA-256 dosyası eşleşmiyor.'
+}
+if ($ExpectedArchiveSha256) {
+    if ($actualHash -ine $ExpectedArchiveSha256) { throw 'Arşiv SHA-256 değeri bağımsız kanaldan alınan -ExpectedArchiveSha256 ile eşleşmiyor.' }
+}
+else {
+    $provenanceWarning = ('Yanındaki .sha256 dosyası yalnız bozulmayı yakalar, kaynağı doğrulamaz. Arşivin SHA-256 değerini ({0}) ' +
+        'kaynak makinedeki dışa aktarım çıktısıyla bağımsız bir kanaldan karşılaştır ve -ExpectedArchiveSha256 ile ver.') -f $actualHash
+    Write-Warning $provenanceWarning -WarningAction Continue
 }
 $destination = [IO.Path]::GetFullPath($Repository)
 if (Test-Path -LiteralPath $destination) { throw "Hedef zaten var. Var olan checkout korunuyor: $destination" }
@@ -301,6 +390,7 @@ try {
     $payload = Join-Path $stage 'repo'
     $expectedPaths = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($file in $manifest.Files) {
+        if (-not (Test-AllowedGitPath ([string]$file.Path))) { throw "Arşivde izin verilmeyen Git denetim dosyası: $($file.Path)" }
         $path = Get-RelativeSafePath $payload $file.Path
         if (-not $expectedPaths.Add($file.Path) -or $file.SHA256 -notmatch '^[0-9a-fA-F]{64}$' -or
             (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ine $file.SHA256) {
@@ -314,6 +404,14 @@ try {
 
     # A repository with only packed refs still needs the empty refs directory.
     [IO.Directory]::CreateDirectory((Join-Path $payload '.git/refs')) | Out-Null
+    # Replace the archived .git/config BEFORE the first git call on the imported tree.
+    $configPath = Join-Path $payload '.git/config'
+    $archivedConfig = Join-Path $stage 'archived-git-config'
+    if (Test-Path -LiteralPath $configPath -PathType Leaf) { [IO.File]::Move($configPath, $archivedConfig) }
+    $droppedConfig = Write-SanitizedGitConfig $archivedConfig $configPath
+    if ($droppedConfig -gt 0) {
+        Write-Warning "Arşivdeki .git/config içinden izin listesi dışındaki $droppedConfig satır atlandı." -WarningAction Continue
+    }
     Assert-SameGitState $manifest.Git (Get-GitState $payload)
     Invoke-LocalGit $payload @('fsck', '--connectivity-only', '--no-dangling') | Out-Null
     [IO.Directory]::Move($payload, $destination)

@@ -9,14 +9,14 @@
 
 1. v1 PowerShell: **narrow security patch + feature freeze** (`frozen-legacy`).
 2. SA03/SA04: Faz 0 accepts an **evidenced BLOCKED**; Slice C is a separate `fix/` branch before Faz 1 ([SLICE_C_SA03_SA04.md](SLICE_C_SA03_SA04.md)).
-3. `C:\WinForge-Setup` lives inside the `Agent-01` VM; it is imported only after a read-only listing and secret scan.
+3. `C:\WinForge-Setup` lives inside the `<TEST_VM>` VM; it is imported only after a read-only listing and secret scan.
 
 ## Work Items
 
 | ID | Item | Files | Status |
 | --- | --- | --- | --- |
-| B | UI harness 20 FAIL on Windows PowerShell 5.1 | `scripts/ui-acceptance/UIAcceptance.Common.psm1`, `tests/Test-UIAcceptanceHarness.ps1` | Done — host PS 7/5.1 `56/56`; `Agent-01` PS 5.1 (`en-US`, build `26300.10251`) `56/56`, exit 0 |
-| C | SA03/SA04 Slice C | `docs/specs/SLICE_C_SA03_SA04.md` (design only) | Done — evidenced BLOCKED on `Agent-01` (see Acceptance 5) |
+| B | UI harness 20 FAIL on Windows PowerShell 5.1 | `scripts/ui-acceptance/UIAcceptance.Common.psm1`, `tests/Test-UIAcceptanceHarness.ps1` | Done — host PS 7/5.1 `56/56`; `<TEST_VM>` PS 5.1 (`en-US`, build `26300.10251`) `56/56`, exit 0 |
+| C | SA03/SA04 Slice C | `docs/specs/SLICE_C_SA03_SA04.md` (design only) | Done — evidenced BLOCKED on `<TEST_VM>` (see Acceptance 5) |
 | D1 | `winget.exe` fixed path + `WorkingDirectory` | `src/WinForge.Platform.Windows/Apps/WindowsWinGetPackageDownloadClient.cs`, `tests/WinForge.Platform.Windows.Tests/WindowsOfflinePackageBuilderPlatformTests.cs` | Done |
 | D2 | `validate.ps1` PowerShell AST + harness step; `.psm1` secret-scan gap | `scripts/validate.ps1`, `scripts/security-audit.ps1` | Done |
 | A2 | v1 narrow security patch | `WinForge.ps1`, `modules/Set-WindowsTweaks.ps1`, `modules/Install-Applications.ps1`, `modules/Invoke-Maintenance.ps1`, `tests/Test-V1Hardening.ps1` | Done |
@@ -82,10 +82,10 @@ Each result is reported only from real command output as `PASS / FAIL / BLOCKED 
 
 1. `pwsh -File scripts/validate.ps1 -Level SecurityRelease`
 2. `scripts/test-safe.ps1` — `>= 1130 PASS / 0 FAIL`
-3. `tests/Test-UIAcceptanceHarness.ps1` — `57/57` (expected-id gate) on host PS 7, host PS 5.1, `Agent-01` PS 5.1 (direct `-File` and wrapper invocation)
-4. `tests/Test-V1Hardening.ps1` — `28/28` host PS 5.1 + PS 7 (`tr-TR`), `Agent-01` PS 5.1 (`en-US`); `tests/Test-WorkspaceTransfer.ps1` `5/5` (PS 7)
-5. `Agent-01`: `-PreflightOnly` PASS; LIVE Apps = documented `BLOCKED (ExitCode=2, SA03_INVOKE_ACTION_UNVERIFIED)`; network mode `Offline` (no `Online` mode is needed in Faz 0 because the SA03 gate blocks before `WinForge.exe` launches)
-   - **Evidence round 2 — CURRENT** (operator-run, 2026-12-18, `Agent-01`, network `Offline`, checkpoint `pre-faz0-20261217` kept), commit **`b4ecd0bc55bbde6dbcb2d32f99bbccb5755d95db`**:
+3. `tests/Test-UIAcceptanceHarness.ps1` — `57/57` (expected-id gate) on host PS 7, host PS 5.1, `<TEST_VM>` PS 5.1 (direct `-File` and wrapper invocation)
+4. `tests/Test-V1Hardening.ps1` — `28/28` host PS 5.1 + PS 7 (`tr-TR`), `<TEST_VM>` PS 5.1 (`en-US`); `tests/Test-WorkspaceTransfer.ps1` `5/5` (PS 7)
+5. `<TEST_VM>`: `-PreflightOnly` PASS; LIVE Apps = documented `BLOCKED (ExitCode=2, SA03_INVOKE_ACTION_UNVERIFIED)`; network mode `Offline` (no `Online` mode is needed in Faz 0 because the SA03 gate blocks before `WinForge.exe` launches)
+   - **Evidence round 2 — CURRENT** (operator-run, 2026-12-18, `<TEST_VM>`, network `Offline`, checkpoint `pre-faz0-20261217` kept), commit **`b4ecd0bc55bbde6dbcb2d32f99bbccb5755d95db`**:
      - Git bundle SHA-256 (host = VM): `239BE57DE77C5063983A76EFA0B81AF9FA102D0A8B9B2CFBDF2AB64A9CBCCE7A`.
      - PS Direct (PS 5.1.26100.10248, `en-US`): UI harness exit `0`, `Expected=57 | MissingOrNotPassed=0 | Unexpected=0`, `57/57` (`SUPPLEMENTAL_PS51_NON_OFFICIAL_ONLY`); `Test-V1Hardening.ps1` exit `0`, `28/28`; `Test-WorkspaceTransfer.ps1` (pwsh) exit `0`, `5/5`.
      - Desktop session (`Medium`, git `2.56.1`, .NET SDK `10.0.303`): winapp `0.8.0.0` SHA-256 match `True` (operator-approved value above).
@@ -93,7 +93,7 @@ Each result is reported only from real command output as `PASS / FAIL / BLOCKED 
      - `-PreflightOnly` → `PASS (ExitCode=0)`, RunId `ui-acc-20261218-125018-5bbe82f4`.
      - LIVE Apps → `BLOCKED (ExitCode=2)`, RunId `ui-acc-20261218-125020-9d64c549`; `campaign-summary.json`: `campaignStatus=BLOCKED`, `exitCode=2`, module `Apps` `BLOCKED` (1/1 executed), scenario `APPS-CAPABILITY-GATE` (`Required`), `ReasonCode=SA03_INVOKE_ACTION_UNVERIFIED`, diagnostic "... live Apps campaign remains fail-closed until Slice C operator qualification; WinForge.exe was not launched.", `commands=[]`, `safetyEvents=[]`, `g6AcceptanceComplete=false`; `human-review-checklist.md`: no screenshots, `APPS-CAPABILITY-GATE: BLOCKED — SA03_INVOKE_ACTION_UNVERIFIED`. `-PreflightOnly` summary: `campaignStatus=PASS`, `exitCode=0`, no scenarios/commands. Evidence folder (VM): `faz0-r2-20261218-155000`.
    - Evidence round 1 (`522013b`, operator-run 2026-12-18): harness PS 5.1 `57/57`, v1 `25/25`, `-PreflightOnly` PASS, LIVE Apps `BLOCKED (2, SA03_INVOKE_ACTION_UNVERIFIED)` — superseded by round 2.
-   - **Evidence round 0 — SUPERSEDED** (`UIAcceptance.Common.psm1` changed in round 1). Operator-run, 2026-12-17, `Agent-01` desktop session, `Medium Mandatory Level`, PS `7.6.11`, network `Offline`, commit `0b0f5d6`:
+   - **Evidence round 0 — SUPERSEDED** (`UIAcceptance.Common.psm1` changed in round 1). Operator-run, 2026-12-17, `<TEST_VM>` desktop session, `Medium Mandatory Level`, PS `7.6.11`, network `Offline`, commit `0b0f5d6`:
      - Clean clone from a git bundle: HEAD `0b0f5d6884667f5bcf724ee9af2aa14527700501`, `workingTreeClean=True`.
      - winapp `0.8.0.0`, Authenticode `Valid` / `CN=Microsoft Corporation`, target SHA-256 `2F39DE49B8AE37017D1C7B168883834F7A7EB607FACC8C1DE62AB114454892E7` (operator-approved as `-ExpectedWinAppSha256`).
      - Receipt `ControlledBuild`: `buildExitCode=0`, `closureFileCount=35`, `warningCount=6`, `formalG6Eligible=False`, receipt SHA-256 `E3DC8C8592EA743D50ACB51E2FF6972585382F6BB91AB6540B79C22B226F2CAD`.
@@ -105,4 +105,4 @@ Each result is reported only from real command output as `PASS / FAIL / BLOCKED 
 ## Rollback
 
 - Code: `git switch main` (branch is unmerged); per-item revert by file.
-- VM: `Restore-VMSnapshot -VMName Agent-01 -Name pre-faz0-20261217 -Confirm:$false` (checkpoint created 2026-12-17 17:19).
+- VM: `Restore-VMSnapshot -VMName <TEST_VM> -Name pre-faz0-20261217 -Confirm:$false` (checkpoint created 2026-12-17 17:19).
